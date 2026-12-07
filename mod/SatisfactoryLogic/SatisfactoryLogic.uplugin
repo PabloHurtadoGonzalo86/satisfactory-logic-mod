@@ -5,7 +5,7 @@
 	"SemVersion": "0.1.0",
 	"GameVersion": ">=520140",
 	"FriendlyName": "Satisfactory Logic",
-	"Description": "Deterministic 4-bit (0-15) digital logic for your factory: gates, delays, latches, toggles, clocks and comparators, driven by the factory tick on the server. Inputs are vanilla power switches (their lever or the power on either side) and outputs switch vanilla power switches. Build circuits with the /logic chat command.",
+	"Description": "Deterministic 4-bit (0-15) digital logic for your factory: gates, delays, latches, toggles, clocks and comparators, driven by the factory tick on the server. Inputs are vanilla power switches (their lever or the power on either side) and outputs switch vanilla power switches. Build circuits with the /logic chat command. A Tier 1 HUB milestone (50 Iron Ore) unlocks the Power Switch, which then costs only Iron Ore.",
 	"Category": "Modding",
 	"CreatedBy": "PabloHurtadoGonzalo86",
 	"CreatedByURL": "https://github.com/PabloHurtadoGonzalo86/satisfactory-logic-mod",

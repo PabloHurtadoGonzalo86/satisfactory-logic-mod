@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Make sure every target folder in an Alpakit multi-target zip carries the plugin's ContentLib/ JSON files.
+
+Usage: python3 -I scripts/add_contentlib_to_zip.py <plugin dir> <zip>
+Each top-level folder of the zip that holds <Plugin>.uplugin gets <folder>/ContentLib/... copied from
+<plugin dir>/ContentLib unless the packager already staged it (Config/FilterPlugin.ini). Bytes are copied
+as-is: ContentLib needs CRLF in patch files. Exits 1 if no target folder is found.
+
+The packaged <Plugin>.uplugin also gets a ContentLib dependency (DEPENDENCY below) so SMM installs it. It is
+added here and not in the source .uplugin because the CI's Unreal project has no ContentLib plugin to resolve.
+"""
+import json
+import os
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+DEPENDENCY = {"Name": "ContentLib", "Enabled": True, "SemVersion": "^1.10.0"}
+
+
+def with_dependency(raw):
+    descriptor = json.loads(raw.decode("utf-8-sig"))
+    plugins = descriptor.setdefault("Plugins", [])
+    if not any(p.get("Name") == DEPENDENCY["Name"] for p in plugins):
+        plugins.append(dict(DEPENDENCY))
+    return (json.dumps(descriptor, indent="\t") + "\n").encode("utf-8")
+
+
+def main(plugin_dir, zip_path):
+    plugin_dir, zip_path = Path(plugin_dir), Path(zip_path)
+    uplugin = plugin_dir.name + ".uplugin"
+    sources = sorted(p for p in (plugin_dir / "ContentLib").rglob("*") if p.is_file())
+    if not sources:
+        raise SystemExit("no ContentLib files under " + str(plugin_dir))
+    fd, tmp = tempfile.mkstemp(suffix=".zip", dir=zip_path.parent)
+    os.close(fd)
+    added = 0
+    with zipfile.ZipFile(zip_path) as zin:
+        names = zin.namelist()
+        targets = sorted({n.split("/")[0] for n in names if n.count("/") == 1 and n.endswith("/" + uplugin)})
+        if not targets:
+            os.unlink(tmp)
+            raise SystemExit("no target folder with " + uplugin + " in " + str(zip_path))
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+            for info in zin.infolist():
+                data = zin.read(info.filename)
+                if info.filename.endswith("/" + uplugin):
+                    data = with_dependency(data)
+                zout.writestr(info, data)
+            for target in targets:
+                for src in sources:
+                    arc = target + "/" + src.relative_to(plugin_dir).as_posix()
+                    if arc not in names:
+                        zout.writestr(arc, src.read_bytes())
+                        added += 1
+    os.replace(tmp, zip_path)
+    print("targets: %s; ContentLib files added: %d" % (", ".join(targets), added))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    main(sys.argv[1], sys.argv[2])

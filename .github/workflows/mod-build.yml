@@ -206,6 +206,16 @@ jobs:
             PackagePlugin -Project=/tmp/work/SML/FactoryGame.uproject -dlcname="$PLUGIN" \
             -merge -build -server -serverconfig=Shipping "${platform_args[@]}" -nocompileeditor -installed
 
+      - name: Add the plugin's ContentLib files to every target in the zip
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+        run: |
+          if [ ! -d "/tmp/work/SML/Mods/$PLUGIN/ContentLib" ]; then echo "no ContentLib folder"; exit 0; fi
+          for z in /tmp/work/SML/Saved/ArchivedPlugins/"$PLUGIN"/*.zip; do
+            python3 -I "$GITHUB_WORKSPACE/logic/scripts/add_contentlib_to_zip.py" "/tmp/work/SML/Mods/$PLUGIN" "$z"
+            unzip -l "$z" | grep -E "ContentLib|\.uplugin$"
+          done
+
       - name: Upload the mod zip only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
