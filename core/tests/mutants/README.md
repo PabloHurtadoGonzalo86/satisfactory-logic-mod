@@ -1,6 +1,6 @@
 # Mutantes de `core/`
 
-Estado: 13-oct-2026. Cada `Mnn.patch` cambia **una línea** de `core/src` (las excepciones son M13 y M74, que tocan dos líneas del
+Estado: 7-dic-2026. Cada `Mnn.patch` cambia **una línea** de `core/src` (las excepciones son M13 y M74, que tocan dos líneas del
 mismo fichero; ver las notas) y se aplica con `patch -p1` desde la raíz del repo. La **primera línea** es
 `# kills: <pruebas>` (símbolos `T<n>` y `G<n>`, o `GOLDEN/<nombre>` para un golden concreto); la segunda es una
 frase con lo que rompe. `scripts/run_mutants.sh` (`make mutants`) copia el árbol a `build/mutants/`, aplica el parche,
@@ -26,9 +26,9 @@ que faltan. Un tiempo agotado (`MUTANT_TIMEOUT`) lo cuenta el script como muerto
 
 ## Tabla
 
-Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion` 2 (03 §7), y M10, M32, M59 y M65 a M67 se regeneraron con la misma intención porque su contexto cambió (`writeInitialState` recibe el id; `decode` acepta las versiones 1 y 2; `holdsMemory` incluye las piezas nuevas con memoria). Ninguno se ha ejecutado todavía en este VPS (sin compilaciones pesadas aquí): la pasada de `make mutants` va en el trabajo `mutation` de Core CI (`schedule` o `workflow_dispatch`). Las pruebas que los matan se escribieron a la vez: `T05_core_v2_tables`, `T10_core_v2_replay`, `T12_core_v2_versions`, `T12_decode_core_v2`, el caso determinista del núcleo v2 en `T07_lint` y los goldens G15 a G21 y `v2_kinds`.
+Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion` 2 (03 §7), y M10, M32, M59 y M65 a M67 se regeneraron con la misma intención porque su contexto cambió (`writeInitialState` recibe el id; `decode` acepta las versiones 1 y 2; `holdsMemory` incluye las piezas nuevas con memoria). Se ejecutaron en el trabajo `mutation` de Core CI (no en este VPS: sin compilaciones pesadas aquí); la columna «Último resultado» de toda la tabla es la de esa pasada. Las pruebas que los matan se escribieron a la vez: `T05_core_v2_tables`, `T10_core_v2_replay`, `T12_core_v2_versions`, `T12_decode_core_v2`, el caso determinista del núcleo v2 en `T07_lint` y los goldens G15 a G21 y `v2_kinds`.
 
-Última pasada completa de `make mutants` (`SLG_CASES = 100`, 13-oct-2026): 100 mutantes, 96 muertos, 4 equivalentes demostrados (clase A), 0 supervivientes, 0 errores y 0 sin ejecutar.
+Última pasada completa de `make mutants` (Core CI, trabajo `mutation`, ejecución 47889055638, `SLG_CASES = 2000`, 7-dic-2026, commit 5791160): 129 mutantes, 125 muertos, 4 equivalentes demostrados (clase A), 0 supervivientes, 0 errores y 0 sin ejecutar. La anterior (`SLG_CASES = 100`, 13-oct-2026, en el VPS) dio 100 mutantes, 96 muertos y 4 equivalentes.
 
 | Id | Qué rompe | Tamaño | Pruebas nombradas | Último resultado |
 |---|---|---|---|---|
@@ -47,8 +47,8 @@ Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion`
 | M13 | El FIFO de Delay se guarda al revés en encode y se lee al revés en decode (dos líneas: con una sola se rompe la ida y vuelta y ya no es el mutante que describe 03 §7) | 2 puntos | T9, GOLDEN/all_kinds | muerto por GOLDEN/all_kinds T09_differential[sim] |
 | M14 | StepPacer pierde el resto (acc = 0 tras cada llamada) | 1 línea | T13, G12 | muerto por G12_pacer[sim] T13_host_layer[sim] T13_host_policy[sim] |
 | M15 | El FIFO de Delay se guarda al revés solo en encode (la ida y vuelta se rompe) | 1 línea | T10, T12 | muerto por T10_determinism_and_hashes[sim] T12_blob_robustness[sim] |
-| M16 | La identidad de la fusión es 1 (una red sin conductor lee 1) | 1 línea | T5, T9 | muerto por T05_clock_wide_period[sim] T05_component_tables[sim] T09_differential[sim] |
-| M17 | Los valores de red no se borran entre ticks (la fusión conserva el máximo anterior) | 1 línea | T5, T9 | muerto por T05_clock_wide_period[sim] T05_component_tables[sim] T09_differential[sim] |
+| M16 | La identidad de la fusión es 1 (una red sin conductor lee 1) | 1 línea | T5, T9 | muerto por T05_clock_wide_period[sim] T05_component_tables[sim] T05_core_v2_tables[sim] T09_differential[sim] |
+| M17 | Los valores de red no se borran entre ticks (la fusión conserva el máximo anterior) | 1 línea | T5, T9 | muerto por T05_clock_wide_period[sim] T05_component_tables[sim] T05_core_v2_tables[sim] T09_differential[sim] |
 | M18 | Las muestras se saturan en 16 en lugar de 15 | 1 línea | T9, T10, T11 | muerto por T09_differential[sim] |
 | M19 | Delay escribe el valor nuevo en la primera ranura en lugar de la última (orden del FIFO) | 1 línea | T4, T5, G3 | muerto por G03_and_delay2[sim] T04_quiescence_and_fifo[sim] T05_component_tables[sim] |
 | M20 | Delay desplaza una ranura de menos (longitud del FIFO), con guarda para que d = 1 siga definido | 1 línea | T4, T5 | muerto por T04_quiescence_and_fifo[sim] T05_component_tables[sim] |
@@ -58,7 +58,7 @@ Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion`
 | M24 | And compara truthy >= entradas en lugar de == (equivalente: truthy <= entradas) | 1 línea | T5 | equivalente demostrado (clase A), ver `equivalents.md` |
 | M25 | validate acepta un Gate de aridad 0 | 1 línea | T5 | muerto por T05_component_tables[sim] |
 | M26 | La cota del Delay es exclusiva (longitud >= maxDelay ya es pasarse) | 1 línea | T5, T11 | muerto por T05_component_tables[sim] T11_edit_semantics[sim] T11_param_caps_are_limit_exceeded[sim] |
-| M27 | Una longitud de Delay por encima de su tope y del rango del catálogo da BadSpec en vez de LimitExceeded (la lectura antigua de classifyUpper, B2) | 1 línea | T5, T11, T12 | muerto por T05_component_tables[sim] T11_edit_semantics[sim] T11_param_caps_are_limit_exceeded[sim] T12_blob_robustness[sim] T12_decode_check_order[sim] T12_decode_param_caps[sim] |
+| M27 | Una longitud de Delay por encima de su tope y del rango del catálogo da BadSpec en vez de LimitExceeded (la lectura antigua de classifyUpper, B2) | 1 línea | T5, T11, T12 | muerto por T05_component_tables[sim] T11_edit_semantics[sim] T11_param_caps_are_limit_exceeded[sim] T12_blob_robustness[sim] T12_decode_check_order[sim] T12_decode_core_v2[sim] T12_decode_param_caps[sim] |
 | M28 | La salida del Clock es alta H - 1 ticks (umbral > en lugar de >=) | 1 línea | T5, G10 | muerto por G10_clock6_3[sim] T05_clock_wide_period[sim] T05_component_tables[sim] |
 | M29 | Clock da la vuelta con fase >= P en lugar de == P (equivalente mientras c < P) | 1 línea | T5 | equivalente demostrado (clase A), ver `equivalents.md` |
 | M30 | El byte alto de la fase del Clock se guarda desplazado 9 bits (solo se ve con P > 256) | 1 línea | T5, T8 | muerto por T05_clock_wide_period[sim] |
@@ -90,15 +90,15 @@ Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion`
 | M56 | La guarda de asentamiento retiene un actuador un paso de más | 1 línea | T13 | muerto por T13_driver_settle_exact[sim] T13_host_blob[sim] T13_host_layer[sim] T13_host_policy[sim] |
 | M57 | El lint no informa de un componente que lee una red que él mismo maneja (autolazo): su SCC es el componente más el nodo de esa red, tamaño 2, y size > 2 nunca se cumple | 1 línea | T7 | muerto por T07_lint[sim] |
 | M58 | El lint informa de una red con varios conductores solo a partir de tres | 1 línea | T7 | muerto por T07_multidriver_every_pin[sim] |
-| M59 | settlingBounds no trata un Toggle como memoria | 1 línea | T3, T7, T13 | muerto por T07_lint[sim] |
+| M59 | settlingBounds no trata un Toggle como memoria | 1 línea | T3, T7, T13 | muerto por T07_lint[sim] T13_host_policy[sim] |
 | M60 | settlingBounds pesa Delay(d) como d + 1 | 1 línea | T3, T7, T13 | muerto por T07_lint[sim] T13_driver_settle_exact[sim] T13_host_policy[sim] |
 | M61 | clampedSamples cuenta dos veces cada muestra saturada | 1 línea | T10, T11 | muerto por T11_edit_semantics[sim] |
-| M62 | connect (y disconnect) aceptan un cable de un pin a sí mismo | 1 línea | T11 | muerto por T11_disconnect_judges_pins_like_connect[sim] T11_self_wire_is_bad_pin[sim] |
+| M62 | connect (y disconnect) aceptan un cable de un pin a sí mismo | 1 línea | T11 | muerto por T11_disconnect_judges_pins_like_connect[sim] T11_edit_semantics[sim] T11_self_wire_is_bad_pin[sim] |
 | M63 | Un lote vacío tomado antes de que nextId avanzara no es StaleBatch | 1 línea | T11 | muerto por T11_empty_batch_stale[sim] |
 | M64 | Un actuador creado con salida inicial distinta de 0 se da por confirmado en 0, así que el driver lo escribe al crearlo (02 §7.5) | 1 línea | T13 | muerto por T13_host_blob[sim] T13_host_layer[sim] T13_host_policy[sim] |
 | M65 | decode rechaza el blob legal más corto (exactamente cabecera + cola: una netlist vacía) | 1 línea | T12 | muerto por T12_blob_empty_netlist[sim] T12_decode_check_order[sim] |
-| M66 | FormatTooNew exige que las dos versiones superen la soportada | 1 línea | T12 | muerto por T12_blob_robustness[sim] |
-| M67 | Una versión inferior a la soportada solo se rechaza cuando lo son las dos | 1 línea | T12 | muerto por T12_blob_robustness[sim] |
+| M66 | FormatTooNew exige que las dos versiones superen la soportada | 1 línea | T12 | muerto por T12_blob_robustness[sim] T12_decode_core_v2[sim] |
+| M67 | Una versión inferior a la soportada solo se rechaza cuando lo son las dos | 1 línea | T12 | muerto por T12_blob_robustness[sim] T12_decode_core_v2[sim] |
 | M68 | runCall se acepta entre runCall y endCall | 1 línea | T13 | muerto por T13_driver_phase_misuse[sim] |
 | M69 | El blob del driver se puede decodificar entre runCall y endCall | 1 línea | T13 | muerto por T13_driver_phase_misuse[sim] |
 | M70 | offer no busca un sensor creado a espaldas del driver | 1 línea | T13 | muerto por T13_driver_offer_reconciles[sim] |
@@ -106,21 +106,21 @@ Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion`
 | M72 | El tope del periodo del Clock se juzga después del ancho H (H inválida con un periodo por encima del tope da BadSpec) | 1 línea | T5, T11, T12 | muerto por T05_component_tables[sim] T11_edit_semantics[sim] T11_param_caps_are_limit_exceeded[sim] T12_decode_param_caps[sim] |
 | M73 | disconnect no juzga sus pines (UnknownWire para todo, la lectura antigua de B4) | 1 línea | T11 | muerto por T11_disconnect_judges_pins_like_connect[sim] T11_edit_semantics[sim] |
 | M74 | Un cable se juzga primero el pin b y después el pin a | 1 línea | T11 | muerto por T11_disconnect_judges_pins_like_connect[sim] T11_edit_semantics[sim] |
-| M75 | decode juzga el total de ranuras de Delay mientras lee los componentes (antes de las demás comprobaciones del blob) | 1 línea | T12 | muerto por T12_decode_check_order[sim] |
+| M75 | decode juzga el total de ranuras de Delay mientras lee los componentes (antes de las demás comprobaciones del blob) | 1 línea | T12 | muerto por T12_decode_check_order[sim] T12_decode_core_v2[sim] |
 | M76 | decode compara la suma de los dos conteos con los bytes restantes en vez de cada uno por separado | 1 línea | T12 | muerto por T12_decode_check_order[sim] |
 | M77 | Una aridad de Gate por encima de su tope y del rango del catálogo da BadSpec en vez de LimitExceeded (la lectura antigua de classifyUpper, B2) | 1 línea | T5, T11, T12 | muerto por T05_component_tables[sim] T11_edit_semantics[sim] T11_param_caps_are_limit_exceeded[sim] T12_blob_robustness[sim] T12_decode_param_caps[sim] |
 | M78 | La espera de un sensor sin lectura cuenta llamadas y no los pasos que corre cada una | 1 línea | T13 | muerto por T13_driver_resolve_boundary[sim] T13_host_layer[sim] T13_host_policy[sim] |
 | M79 | La espera de un sensor sin lectura se redondea hacia abajo en vez de hacia arriba (floor y no ceil de resolveTimeoutMicros / paso) | 1 línea | T13 | muerto por T13_host_layer[sim] T13_host_policy[sim] |
 | M80 | Un sensor sin resolver retiene a todos los actuadores del mundo, no solo a los de cuyo cono forma parte | 1 línea | T13 | muerto por T13_host_layer[sim] T13_host_policy[sim] |
-| M81 | Un sensor que se resuelve no arma la retención de los actuadores de su cono | 1 línea | T13 | muerto por T13_host_layer[sim] |
+| M81 | Un sensor que se resuelve no arma la retención de los actuadores de su cono | 1 línea | T13 | muerto por T13_host_layer[sim] T13_host_policy[sim] |
 | M82 | La retención se arma en todo actuador con L_a definido, sin mirar las marcas del cono (al resolverse un sensor y tras un apply) | 1 línea | T13 | muerto por T13_host_layer[sim] T13_host_policy[sim] |
 | M83 | Un apply arma la retención de todos los actuadores, no solo de los cuyo cono cambió | 1 línea | T13 | muerto por T13_host_layer[sim] T13_host_policy[sim] |
-| M84 | Al armar la retención se sobrescribe la que había en vez de quedarse con el máximo | 1 línea | T13 | muerto por T13_host_blob[sim] |
-| M85 | La huella de un componente no incluye sus bytes de estado (un replace con el mismo Spec y otro seed no cambia el cono) | 1 línea | T13 | muerto por T13_host_layer[sim] |
+| M84 | Al armar la retención se sobrescribe la que había en vez de quedarse con el máximo | 1 línea | T13 | muerto por T13_host_blob[sim] T13_host_policy[sim] |
+| M85 | La huella de un componente no incluye sus bytes de estado (un replace con el mismo Spec y otro seed no cambia el cono) | 1 línea | T13 | muerto por T13_host_layer[sim] T13_host_policy[sim] |
 | M86 | La huella de un componente no incluye los ids de los conductores de sus entradas (recablear no cambia el cono) | 1 línea | T13 | muerto por T13_host_policy[sim] |
 | M87 | Una lectura Level por encima de 15 se retiene sin saturar | 1 línea | T13 | muerto por T13_host_layer[sim] |
 | M88 | Una lectura por encima de 15 entra en el Simulator en cada paso de la llamada y se cuenta una vez por paso | 1 línea | T13 | muerto por T13_host_layer[sim] |
-| M89 | Una lectura Pulse que no encontró ningún paso (llamada de 0 pasos) se conserva para la llamada siguiente | 1 línea | T13 | muerto por T13_host_layer[sim] |
+| M89 | Una lectura Pulse que no encontró ningún paso (llamada de 0 pasos) se conserva para la llamada siguiente | 1 línea | T13 | muerto por T13_host_layer[sim] T13_host_policy[sim] |
 | M90 | Cambiar el modo de un sensor conserva el valor retenido | 1 línea | T13 | muerto por T13_host_layer[sim] |
 | M91 | El decode del driver no compara el tick del Simulator | 1 línea | T13 | muerto por T13_host_blob[sim] |
 | M92 | El decode del driver no compara el stateHash del Simulator | 1 línea | T13 | muerto por T13_host_blob[sim] |
@@ -132,35 +132,35 @@ Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion`
 | M98 | El tiempo de espera ignora hostStepMicros y usa siempre el paso por defecto | 1 línea | T13 | muerto por T13_host_layer[sim] |
 | M99 | Los sensores sin resolver no retienen ningún actuador | 1 línea | T13 | muerto por T13_driver_resolve_boundary[sim] T13_host_blob[sim] T13_host_layer[sim] T13_host_policy[sim] |
 | M100 | La primera lectura de un sensor no lo resuelve (solo la espera lo hace) | 1 línea | T13 | muerto por T13_driver_offer_reconciles[sim] T13_driver_settle_exact[sim] T13_host_blob[sim] T13_host_layer[sim] T13_host_policy[sim] |
-| M101 | Edge toma p = 2 (sin muestra previa) como una muestra: Both da un pulso en el primer paso | 1 línea | T5, GOLDEN/edge_first_tick | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M102 | Edge Rising detecta el nivel alto en lugar del flanco de subida | 1 línea | T5, GOLDEN/edge_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M103 | Edge no actualiza p: se queda con la muestra de la creación y no ve ningún flanco | 1 línea | T5, GOLDEN/edge_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M104 | Pulse no es redisparable: un flanco mientras está activo no reinicia la cuenta | 1 línea | T5, GOLDEN/pulse3 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M105 | Pulse se dispara por nivel: una entrada alta sostenida alarga el pulso | 1 línea | T5, GOLDEN/pulse3 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M106 | Pulse(n) da n − 1 filas en alto (la salida es c > 1) | 1 línea | T5, GOLDEN/pulse3 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M107 | Counter congela a mientras el reinicio está alto: soltarlo con la subida alta cuenta | 1 línea | T5, GOLDEN/counter_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M108 | Counter: con los dos pines altos se pierde la subida (no se anulan, gana la bajada) | 1 línea | T5, GOLDEN/counter_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M109 | Counter Wrap satura en M al subir en lugar de volver a 0 | 1 línea | T5, GOLDEN/counter_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M110 | Counter Wrap se queda en 0 al bajar en lugar de pasar a M | 1 línea | T5, GOLDEN/counter_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M111 | Random avanza en cada paso aunque u0 sea 0 | 1 línea | T5, GOLDEN/random_seq | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M112 | Random da el nibble alto de s en lugar del de mix(s) | 1 línea | T5, GOLDEN/random_seq | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M113 | Random arranca de mix(id · 256 + seed): el id se solapa con el seed | 1 línea | T5, GOLDEN/random_seq | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M114 | DLatch digitaliza D (copia 15 o 0) en lugar de copiar el nibble intacto | 1 línea | T5, GOLDEN/dlatch_reg | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M115 | Bit(n) lee el bit n + 1 | 1 línea | T5, GOLDEN/bit_split | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M116 | Un Edge creado o sustituido arranca con p = 1: Falling ve una bajada en el primer paso | 1 línea | T10, GOLDEN/edge_first_tick | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M117 | Pulse(maxPulse) es LimitExceeded (el tope se compara con >=) | 1 línea | T5, T11, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M118 | Pulse no exige p2 = 0: un parámetro no usado junto a un largo por encima del tope da LimitExceeded | 1 línea | T5, T11 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M119 | Counter acepta M = 0 | 1 línea | T5, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M120 | El seed de Pulse(n) y Counter(M) tiene que ser menor que n o M (debería admitir n y M) | 1 línea | T5, T11 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M121 | decode rechaza un Edge con p = 2, el estado con que se crea | 1 línea | T5, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M122 | decode no comprueba el byte a del Counter | 1 línea | T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M123 | decode acepta los kinds 10 a 15 en un blob v1 | 1 línea | T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M124 | decode acepta un blob v2 sin ningún kind de 10 a 15 (dos codificaciones de la misma netlist) | 1 línea | T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M125 | encode escribe formatVersion 2 también para una netlist de kinds v1 | 1 línea | T10, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M126 | encode escribe formatVersion 1 aunque la netlist tenga kinds de 10 a 15 | 1 línea | T10, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M127 | decode da FormatTooNew a formatVersion 2 | 1 línea | T10, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M128 | settlingBounds trata un Bit como memoria (no tiene) | 1 línea | T7 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
-| M129 | settlingBounds pesa un Bit como 0 en lugar de 1 | 1 línea | T7 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M101 | Edge toma p = 2 (sin muestra previa) como una muestra: Both da un pulso en el primer paso | 1 línea | T5, GOLDEN/edge_first_tick | muerto por GOLDEN/edge_first_tick T05_core_v2_tables[sim] |
+| M102 | Edge Rising detecta el nivel alto en lugar del flanco de subida | 1 línea | T5, GOLDEN/edge_modes | muerto por GOLDEN/edge_modes T05_core_v2_tables[sim] |
+| M103 | Edge no actualiza p: se queda con la muestra de la creación y no ve ningún flanco | 1 línea | T5, GOLDEN/edge_modes | muerto por GOLDEN/edge_modes T05_core_v2_tables[sim] |
+| M104 | Pulse no es redisparable: un flanco mientras está activo no reinicia la cuenta | 1 línea | T5, GOLDEN/pulse3 | muerto por GOLDEN/pulse3 T05_core_v2_tables[sim] |
+| M105 | Pulse se dispara por nivel: una entrada alta sostenida alarga el pulso | 1 línea | T5, GOLDEN/pulse3 | muerto por GOLDEN/pulse3 T05_core_v2_tables[sim] |
+| M106 | Pulse(n) da n − 1 filas en alto (la salida es c > 1) | 1 línea | T5, GOLDEN/pulse3 | muerto por GOLDEN/pulse3 T05_core_v2_tables[sim] |
+| M107 | Counter congela a mientras el reinicio está alto: soltarlo con la subida alta cuenta | 1 línea | T5, GOLDEN/counter_modes | muerto por GOLDEN/counter_modes T05_core_v2_tables[sim] |
+| M108 | Counter: con los dos pines altos se pierde la subida (no se anulan, gana la bajada) | 1 línea | T5, GOLDEN/counter_modes | muerto por GOLDEN/counter_modes T05_core_v2_tables[sim] |
+| M109 | Counter Wrap satura en M al subir en lugar de volver a 0 | 1 línea | T5, GOLDEN/counter_modes | muerto por GOLDEN/counter_modes T05_core_v2_tables[sim] |
+| M110 | Counter Wrap se queda en 0 al bajar en lugar de pasar a M | 1 línea | T5, GOLDEN/counter_modes | muerto por GOLDEN/counter_modes T05_core_v2_tables[sim] |
+| M111 | Random avanza en cada paso aunque u0 sea 0 | 1 línea | T5, GOLDEN/random_seq | muerto por GOLDEN/random_seq T05_core_v2_tables[sim] |
+| M112 | Random da el nibble alto de s en lugar del de mix(s) | 1 línea | T5, GOLDEN/random_seq | muerto por GOLDEN/random_seq T05_core_v2_tables[sim] |
+| M113 | Random arranca de mix(id · 256 + seed): el id se solapa con el seed | 1 línea | T5, GOLDEN/random_seq | muerto por GOLDEN/random_seq T05_core_v2_tables[sim] |
+| M114 | DLatch digitaliza D (copia 15 o 0) en lugar de copiar el nibble intacto | 1 línea | T5, GOLDEN/dlatch_reg | muerto por GOLDEN/dlatch_reg T05_core_v2_tables[sim] |
+| M115 | Bit(n) lee el bit n + 1 | 1 línea | T5, GOLDEN/bit_split | muerto por GOLDEN/bit_split T05_core_v2_tables[sim] |
+| M116 | Un Edge creado o sustituido arranca con p = 1: Falling ve una bajada en el primer paso | 1 línea | T10, GOLDEN/edge_first_tick | muerto por GOLDEN/edge_first_tick T10_core_v2_replay[sim] |
+| M117 | Pulse(maxPulse) es LimitExceeded (el tope se compara con >=) | 1 línea | T5, T11, T12 | muerto por T05_component_tables[sim] T11_param_caps_are_limit_exceeded[sim] T12_decode_core_v2[sim] |
+| M118 | Pulse no exige p2 = 0: un parámetro no usado junto a un largo por encima del tope da LimitExceeded | 1 línea | T5, T11 | muerto por T05_component_tables[sim] T11_param_caps_are_limit_exceeded[sim] |
+| M119 | Counter acepta M = 0 | 1 línea | T5, T12 | muerto por T05_component_tables[sim] T12_decode_core_v2[sim] |
+| M120 | El seed de Pulse(n) y Counter(M) tiene que ser menor que n o M (debería admitir n y M) | 1 línea | T5, T11 | muerto por T05_component_tables[sim] T11_edit_semantics[sim] T11_param_caps_are_limit_exceeded[sim] |
+| M121 | decode rechaza un Edge con p = 2, el estado con que se crea | 1 línea | T5, T12 | muerto por T05_core_v2_tables[sim] T12_blob_robustness[sim] T12_core_v2_versions[sim] T12_decode_core_v2[sim] |
+| M122 | decode no comprueba el byte a del Counter | 1 línea | T12 | muerto por T12_blob_robustness[sim] |
+| M123 | decode acepta los kinds 10 a 15 en un blob v1 | 1 línea | T12 | muerto por T12_blob_robustness[sim] T12_decode_core_v2[sim] |
+| M124 | decode acepta un blob v2 sin ningún kind de 10 a 15 (dos codificaciones de la misma netlist) | 1 línea | T12 | muerto por T12_blob_robustness[sim] T12_decode_core_v2[sim] |
+| M125 | encode escribe formatVersion 2 también para una netlist de kinds v1 | 1 línea | T10, T12 | muerto por T10_determinism_and_hashes[sim] T12_blob_empty_netlist[sim] T12_blob_order_invariants[sim] T12_blob_robustness[sim] T12_core_v2_versions[sim] T12_decode_check_order[sim] T12_decode_core_v2[sim] T12_decode_param_caps[sim] |
+| M126 | encode escribe formatVersion 1 aunque la netlist tenga kinds de 10 a 15 | 1 línea | T10, T12 | muerto por T10_core_v2_replay[sim] T10_determinism_and_hashes[sim] T12_blob_robustness[sim] T12_core_v2_versions[sim] T12_decode_core_v2[sim] |
+| M127 | decode da FormatTooNew a formatVersion 2 | 1 línea | T10, T12 | muerto por T10_core_v2_replay[sim] T10_determinism_and_hashes[sim] T12_blob_robustness[sim] T12_core_v2_versions[sim] T12_decode_core_v2[sim] |
+| M128 | settlingBounds trata un Bit como memoria (no tiene) | 1 línea | T7 | muerto por T07_lint[sim] |
+| M129 | settlingBounds pesa un Bit como 0 en lugar de 1 | 1 línea | T7 | muerto por T07_lint[sim] |
 
 ## Cómo leer la tabla
 
