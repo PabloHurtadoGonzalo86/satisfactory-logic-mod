@@ -1,0 +1,65 @@
+# Publicar SatisfactoryLogic en ficsit.app
+
+Borrador del 7-dic-2026. Publicar lo hace el titular de la cuenta y **solo después** de que la prueba en el juego salga
+bien. Base: [investigación de publicación](research/publishing-and-policy.md) (hallazgos c1, c6, c16, c21) y la
+[guía oficial](https://docs.ficsit.app/satisfactory-modding/latest/UploadToSMR.html).
+
+## Antes de compilar la versión que se publica
+
+- **`Version` = mayor de `SemVersion`.** ficsit.app rechaza el `.uplugin` si no coinciden («SemVer major version should
+  match Version», `smr-api/validation/validation.go`). Las compilaciones de prueba llevan `Version` 1, 2 y 3 con
+  `SemVersion` 0.x: valen para el servidor (SML solo mira `SemVersion`) pero **no** para subir. La guía aconseja
+  estrenar con **1.0.0** y `"Version": 1`.
+- `GameVersion` presente (hoy `>=520140`) y dependencias con `^`: SML `^3.12.1`; ContentLib `^1.10.0` la añade la CI
+  al empaquetar.
+- `IsBetaVersion` a `false` cuando deje de ser una prueba.
+- Licencia MIT (`LICENSE`), compatible con la GPL-3.0 de SML; el código está en GitHub.
+- Subir el zip **multiplataforma** de la CI, `SatisfactoryLogic.zip` (carpetas `Windows/` y `LinuxServer/`), no los
+  zips por plataforma. No hay `WindowsServer`: un servidor dedicado de Windows no podrá usarlo hasta que la CI lo
+  compile.
+
+## En ficsit.app
+
+1. Entrar con GitHub. *Mods → New Mod*, referencia **`SatisfactoryLogic`** (no se puede cambiar nunca y tiene que
+   coincidir con el `.uplugin`).
+2. Rellenar la **transparencia sobre IA** (obligatoria antes de subir ninguna versión) y la de **uso de red**
+   (ninguno), con los textos de abajo.
+3. Al menos una captura.
+4. *New Version*: subir `SatisfactoryLogic.zip`. Comprobar que muestra los destinos Windows y LinuxServer y las
+   dependencias SML y ContentLib.
+
+## Textos para la ficha (en inglés)
+
+**Short description**
+
+> Deterministic 4-bit digital logic for your factory, built with the /logic chat command: gates, timers, counters and
+> memory driving vanilla switches, machines, splitters and lights.
+
+**Description**
+
+> Satisfactory Logic adds server-side digital logic with signals 0–15, stepped every 0.1 s by the factory tick.
+> There are no new buildings: inputs read vanilla buildings (power switch levers and power, how full a machine,
+> generator, container or fluid buffer is, whether a machine is producing) and outputs drive power switches, machine
+> standby, smart and programmable splitter rules and lights.
+>
+> Parts: constants, NOT/AND/OR/XOR/NAND/NOR/XNOR (up to 8 inputs), delays, comparators, latches, toggles, clocks,
+> edge detectors, retriggerable pulses, up/down counters, a deterministic random source, D latches and bit
+> extractors. Circuits are built and wired with the `/logic` chat command and are saved with the world.
+>
+> Example: keep 8 coal generators fed and send the extra coal elsewhere only when all of them hold 80 or more, and
+> back as soon as one drops below 60.
+>
+> Unlocks: two Tier 0 HUB milestones (10 Iron Ore each) make the power switch, smart and programmable splitters,
+> lights and fluid buffers cost 1–5 Iron Ore.
+>
+> Server and every client need the mod (same version). Not affiliated with or endorsed by Coffee Stain Studios.
+
+**AI disclosure**
+
+> The source code, documentation and tests of this mod were written with Claude (Anthropic), a generative AI, under
+> the direction of the author, who tests it in game. The logic core is checked in CI by unit, property, golden,
+> mutation and fuzz tests.
+
+**Network use**
+
+> None. The mod makes no network connections of its own; it only uses Satisfactory's normal multiplayer replication.

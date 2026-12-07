@@ -46,4 +46,4 @@ estados, orden de `decode`, ids de un lote y política del `FrameDriver`), con D
    lo diga; antes, que decida D37 (formato del guardado con piezas nuevas) y D39 (primer paso del `edge`).
 4. Seguir la [hoja de ruta](roadmap.md) en carriles paralelos: la 0.4 (energía y fluidos) y el resto de la 0.3
    (canales con nombre, cartel como pantalla, hora del día).
-5. Publicar en ficsit.app con la declaración de uso de IA cuando la prueba salga bien.
+5. Publicar en ficsit.app ([lista y textos](publicar-ficsit-app.md)) con la declaración de uso de IA cuando la prueba salga bien.
