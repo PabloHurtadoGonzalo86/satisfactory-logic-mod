@@ -6,12 +6,12 @@ añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energ�
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
 
-**0.2 (7-dic-2026): escrita, sin compilar todavía y sin probar en el juego.** Todo lo nuevo de 0.2 (sección
+**0.2 (7-dic-2026): compila en CI y está instalada en el servidor del propietario; sin probar en el juego.** Todo lo nuevo de 0.2 (sección
 [Edificios de la fábrica](#edificios-de-la-fábrica-02-sin-probar-en-el-juego)) está **sin probar en el juego**.
 
-**Estado (7-dic-2026): escrito y en compilación, sin probar en el juego.** Nada de lo que sigue está comprobado
-dentro de Satisfactory todavía. Qué falta: que la compilación en GitHub Actions salga bien, cargarlo en el servidor y
-en el cliente, y la prueba del propietario.
+**Estado (7-dic-2026): compila e instalado en un servidor dedicado, sin probar en el juego.** En el servidor se ha
+visto que carga (versión, comando `/logic`, parches y hitos de ContentLib aplicados); nada de lo que sigue está
+comprobado jugando todavía. Qué falta: la prueba del propietario con el cliente.
 
 ## Cómo se juega
 
