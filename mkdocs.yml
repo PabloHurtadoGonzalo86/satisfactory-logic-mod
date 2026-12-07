@@ -83,6 +83,7 @@ nav:
   - Prueba mínima en el PC:
       - Objetivos y criterios: spike/01-objetivos-y-criterios.md
       - Procedimiento para el propietario: spike/02-procedimiento-propietario.md
+      - Compilar en CI: spike/03-compilar-en-ci.md
   - Decisiones del proyecto: decisions/0001-decisiones-iniciales.md
   - Investigación:
       - Resumen y veredictos: research/README.md
