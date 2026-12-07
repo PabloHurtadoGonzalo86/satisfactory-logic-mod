@@ -8,7 +8,8 @@ avance del proyecto.
 !!! warning "Estado: borrador de trabajo"
     El mod todavía no existe: hoy hay teoría verificada, una especificación completa del núcleo y la
     investigación que la respalda. El núcleo del simulador (C++ sin Unreal) está implementado y en revisión, y el adaptador
-    de Unreal vendrá después. Nada de esto está publicado en ficsit.app.
+    de Unreal vendrá después. Nada de esto está publicado en ficsit.app. Lo único publicado es un mod aparte de
+    solo recetas, [Circuitry: Iron Ore Recipes](https://ficsit.app/mod/CircuitryIronOre).
 
 ## Por dónde empezar
 
