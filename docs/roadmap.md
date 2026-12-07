@@ -179,9 +179,13 @@ por familia para no chocar en `ExecuteCommand`.
   receta añadida a un hito ya comprado probablemente no llegue a las partidas existentes. Por probar.
 - **Equilibrio.** Estos edificios pasan a estar disponibles antes y casi gratis. No he comprobado en qué tier se
   desbloquea cada uno en vanilla: hay que confirmarlo en el juego.
-- **Rutas sin verificar.** Aquí no hay `.uasset` ni Docs JSON, así que ninguna ruta de receta está comprobada, ni
-  siquiera la del interruptor. La prueba de cada versión incluye buscar en el log del servidor los avisos de
-  ContentLib sobre clases no encontradas y comprobar que el hito de Tier 0 se ve bien durante el tutorial.
+- **Rutas comprobadas.** Las rutas de receta y de objeto salen del índice IoStore del servidor
+  (`tools/game_index/object-paths-CL523335.txt`), y CI (`scripts/check_contentlib_paths.py`) falla si un JSON de
+  ContentLib apunta a algo que no existe o no está en CRLF. Ojo: no todas siguen el patrón. Las estaciones de tren,
+  andenes y señales están en `/Game/FactoryGame/Buildable/Factory/Train/...`, y las puertas en
+  `/Game/FactoryGame/Recipes/Buildings/Walls/`. Tras cada actualización del juego se regenera la lista
+  (`tools/game_index/README.md`). La prueba de cada versión sigue incluyendo mirar en el log del servidor que
+  ContentLib aplica los parches y que el hito de Tier 0 se ve bien durante el tutorial.
 
 ## 7. Riesgos y pruebas
 
