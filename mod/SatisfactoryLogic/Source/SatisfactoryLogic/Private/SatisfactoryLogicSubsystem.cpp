@@ -132,6 +132,23 @@ namespace
 		case slg::Kind::Toggle: return TEXT("toggle (flips on each rising edge of in 0)");
 		case slg::Kind::Clock:
 			return FString::Printf(TEXT("clock period %u high %u"), static_cast<uint32>(Spec.p0), static_cast<uint32>(Spec.p1));
+		case slg::Kind::Edge:
+		{
+			const TCHAR* Mode = Spec.p0 == 0 ? TEXT("rising") : (Spec.p0 == 1 ? TEXT("falling") : TEXT("both"));
+			return FString::Printf(TEXT("edge %s (15 for one step when in 0 %s)"), Mode,
+				Spec.p0 == 0 ? TEXT("goes from 0 to > 0") : (Spec.p0 == 1 ? TEXT("goes from > 0 to 0") : TEXT("changes between 0 and > 0")));
+		}
+		case slg::Kind::Pulse:
+			return FString::Printf(TEXT("pulse %u steps (15 for %u steps after in 0 rises; a new rise restarts it)"),
+				static_cast<uint32>(Spec.p0), static_cast<uint32>(Spec.p0));
+		case slg::Kind::Counter:
+			return FString::Printf(TEXT("counter 0..%u %s (in 0 = up, in 1 = down, in 2 = reset; counts rising edges)"),
+				static_cast<uint32>(Spec.p0), Spec.p1 == 0 ? TEXT("clamp") : TEXT("wrap"));
+		case slg::Kind::Random: return TEXT("random (in 0 = advance: a new value 0-15 every step while in 0 > 0)");
+		case slg::Kind::DLatch: return TEXT("dlatch (in 0 = D, in 1 = enable: copies D while enable > 0, else holds)");
+		case slg::Kind::Bit:
+			return FString::Printf(TEXT("bit %u (15 if bit %u of in 0 is set, else 0)"), static_cast<uint32>(Spec.p0),
+				static_cast<uint32>(Spec.p0));
 		}
 		return TEXT("?");
 	}
@@ -515,7 +532,7 @@ namespace
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 0.2.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("Satisfactory Logic 0.3.0 - signals are 0..15, one logic step every 0.1 s."),
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
 			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),
@@ -524,8 +541,10 @@ namespace
 			TEXT("/logic actuator [switch] <switch name or @n>  -> turns a power switch on (>0) or off (0)"),
 			TEXT("/logic add const <0-15> | not | and|or|xor|nand|nor|xnor [inputs 1-8] | delay <1-255>"),
 			TEXT("/logic add compare | subtract | latch | toggle | clock <period> <high>"),
+			TEXT("/logic add edge [rising|falling|both] | pulse <steps 1-4096> | counter <max 1-15> [clamp|wrap] | random | dlatch | bit <0-3>"),
 			TEXT("/logic connect #<from> #<to>.<input>   e.g. connect #1 #3.0 = output of part 1 to input 0 of part 3"),
-			TEXT("/logic disconnect #a #b.n | remove #id | set #const <0-15> | pulse #sensor | level #sensor"),
+			TEXT("/logic disconnect #a #b.n | remove #id | set #const <0-15>"),
+			TEXT("/logic pulse #sensor | level #sensor  -> how a sensor is read (only the instant it changes, or its level); not the pulse part"),
 			TEXT("/logic list | status | resync | clear confirm"),
 		};
 	}
@@ -1793,11 +1812,37 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			bOk = Args.Num() > 3 && ParseInt(Args[2], 2, 4096, A) && ParseInt(Args[3], 1, A - 1, B);
 			Spec = slg::makeClock(static_cast<std::uint16_t>(A), static_cast<std::uint16_t>(B));
 		}
+		else if (Kind == TEXT("edge"))
+		{
+			const FString Mode = Args.Num() > 2 ? Args[2].ToLower() : FString(TEXT("rising"));
+			slg::EdgeMode EdgeMode = slg::EdgeMode::Rising;
+			if (Mode == TEXT("falling")) { EdgeMode = slg::EdgeMode::Falling; }
+			else if (Mode == TEXT("both")) { EdgeMode = slg::EdgeMode::Both; }
+			else { bOk = Mode == TEXT("rising"); }
+			Spec = slg::makeEdge(EdgeMode);
+		}
+		else if (Kind == TEXT("pulse"))
+		{
+			bOk = Args.Num() > 2 && ParseInt(Args[2], 1, static_cast<int32>(slg::Limits{}.maxPulse), A);
+			Spec = slg::makePulse(static_cast<std::uint16_t>(A));
+		}
+		else if (Kind == TEXT("counter"))
+		{
+			bOk = Args.Num() > 2 && ParseInt(Args[2], 1, 15, A);
+			const FString Mode = Args.Num() > 3 ? Args[3].ToLower() : FString(TEXT("clamp"));
+			bOk = bOk && (Mode == TEXT("clamp") || Mode == TEXT("wrap"));
+			Spec = slg::makeCounter(static_cast<std::uint16_t>(A),
+				Mode == TEXT("wrap") ? slg::CounterMode::Wrap : slg::CounterMode::Clamp);
+		}
+		else if (Kind == TEXT("random")) { Spec = slg::makeRandom(); }
+		else if (Kind == TEXT("dlatch")) { Spec = slg::makeDLatch(); }
+		else if (Kind == TEXT("bit")) { bOk = Args.Num() > 2 && ParseInt(Args[2], 0, 3, A); Spec = slg::makeBit(static_cast<std::uint16_t>(A)); }
 		else { bOk = false; }
 
 		if (!bOk)
 		{
 			Out.Add(TEXT("Usage: /logic add const <0-15> | not | and|or|xor|nand|nor|xnor [1-8] | delay <1-255> | compare | subtract | latch | toggle | clock <period 2-4096> <high 1..period-1>"));
+			Out.Add(TEXT("       /logic add edge [rising|falling|both] | pulse <steps 1-4096> | counter <max 1-15> [clamp|wrap] | random | dlatch | bit <0-3>"));
 			return Out;
 		}
 		const slg::ComponentId Id = AddPart(Spec);

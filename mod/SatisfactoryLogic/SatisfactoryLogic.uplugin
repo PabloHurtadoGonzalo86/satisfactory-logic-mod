@@ -1,8 +1,8 @@
 {
 	"FileVersion": 3,
-	"Version": 2,
-	"VersionName": "0.2.0",
-	"SemVersion": "0.2.0",
+	"Version": 3,
+	"VersionName": "0.3.0",
+	"SemVersion": "0.3.0",
 	"GameVersion": ">=520140",
 	"FriendlyName": "Satisfactory Logic",
 	"Description": "Deterministic 4-bit (0-15) digital logic for your factory: gates, delays, latches, toggles, clocks and comparators, driven by the factory tick on the server. Inputs read vanilla buildings (power switch levers and power, how full a machine, container or fluid buffer is, whether a machine is producing) and outputs drive power switches, machine standby, smart splitters and lights. Build circuits with the /logic chat command. A Tier 0 HUB milestone (10 Iron Ore) unlocks the Power Switch, which then costs 1 Iron Ore.",
