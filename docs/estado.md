@@ -11,8 +11,8 @@ las demás secciones de la web.
 | 1. Teoría | 7 documentos en español, de binario y hexadecimal a máquinas de estado; cada cifra la genera y comprueba un script | **Hecha y revisada**: una revisión independiente halló 22 problemas de prosa y se corrigieron ([revisión](review/theory-review-20261013.md)) |
 | 2. Especificación del núcleo | Semántica, API, plan de pruebas y decisiones; tres arquitectos propusieron, dos jueces puntuaron | **Hecha**: [especificación](spec/01-semantica.md) |
 | 3. Núcleo del simulador (C++ sin Unreal) | Implementación, oráculo independiente en Python, tests, mutantes y revisiones | **Hecho y en revisión**: núcleo, capa del anfitrión, pruebas de propiedades, trazas doradas, mutantes y oráculo coinciden; las 29 ambigüedades que halló el oráculo están arbitradas ([ambigüedades](spec/ambiguities.md)) |
-| 4. Prueba mínima en el PC del propietario | Qué puede y qué no puede hacer un mod en el juego (tipo de cable, gancho de tick, edificio nativo en servidor Linux) | **Compilándose, sin probar en el juego**: criterios, procedimiento y un plugin cuyos 300 símbolos se auditaron contra el SDK ([prueba mínima](spike/01-objetivos-y-criterios.md)). El 7-dic-2026 se configuraron los tres secretos y se lanzó la primera compilación en GitHub Actions ([compilar en CI](spike/03-compilar-en-ci.md)); falta que termine bien y probarla en el juego. Es el mayor riesgo del proyecto |
-| 5. Adaptador de Unreal | Subsistema de servidor, sensores y actuadores, edificios | **Versión 0.1 escrita, sin probar en el juego** (7-dic-2026): plugin `SatisfactoryLogic` con el núcleo, el tick de fábrica, el guardado y el comando `/logic`; entradas y salidas son interruptores de energía vanilla ([README del plugin](https://github.com/PabloHurtadoGonzalo86/satisfactory-logic-mod/tree/main/mod/SatisfactoryLogic)). Sin edificios propios todavía. Falta que compile en CI y la prueba en el juego |
+| 4. Prueba mínima en el PC del propietario | Qué puede y qué no puede hacer un mod en el juego (tipo de cable, gancho de tick, edificio nativo en servidor Linux) | **Compila en CI** (7-dic-2026): el plugin se compila y empaqueta para Windows y para el servidor Linux en GitHub Actions con el motor de CSS, Wine y MSVC ([compilar en CI](spike/03-compilar-en-ci.md)). Lo que falta es la prueba dentro del juego, que se hace con la 0.1 de la fase 5 |
+| 5. Adaptador de Unreal | Subsistema de servidor, sensores y actuadores, edificios | **0.1 compila; sin probar en el juego** (7-dic-2026): plugin `SatisfactoryLogic` con el núcleo, el tick de fábrica, el guardado y el comando `/logic`; entradas y salidas son interruptores de energía vanilla, y un hito de Tier 0 (10 de mineral de hierro) desbloquea el interruptor a 1 de mineral ([README del plugin](https://github.com/PabloHurtadoGonzalo86/satisfactory-logic-mod/tree/main/mod/SatisfactoryLogic)). La **0.2** (sensores de fábrica con umbrales, divisor inteligente, standby, luces) está escrita y compilándose. Las rutas de receta de ContentLib están comprobadas en el índice del juego y la CI las revisa. Plan hasta la 1.0 en la [hoja de ruta](roadmap.md). Falta instalarla en el servidor y la prueba del propietario |
 | 6. Publicación | Mod en ficsit.app con declaración de uso de IA | Pendiente de las fases 4 y 5. La **web y el repositorio ya son públicos** desde el 13-oct-2026. Aparte, el 7-dic-2026 se publicó el mod hermano [Circuitry: Iron Ore Recipes](https://ficsit.app/mod/CircuitryIronOre) (`packs/CircuitryIronOre`), que no forma parte de este simulador |
 
 ## Qué se puede verificar aquí y qué no
@@ -39,7 +39,9 @@ estados, orden de `decode`, ids de un lote y política del `FrameDriver`), con D
 
 ## Qué sigue
 
-1. Revisar y fusionar el núcleo, y publicar sus resultados en esta web.
-2. Preparar la prueba mínima del PC: un script de un comando y una lista de comprobaciones.
-3. Una demostración interactiva del simulador en la propia web (el mismo núcleo compilado a WebAssembly).
-4. Elegir el nombre definitivo y la referencia de ficsit.app, que es permanente.
+1. Instalar la 0.1 en el servidor (con copia de seguridad y sin nadie conectado) y darle al propietario el paquete
+   para su PC; la prueba en el juego la hace él.
+2. Corregir lo que salga de esa prueba y pasar a la 0.2 (el ejemplo de los 8 generadores de carbón).
+3. Seguir la [hoja de ruta](roadmap.md) en carriles paralelos: el núcleo v2 (piezas `edge`, `pulse`, `counter`,
+   `random`, `dlatch`, `bit`) ya está en marcha aparte, porque no depende de Unreal.
+4. Publicar en ficsit.app con la declaración de uso de IA cuando la prueba salga bien.
