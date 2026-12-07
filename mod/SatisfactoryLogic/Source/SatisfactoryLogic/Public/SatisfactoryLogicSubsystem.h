@@ -55,7 +55,9 @@ enum class ESlgSensorSource : uint8
 	/** 15 while the fuse of the building's power circuit is blown, else 0. */
 	Fuse,
 	/** Consumption against production capacity of the building's power circuit, 0..15, or 15/0 against a percent. */
-	Load
+	Load,
+	/** Flow through a pipeline pump or valve against its maximum, 0..15, or 15/0 against a percent. */
+	Flow
 };
 
 /** What an actuator drives. Added in 0.2; a 0.1 save has no value and loads as PowerSwitch. */
@@ -70,8 +72,10 @@ enum class ESlgActuatorKind : uint8
 	Splitter,
 	/** A light or a light control panel: on with a signal > 0, off with 0. */
 	Light,
-	/** 0.4: when the signal goes > 0, reset the blown fuse of the building's power circuit. 0 does nothing. */
-	FuseReset
+	/** 0.4: when the signal goes from 0 to > 0, reset the blown fuse of the building's power circuit. */
+	FuseReset,
+	/** 0.4: the flow limit of a pipeline valve or pump: 0 closed, 15 fully open, n = n/15 of its maximum. */
+	Valve
 };
 
 /** Links one sensor or actuator of the logic network to a vanilla building. Saved with the world. */
@@ -105,7 +109,7 @@ struct FSlgBinding
 	/**
 	 * 0.2, fill sensors: -1 reads fullness 0..15. Otherwise the sensor reads 15 or 0 by comparing the number of items
 	 * in the read slots with this value: items >= Threshold, or items < Threshold when bBelowThreshold.
-	 * 0.4, battery and load sensors: the same with a percent (0..100) of the charge or of the load.
+	 * 0.4, battery, load and flow sensors: the same with a percent of the charge, the load or the flow.
 	 */
 	UPROPERTY(SaveGame)
 	int32 Threshold = -1;

@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/budak7273/ContentLib_Documentation/main/JsonSchemas/CL_Schematic.json",
-  "Name": "Satisfactory Logic: Power",
+  "Name": "Satisfactory Logic: Power & Fluids",
   "Type": "Milestone",
   "Tier": 0,
   "VisualKit": "Desc_OreIron_C",
@@ -14,6 +14,8 @@
   ],
   "Recipes": [
     "Recipe_PowerStorageMk1_C",
-    "Recipe_PriorityPowerSwitch_C"
+    "Recipe_PriorityPowerSwitch_C",
+    "Recipe_Valve_C",
+    "Recipe_PipelinePump_C"
   ]
 }

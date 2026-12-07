@@ -7,9 +7,11 @@ y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en 
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
 
 **0.4 (8-dic-2026): rama `feat/v0.4-energy`, compilándose en CI; no instalada; sin probar en el juego.** Lleva todo
-lo de la 0.3 y añade la energía (ver [Energía](#energía-04-sin-probar-en-el-juego)): las entradas `battery` (carga de
-las baterías del circuito), `load` (consumo contra capacidad) y `fuse` (fusible fundido), la salida `actuator fuse`
-(rearma el fusible) y un tercer hito de Tier 0 con la batería y el interruptor de prioridad.
+lo de la 0.3 y añade energía y fluidos (ver [Energía y fluidos](#energía-y-fluidos-04-sin-probar-en-el-juego)): las
+entradas `battery` (carga de las baterías del circuito), `load` (consumo contra capacidad), `fuse` (fusible fundido) y
+`flow` (caudal de una bomba o válvula), las salidas `actuator fuse` (rearma el fusible) y `actuator valve` (abre la
+válvula de 0 a 15, la primera salida analógica) y un tercer hito de Tier 0 con batería, interruptor de prioridad,
+válvula y bomba.
 
 **0.3 (7-dic-2026): rama `feat/v0.3-core-v2`, compilándose en CI; no instalada.** Añade las seis piezas del núcleo v2
 (`edge`, `pulse`, `counter`, `random`, `dlatch`, `bit`; ver [Piezas](#piezas) y [Núcleo v2](#núcleo-v2-03)). No
@@ -247,7 +249,7 @@ probablemente no llegarían. Los generadores y máquinas no se tocan: se usan lo
 (`/Game/FactoryGame/Recipes/Buildings/Recipe_<nombre>.Recipe_<nombre>_C`) están comprobadas en el índice del juego
 (`tools/game_index/`) y la CI las revisa; falta verlas aplicadas en una partida.
 
-## Energía (0.4, sin probar en el juego)
+## Energía y fluidos (0.4, sin probar en el juego)
 
 Las tres entradas y la salida nuevas miran el **circuito eléctrico** del edificio que elijas: una máquina, un
 generador, una batería, un poste o un enchufe de pared. Un interruptor de energía no vale, porque une dos circuitos
@@ -279,15 +281,27 @@ Ejemplo, encender la planta de reserva cuando las baterías bajan del 20 % y apa
 /logic connect #3 #4.0
 ```
 
-El tercer hito de Tier 0, **«Satisfactory Logic: Power»** (10 de mineral de hierro, 5 s,
+Fluidos, en una **bomba** de tubería (Mk1 o Mk2) o una **válvula** (para el juego una válvula es una bomba sin
+presión):
+
+- `sensor flow [bomba o válvula]`: el caudal que pasa contra el máximo de esa bomba o válvula, de 0 a 15. Con
+  `>=N%` o `<N%` (0–100) da 15 o 0.
+- `actuator valve [bomba o válvula]`: la primera **salida analógica**. Pone el límite de caudal según la señal:
+  **0 cerrada**, **15 abierta del todo** (el máximo de la propia bomba) y en medio `n/15` del máximo (8 es algo más
+  de la mitad). Escribe solo cuando la señal cambia; si la mueves a mano, se queda como la dejes hasta el siguiente
+  cambio. Al quitar la salida, la válvula se queda en su último valor (no se devuelve el de antes).
+
+El tercer hito de Tier 0, **«Satisfactory Logic: Power & Fluids»** (10 de mineral de hierro, 5 s,
 `ContentLib/Schematics/Schematic_HUB_SatisfactoryLogic_Power.json`), desbloquea la **batería** (*Power Storage*, 5
-de mineral de hierro) y el **interruptor de prioridad** (*Priority Power Switch*, 2), que la lógica maneja como
-cualquier otro interruptor (`actuator`, `lever`, `power0`, `power1`). Ojo: el juego también apaga los interruptores
+de mineral de hierro), el **interruptor de prioridad** (*Priority Power Switch*, 2), la **válvula** (2) y la
+**bomba de tubería** Mk1 (3). La lógica maneja el interruptor de prioridad como cualquier otro interruptor
+(`actuator`, `lever`, `power0`, `power1`). Ojo: el juego también apaga los interruptores
 de prioridad cuando falta energía, y la lógica solo escribe cuando su señal cambia, así que no lo vuelve a encender
 hasta que su señal cambie. Las rutas están en el índice del juego y la CI las revisa.
 
 Leer la carga usa los valores actuales de las estadísticas del circuito (no la gráfica, que da 0 hasta que se llena
-su historial). Sin comprobar en el juego: que esos valores se actualicen en un servidor dedicado al ritmo de la lógica,
+su historial). Sin comprobar en el juego: que esos valores (y el caudal que marca la bomba) se actualicen en un
+servidor dedicado al ritmo de la lógica, que el límite de caudal escrito por el servidor llegue a los clientes,
 y qué cuentan `load` y `battery` cuando dos circuitos están unidos por un interruptor encendido (las estadísticas son
 de cada circuito; puede que solo vean los generadores y baterías de su lado).
 

@@ -4,6 +4,7 @@
 #include "SatisfactoryLogicTickHandler.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableCircuitSwitch.h"
+#include "Buildables/FGBuildablePipelinePump.h"
 #include "Buildables/FGBuildablePowerPole.h"
 #include "Buildables/FGBuildableFactory.h"
 #include "Buildables/FGBuildableGenerator.h"
@@ -244,6 +245,7 @@ namespace
 		case ESlgSensorSource::Battery: return TEXT("battery");
 		case ESlgSensorSource::Fuse: return TEXT("fuse");
 		case ESlgSensorSource::Load: return TEXT("load");
+		case ESlgSensorSource::Flow: return TEXT("flow");
 		}
 		return TEXT("?");
 	}
@@ -604,6 +606,10 @@ namespace
 		{
 			Parts.Add(TEXT("battery fuse load"));
 		}
+		if (Building->IsA<AFGBuildablePipelinePump>())
+		{
+			Parts.Add(TEXT("flow valve"));
+		}
 		if (Building->IsA<AFGBuildableSplitterSmart>())
 		{
 			Parts.Add(TEXT("splitter"));
@@ -631,6 +637,7 @@ namespace
 			TEXT("/logic actuator [switch] <switch name or @n>  -> turns a power switch on (>0) or off (0)"),
 			TEXT("/logic sensor battery|load [building] [>=N%|<N%] | fuse [building]  -> the building's power circuit"),
 			TEXT("/logic actuator fuse [building]  -> resets the blown fuse of its circuit when the signal goes from 0 to > 0"),
+			TEXT("/logic sensor flow [pump or valve] [>=N%|<N%] | actuator valve [pump or valve]  -> 0 closed .. 15 fully open"),
 			TEXT("/logic add const <0-15> | not | and|or|xor|nand|nor|xnor [inputs 1-8] | delay <1-255>"),
 			TEXT("/logic add compare | subtract | latch | toggle | clock <period> <high>"),
 			TEXT("/logic add edge [rising|falling|both] | pulse <steps 1-4096> | counter <max 1-15> [clamp|wrap] | random | dlatch | bit <0-3>"),
@@ -929,6 +936,16 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 				Binding.bBelowThreshold);
 			return true;
 		}
+		case ESlgSensorSource::Flow:
+		{
+			const AFGBuildablePipelinePump* Pump = Cast<AFGBuildablePipelinePump>(Building);
+			if (Pump == nullptr)
+			{
+				return false;
+			}
+			OutValue = PercentReading(Pump->GetIndicatorFlowPct(), 1.0, Binding.Threshold, Binding.bBelowThreshold);
+			return true;
+		}
 		default:
 			return false;
 		}
@@ -1079,6 +1096,21 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 					Circuit->ResetFuse(nullptr);
 				}
 			}
+		}
+		return true;
+	}
+	case ESlgActuatorKind::Valve:
+	{
+		AFGBuildablePipelinePump* Pump = Cast<AFGBuildablePipelinePump>(Building);
+		if (Pump == nullptr)
+		{
+			return false;
+		}
+		// 15 is "fully open" (-1, the pump's own maximum); below that a share of the maximum, 0 closed.
+		const float Limit = Value >= 15 ? -1.0f : Pump->GetDefaultFlowLimit() * static_cast<float>(Value) / 15.0f;
+		if (!FMath::IsNearlyEqual(Pump->GetUserFlowLimit(), Limit))
+		{
+			Pump->SetUserFlowLimit(Limit);
 		}
 		return true;
 	}
@@ -1417,7 +1449,8 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 		{
 			return FString::Printf(TEXT(" <- %s %s"), *SwitchLabel(Binding.Switch.Get()), SourceName(Binding.Source));
 		}
-		const bool bPercent = Binding.Source == ESlgSensorSource::Battery || Binding.Source == ESlgSensorSource::Load;
+		const bool bPercent = Binding.Source == ESlgSensorSource::Battery || Binding.Source == ESlgSensorSource::Load
+			|| Binding.Source == ESlgSensorSource::Flow;
 		const FString Threshold = Binding.Threshold < 0
 			? FString()
 			: FString::Printf(TEXT(" %s%d%s"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold,
@@ -1439,6 +1472,8 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 		return FString::Printf(TEXT(" -> light %s"), *BuildingLabel(Binding.Target.Get()));
 	case ESlgActuatorKind::FuseReset:
 		return FString::Printf(TEXT(" -> fuse reset of the circuit of %s (when it goes from 0 to > 0)"), *BuildingLabel(Binding.Target.Get()));
+	case ESlgActuatorKind::Valve:
+		return FString::Printf(TEXT(" -> flow limit of %s (0 closed, 15 fully open)"), *BuildingLabel(Binding.Target.Get()));
 	}
 	return TEXT(" -> ?");
 }
@@ -1832,6 +1867,31 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Link.Source = ESlgSensorSource::Running;
 			}
 		}
+		else if (Kind == TEXT("flow"))
+		{
+			int32 To = Args.Num();
+			int32 Percent = -1;
+			bool bBelow = false;
+			if (To > 2 && ParsePercent(Args[To - 1], 100, Percent, bBelow))
+			{
+				Link.Threshold = Percent;
+				Link.bBelowThreshold = bBelow;
+				--To;
+			}
+			AFGBuildable* Building = FindBuilding(Between(2, To), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (!Building->IsA<AFGBuildablePipelinePump>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a pipeline pump or valve."), *BuildingLabel(Building)));
+				return Out;
+			}
+			Link.Target = Building;
+			Link.Source = ESlgSensorSource::Flow;
+		}
 		else if (Kind == TEXT("battery") || Kind == TEXT("fuse") || Kind == TEXT("load"))
 		{
 			int32 To = Args.Num();
@@ -1868,7 +1928,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		else
 		{
 			Out.Add(TEXT("Usage: /logic sensor fill [in|out] [building] [>=N|<N] | fluid [building] | running [building] | lever|power0|power1 [switch]"));
-			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building]"));
+			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building] | flow [pump or valve] [>=N%|<N%]"));
 			Out.Add(TEXT("[building] is a /logic name, @n from /logic near, or nothing for the one you are looking at."));
 			return Out;
 		}
@@ -1957,6 +2017,22 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Link.SplitterOutput = Output;
 				Out.Add(FString::Printf(TEXT("Rules now: %s"), *DescribeRules(Splitter->GetSortRules())));
 			}
+		}
+		else if (Kind == TEXT("valve"))
+		{
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (!Building->IsA<AFGBuildablePipelinePump>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a pipeline pump or valve."), *BuildingLabel(Building)));
+				return Out;
+			}
+			Link.Target = Building;
+			Link.ActuatorKind = ESlgActuatorKind::Valve;
 		}
 		else if (Kind == TEXT("fuse"))
 		{
