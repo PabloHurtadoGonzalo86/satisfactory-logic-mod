@@ -17,13 +17,20 @@ on:
       plugin:
         description: Plugin folder under mod/ to package
         type: string
-        default: SlgSpike
+        default: SatisfactoryLogic
+      targets:
+        description: windows-and-linux (client + dedicated server) or linux-server (faster, no Wine or MSVC)
+        type: choice
+        options:
+          - windows-and-linux
+          - linux-server
+        default: windows-and-linux
 
 permissions:
   contents: read
 
 concurrency:
-  group: mod-build
+  group: mod-build-${{ inputs.plugin }}-${{ inputs.targets }}-${{ github.sha }}
   cancel-in-progress: false
 
 defaults:
@@ -79,13 +86,31 @@ jobs:
       - name: Dependencies
         run: sudo apt-get update && sudo apt-get install -y wget build-essential zstd dos2unix msitools perl
 
+      # /opt belongs to root: without this the restore downloads the cache but cannot unpack it, and Wine is rebuilt.
+      - name: Make /opt/wine writable for the Wine cache
+        if: inputs.targets != 'linux-server'
+        run: sudo mkdir -p /opt/wine && sudo chown "$USER" /opt/wine
+
+      - name: Restore the built Wine
+        id: wine-cache
+        if: inputs.targets != 'linux-server'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /opt/wine
+          key: wine-${{ env.WINE_VERSION }}-mr9640-opt-v1
+
       - name: Setup Wine (with the oleaut32 typelib patch, as SML CI)
+        if: inputs.targets != 'linux-server'
+        env:
+          WINE_CACHED: ${{ steps.wine-cache.outputs.cache-hit }}
         run: |
           sudo apt-get install -y gcc-multilib gcc-mingw-w64 libasound2-dev bluez libpulse-dev libdbus-1-dev \
             libfontconfig-dev libfreetype-dev libgnutls28-dev libgl-dev libunwind-dev libx11-dev libxcomposite-dev \
             libxcursor-dev libxfixes-dev libxi-dev libxrandr-dev libxrender-dev libxext-dev libwayland-bin \
             libwayland-dev libegl-dev libxkbcommon-dev libxkbregistry-dev libgstreamer1.0-dev \
             libgstreamer-plugins-base1.0-dev libosmesa6-dev libsdl2-dev libudev-dev libvulkan-dev flex bison
+          echo "Wine cache hit: ${WINE_CACHED:-no}"
+          if [ "$WINE_CACHED" != true ]; then
           wget -q -O "$RUNNER_TEMP/wine_typelib.patch" https://gitlab.winehq.org/wine/wine/-/merge_requests/9640.patch
           sha256sum "$RUNNER_TEMP/wine_typelib.patch"
           sudo mkdir -p /mnt/wine-src && sudo chown "$USER" /mnt/wine-src
@@ -93,18 +118,31 @@ jobs:
           cd /mnt/wine-src
           git -c user.email=ci@example.com -c user.name=CI am "$RUNNER_TEMP/wine_typelib.patch"
           mkdir build && cd build
-          ../configure --enable-archs=x86_64,i386 --without-tests > /dev/null
+          ../configure --prefix=/opt/wine --enable-archs=x86_64,i386 --without-tests > /dev/null
           make -j"$(nproc)" > /dev/null
-          sudo make install > /dev/null
+          make install > /dev/null
           cd / && sudo rm -rf /mnt/wine-src
+          fi
+          export PATH="/opt/wine/bin:$PATH"
+          echo "/opt/wine/bin" >> "$GITHUB_PATH"
           export WINEPREFIX="$RUNNER_TEMP/.wine"
           mkdir -p "$WINEPREFIX"
-          WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u
-          wineserver -w
+          test -x /opt/wine/bin/wine && /opt/wine/bin/wine --version
+          WINEDLLOVERRIDES="mscoree,mshtml=" timeout 600 wineboot -u
+          timeout 600 wineserver -w
           echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
           echo "WINEDEBUG=-all" >> "$GITHUB_ENV"
 
+      # Saved right away (not in a post step) so a later compile failure still keeps the hour-long Wine build.
+      - name: Save the built Wine
+        if: inputs.targets != 'linux-server' && steps.wine-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /opt/wine
+          key: wine-${{ env.WINE_VERSION }}-mr9640-opt-v1
+
       - name: Setup MSVC (msvc-wine, as SML CI)
+        if: inputs.targets != 'linux-server'
         run: |
           git clone https://github.com/mircearoata/msvc-wine.git "$RUNNER_TEMP/msvc-wine"
           git -C "$RUNNER_TEMP/msvc-wine" checkout --detach "$MSVC_WINE_SHA"
@@ -122,7 +160,7 @@ jobs:
             '"$(dirname "$0")"/wine-msvc.sh "$SDKDEBUGBINDIR/pdbcopy.exe" "$@"' > "$MSVC_DIR/bin/x64/pdbcopy"
           ln -sf ./pdbcopy "$MSVC_DIR/bin/x64/pdbcopy.exe"
           chmod +x "$MSVC_DIR"/bin/x64/pdbcopy*
-          rm -rf /mnt/msvc-download
+          sudo rm -rf /mnt/msvc-download
           echo "UE_WINE_MSVC=$(realpath "$MSVC_DIR")" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,15 +220,30 @@ jobs:
       - name: Build editor (Linux Development)
         run: '"$UE_DIR/Engine/Build/BatchFiles/Linux/Build.sh" FactoryEditor Linux Development -project=/tmp/work/SML/FactoryGame.uproject'
 
-      - name: Package plugin (Win64 client + Linux server)
+      - name: Package plugin
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          ulimit -n 1048576 || ulimit -n "$(ulimit -Hn)"
+          if [ "$TARGETS" = linux-server ]; then
+            platform_args=(-noclient -serverplatform=Linux)
+          else
+            platform_args=(-clientconfig=Shipping -platform=Win64 -serverplatform=Linux)
+          fi
+          "$UE_DIR/Engine/Build/BatchFiles/RunUAT.sh" -ScriptsForProject=/tmp/work/SML/FactoryGame.uproject \
+            PackagePlugin -Project=/tmp/work/SML/FactoryGame.uproject -dlcname="$PLUGIN" \
+            -merge -build -server -serverconfig=Shipping "${platform_args[@]}" -nocompileeditor -installed
+
+      - name: Add the plugin's ContentLib files to every target in the zip
         env:
           PLUGIN: ${{ inputs.plugin }}
         run: |
-          ulimit -n 1048576 || ulimit -n "$(ulimit -Hn)"
-          "$UE_DIR/Engine/Build/BatchFiles/RunUAT.sh" -ScriptsForProject=/tmp/work/SML/FactoryGame.uproject \
-            PackagePlugin -Project=/tmp/work/SML/FactoryGame.uproject -dlcname="$PLUGIN" \
-            -merge -build -server -clientconfig=Shipping -serverconfig=Shipping \
-            -platform=Win64 -serverplatform=Linux -nocompileeditor -installed
+          if [ ! -d "/tmp/work/SML/Mods/$PLUGIN/ContentLib" ]; then echo "no ContentLib folder"; exit 0; fi
+          for z in /tmp/work/SML/Saved/ArchivedPlugins/"$PLUGIN"/*.zip; do
+            python3 -I "$GITHUB_WORKSPACE/logic/scripts/add_contentlib_to_zip.py" "/tmp/work/SML/Mods/$PLUGIN" "$z"
+            unzip -l "$z" | grep -E "ContentLib|\.uplugin$"
+          done
 
       - name: Upload the mod zip only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
