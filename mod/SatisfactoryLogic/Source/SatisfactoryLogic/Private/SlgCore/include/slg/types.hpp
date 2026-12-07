@@ -27,9 +27,28 @@ enum class Status : std::uint8_t {
   FormatTooNew
 };
 
-enum class Kind : std::uint8_t { Const = 1, Sensor, Actuator, Gate, Delay, Compare, Latch, Toggle, Clock };
+// Codes 1..9 are the v0 catalog; 10..15 are core v2 (01 section 3.1) and need blob formatVersion 2. Never renumbered.
+enum class Kind : std::uint8_t {
+  Const = 1,
+  Sensor,
+  Actuator,
+  Gate,
+  Delay,
+  Compare,
+  Latch,
+  Toggle,
+  Clock,
+  Edge,
+  Pulse,
+  Counter,
+  Random,
+  DLatch,
+  Bit
+};
 enum class GateOp : std::uint8_t { And, Or, Xor };
 enum class CompareMode : std::uint8_t { Compare, Subtract };
+enum class EdgeMode : std::uint8_t { Rising, Falling, Both };
+enum class CounterMode : std::uint8_t { Clamp, Wrap };
 
 struct Limits {
   std::uint32_t maxComponents = 8192;
@@ -39,6 +58,7 @@ struct Limits {
   std::uint16_t maxDelay = 255;
   std::uint16_t maxClockPeriod = 4096;
   std::uint8_t maxArity = 8;
+  std::uint16_t maxPulse = 4096;  // cap of Pulse(n)
 };
 
 struct Spec {
@@ -63,11 +83,20 @@ constexpr Spec makeToggle() noexcept { return Spec{Kind::Toggle, 0, 0, 0}; }
 constexpr Spec makeClock(std::uint16_t period, std::uint16_t high) noexcept {
   return Spec{Kind::Clock, period, high, 0};
 }
+constexpr Spec makeEdge(EdgeMode mode) noexcept { return Spec{Kind::Edge, static_cast<std::uint16_t>(mode), 0, 0}; }
+constexpr Spec makePulse(std::uint16_t length) noexcept { return Spec{Kind::Pulse, length, 0, 0}; }
+constexpr Spec makeCounter(std::uint16_t maxCount, CounterMode mode) noexcept {
+  return Spec{Kind::Counter, maxCount, static_cast<std::uint16_t>(mode), 0};
+}
+constexpr Spec makeRandom() noexcept { return Spec{Kind::Random, 0, 0, 0}; }
+constexpr Spec makeDLatch() noexcept { return Spec{Kind::DLatch, 0, 0, 0}; }
+constexpr Spec makeBit(std::uint16_t index) noexcept { return Spec{Kind::Bit, index, 0, 0}; }
 
 // State a component has when every input reads 0 (01 section 6.1, last column).
 std::uint16_t restSeed(const Spec&) noexcept;
 
-// BadSpec for a malformed spec or seed; LimitExceeded when arity, Delay length or Clock period exceeds its `Limits` cap.
+// BadSpec for a malformed spec or seed; LimitExceeded when arity, Delay length, Clock period or Pulse length exceeds its
+// `Limits` cap.
 Status validate(const Spec&, std::uint16_t seed, const Limits&) noexcept;
 
 }  // namespace slg

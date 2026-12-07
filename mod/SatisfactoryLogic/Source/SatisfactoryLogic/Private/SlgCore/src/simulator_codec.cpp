@@ -9,13 +9,23 @@
 namespace slg {
 namespace {
 
-constexpr std::uint16_t kFormatVersion = 1;
+// Newest container this build reads. encode writes the lowest version that holds the netlist: 1 (the core v1 bytes
+// exactly) unless a core v2 kind is present, then 2 (02 section 6.5).
+constexpr std::uint16_t kFormatVersion = 2;
+constexpr std::uint16_t kOldestFormatVersion = 1;
 constexpr std::uint16_t kSemanticsVersion = 1;
 constexpr std::size_t kHeaderBytes = 32;
 constexpr std::size_t kTailBytes = 8;
 constexpr std::uint64_t kComponentRecordBytes = 11;
 constexpr std::uint64_t kWireRecordBytes = 10;
 constexpr std::uint8_t kMagic[4] = {0x53, 0x4C, 0x47, 0x43};  // "SLGC"
+
+std::uint16_t lowestFormatVersion(std::span<const std::pair<ComponentId, Spec>> comps) noexcept {
+  for (const auto& entry : comps) {
+    if (internal::isCoreV2Kind(entry.second.kind)) return kFormatVersion;
+  }
+  return kOldestFormatVersion;
+}
 
 }  // namespace
 
@@ -28,7 +38,7 @@ std::vector<std::uint8_t> Simulator::encode() const {
                 wires.size() * kWireRecordBytes);
   internal::ByteWriter out(bytes);
   for (const std::uint8_t m : kMagic) out.u8(m);
-  out.u16(kFormatVersion);
+  out.u16(lowestFormatVersion(comps));
   out.u16(kSemanticsVersion);
   out.u32(hostStepMicros_);
   out.u64(tick_);
@@ -67,14 +77,14 @@ Status Simulator::decode(std::span<const std::uint8_t> bytes, const Limits& limi
     if (bytes[i] != kMagic[i]) return Status::FormatCorrupt;
   }
   if (bytes.size() < 8) return Status::FormatCorrupt;
+  std::uint16_t formatVersion = 0;
   {
     ByteReader versions(bytes.subspan(4));
-    std::uint16_t formatVersion = 0;
     std::uint16_t semanticsVersion = 0;
     versions.u16(formatVersion);
     versions.u16(semanticsVersion);
     if (formatVersion > kFormatVersion || semanticsVersion > kSemanticsVersion) return Status::FormatTooNew;
-    if (formatVersion != kFormatVersion || semanticsVersion != kSemanticsVersion) return Status::FormatCorrupt;
+    if (formatVersion < kOldestFormatVersion || semanticsVersion < kSemanticsVersion) return Status::FormatCorrupt;
   }
   if (bytes.size() < kHeaderBytes + kTailBytes) return Status::FormatCorrupt;
 
@@ -108,6 +118,7 @@ Status Simulator::decode(std::span<const std::uint8_t> bytes, const Limits& limi
   std::vector<std::uint8_t> state;
   std::uint64_t delayCells = 0;
   ComponentId previousId = 0;
+  bool usesCoreV2 = false;
   for (std::uint32_t i = 0; i < componentCount; ++i) {
     std::uint32_t id = 0;
     std::uint8_t kind = 0;
@@ -119,6 +130,8 @@ Status Simulator::decode(std::span<const std::uint8_t> bytes, const Limits& limi
     if (!internal::validKindByte(kind)) return Status::FormatCorrupt;
 
     const Spec spec{static_cast<Kind>(kind), p0, p1, p2};
+    if (!internal::kindInFormat(spec.kind, formatVersion)) return Status::FormatCorrupt;  // before its parameters
+    usesCoreV2 = usesCoreV2 || internal::isCoreV2Kind(spec.kind);
     const Status params = internal::validateParams(spec, limits);
     if (params == Status::LimitExceeded) return Status::LimitExceeded;
     if (params != Status::Ok) return Status::FormatCorrupt;
@@ -131,6 +144,8 @@ Status Simulator::decode(std::span<const std::uint8_t> bytes, const Limits& limi
     comps.emplace_back(id, spec);
     previousId = id;
   }
+  // A v2 blob of a v1-only netlist is a second encoding of it (I6): encode would have written v1.
+  if (formatVersion != kOldestFormatVersion && !usesCoreV2) return Status::FormatCorrupt;
   if (nextId == 0 || nextId <= previousId) return Status::FormatCorrupt;
 
   std::vector<Wire> wires;
