@@ -131,7 +131,7 @@ jobs:
             '"$(dirname "$0")"/wine-msvc.sh "$SDKDEBUGBINDIR/pdbcopy.exe" "$@"' > "$MSVC_DIR/bin/x64/pdbcopy"
           ln -sf ./pdbcopy "$MSVC_DIR/bin/x64/pdbcopy.exe"
           chmod +x "$MSVC_DIR"/bin/x64/pdbcopy*
-          rm -rf /mnt/msvc-download
+          sudo rm -rf /mnt/msvc-download
           echo "UE_WINE_MSVC=$(realpath "$MSVC_DIR")" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

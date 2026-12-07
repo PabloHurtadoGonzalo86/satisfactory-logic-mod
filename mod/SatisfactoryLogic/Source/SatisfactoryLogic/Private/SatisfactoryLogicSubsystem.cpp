@@ -694,6 +694,12 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		Binding.Source = Source;
 		Binding.Switch = Switch;
 		Bindings.Add(Binding);
+		if (!bSensor)
+		{
+			// A new actuator starts "confirmed" at its current command and is never written at creation (spec 02
+			// section 7.5). The player expects the switch to follow the logic right away, so ask for one delivery.
+			Driver.resync();
+		}
 		Out.Add(bSensor
 			? FString::Printf(TEXT("#%u = input from %s (%s)."), static_cast<uint32>(Id), *SwitchLabel(Switch), SourceName(Source))
 			: FString::Printf(TEXT("#%u = output to %s. Wire something into %u.0."), static_cast<uint32>(Id),
