@@ -118,6 +118,16 @@ struct FSlgBinding
 	/** 0.2, splitter actuator: the rules the splitter had before the override, put back when the signal returns to 0. */
 	UPROPERTY(SaveGame)
 	TArray<FSplitterSortRule> SavedSortRules;
+
+	/**
+	 * 0.2.1, sensors: read with /logic pulse. The driver's Pulse mode turns every offered reading into a one-step pulse
+	 * (spec 02 section 7.2), so a pulse sensor is offered a reading only when it differs from the previous one.
+	 */
+	UPROPERTY(SaveGame)
+	bool bPulse = false;
+
+	/** Not saved: the last reading of a pulse sensor, -1 before the first one (which only sets it, never pulses). */
+	int32 LastReading = -1;
 };
 
 /** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */

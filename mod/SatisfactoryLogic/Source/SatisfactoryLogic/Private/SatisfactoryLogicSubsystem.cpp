@@ -5,6 +5,7 @@
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableCircuitSwitch.h"
 #include "Buildables/FGBuildableFactory.h"
+#include "Buildables/FGBuildableGenerator.h"
 #include "Buildables/FGBuildableGeneratorFuel.h"
 #include "Buildables/FGBuildableGeneratorNuclear.h"
 #include "Buildables/FGBuildableLightSource.h"
@@ -71,7 +72,6 @@ namespace
 	/** Half size of the box around the aimed point used to find a building drawn as instances (cm). */
 	constexpr double AimBoxHalfSize = 25.0;
 	/** Last resort around the aimed point: the closest building pivot within this distance (cm). */
-	constexpr float AimSearchRadius = 800.0f;
 	/** Fixed point of the per-slot fill average (one full slot). */
 	constexpr int64 FillScale = 1 << 20;
 
@@ -122,6 +122,10 @@ namespace
 			if (Spec.p0 == 1 && Spec.p1 == 1 && Spec.p2 == 1)
 			{
 				return TEXT("not");
+			}
+			if (Spec.p0 == 2 && Spec.p1 != 0)
+			{
+				return FString::Printf(TEXT("xnor %u inputs"), static_cast<uint32>(Spec.p2));
 			}
 			return FString::Printf(TEXT("%s%s %u inputs"), Spec.p1 != 0 ? TEXT("n") : TEXT(""), Op,
 				static_cast<uint32>(Spec.p2));
@@ -492,6 +496,16 @@ namespace
 	}
 
 	/** What /logic can do with a building, for /logic buildings and /logic look. */
+	/**
+	 * Standby only where pausing production means something: machines, generators and extractors. Storage, fluid
+	 * buffers, train platforms and the trading post are factories too, but what a pause does there is unknown.
+	 */
+	bool HasStandby(const AFGBuildable* Building)
+	{
+		return Building->IsA<AFGBuildableManufacturer>() || Building->IsA<AFGBuildableGenerator>()
+			|| Building->IsA<AFGBuildableResourceExtractorBase>();
+	}
+
 	FString Capabilities(AFGBuildable* Building)
 	{
 		TArray<FString> Parts;
@@ -512,6 +526,9 @@ namespace
 		if (Building->IsA<AFGBuildableFactory>())
 		{
 			Parts.Add(TEXT("running"));
+		}
+		if (HasStandby(Building))
+		{
 			Parts.Add(TEXT("standby"));
 		}
 		if (Building->IsA<AFGBuildableSplitterSmart>())
@@ -842,6 +859,12 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Value)
 {
 	const bool bOn = Value > 0;
+	if (Runtime == nullptr || !HasInputWire(Runtime->Sim, static_cast<slg::ComponentId>(Binding.ComponentId)))
+	{
+		// Nothing connected: a resync (or a disconnect) must not switch a circuit off, put a machine in standby or turn
+		// a light off with the default 0. Acknowledged without writing; connecting an input delivers the real value.
+		return true;
+	}
 	if (Binding.ActuatorKind == ESlgActuatorKind::PowerSwitch)
 	{
 		AFGBuildableCircuitSwitch* Switch = Binding.Switch.Get();
@@ -860,12 +883,6 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 	if (!IsValid(Building) || !Building->HasAuthority())
 	{
 		return false;
-	}
-	if ((Binding.ActuatorKind == ESlgActuatorKind::Standby || Binding.ActuatorKind == ESlgActuatorKind::Light)
-		&& (Runtime == nullptr || !HasInputWire(Runtime->Sim, static_cast<slg::ComponentId>(Binding.ComponentId))))
-	{
-		// Nothing connected: a resync must not put a machine in standby or turn a light off with the default 0.
-		return true;
 	}
 	switch (Binding.ActuatorKind)
 	{
@@ -991,14 +1008,25 @@ void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*Buil
 
 	slg::host::FrameDriver& Driver = *Runtime->Driver;
 
-	// 4. One reading per resolved sensor; no reading, no offer (the logic keeps the last good value).
-	for (const FSlgBinding& Binding : Bindings)
+	// 4. One reading per resolved sensor; no reading, no offer (the logic keeps the last good value). A pulse sensor
+	// is offered only a change: the driver makes every offered reading a one-step pulse.
+	for (FSlgBinding& Binding : Bindings)
 	{
 		uint8 Value = 0;
-		if (Binding.Role == ESlgBindingRole::Sensor && ReadSensor(Binding, Value))
+		if (Binding.Role != ESlgBindingRole::Sensor || !ReadSensor(Binding, Value))
 		{
-			Driver.offer(static_cast<slg::ComponentId>(Binding.ComponentId), Value);
+			continue;
 		}
+		if (Binding.bPulse)
+		{
+			const bool bChanged = Binding.LastReading >= 0 && Binding.LastReading != static_cast<int32>(Value);
+			Binding.LastReading = Value;
+			if (!bChanged)
+			{
+				continue;
+			}
+		}
+		Driver.offer(static_cast<slg::ComponentId>(Binding.ComponentId), Value);
 	}
 
 	// 5. Run the steps.
@@ -1116,7 +1144,16 @@ AFGBuildable* ASatisfactoryLogicSubsystem::FindAimedBuilding(AFGPlayerController
 	// Best effort: on a dedicated server the view point of a remote player is what the server last heard from it.
 	FVector ViewLocation;
 	FRotator ViewRotation;
-	Player->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	// The pawn's eyes first: its control rotation reaches the server with every move, and FGCharacterPlayer overrides
+	// GetPawnViewLocation and GetViewRotation. The camera view point is the fallback when there is no pawn.
+	if (APawn* Pawn = Player->GetPawn())
+	{
+		Pawn->GetActorEyesViewPoint(ViewLocation, ViewRotation);
+	}
+	else
+	{
+		Player->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	}
 	const FVector TraceEnd = ViewLocation + ViewRotation.Vector() * MaxAimDistance;
 	FCollisionQueryParams QueryParams(FName(TEXT("SatisfactoryLogicAim")), false, Player->GetPawn());
 	FHitResult Hit;
@@ -1163,13 +1200,9 @@ AFGBuildable* ASatisfactoryLogicSubsystem::FindAimedBuilding(AFGPlayerController
 	// game does not export (undefined symbol at link time).
 	BuildableSubsystem->GetCollidingBuildablesInBoundingBox(InBox,
 		FBox(ImpactPoint - FVector(AimBoxHalfSize), ImpactPoint + FVector(AimBoxHalfSize)));
+	// No wider guess (0.2 took the nearest usable building within 8 m, which could be a neighbour of the wall or floor
+	// you look at): better a refusal than an output wired to the wrong machine.
 	AFGBuildable* Best = Closest(InBox);
-	if (Best == nullptr)
-	{
-		TArray<AFGBuildable*> Around;
-		BuildableSubsystem->GetNearestBuildables(Around, ImpactPoint, AimSearchRadius);
-		Best = Closest(Around);
-	}
 	if (Best == nullptr)
 	{
 		OutError = TEXT("What you are looking at is not a building the logic can use. Try /logic near.");
@@ -1719,9 +1752,9 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Link.Target = Building;
 			if (Kind == TEXT("standby"))
 			{
-				if (!Building->IsA<AFGBuildableFactory>())
+				if (!HasStandby(Building))
 				{
-					Out.Add(FString::Printf(TEXT("%s has no standby."), *BuildingLabel(Building)));
+					Out.Add(FString::Printf(TEXT("%s has no standby (only machines, generators and extractors)."), *BuildingLabel(Building)));
 					return Out;
 				}
 				Link.ActuatorKind = ESlgActuatorKind::Standby;
@@ -1749,6 +1782,17 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 						*BuildingLabel(Building), *DescribeRules(Splitter->GetSortRules())));
 					return Out;
 				}
+				for (const FSlgBinding& Other : Bindings)
+				{
+					if (Other.Role == ESlgBindingRole::Actuator && Other.ActuatorKind == ESlgActuatorKind::Splitter
+						&& Other.Target.Get() == Building)
+					{
+						// Two overrides on one splitter would save each other's rules and lose the player's for good.
+						Out.Add(FString::Printf(TEXT("%s already has an output: #%lld. Use one actuator per splitter and combine the signals with gates."),
+							*BuildingLabel(Building), Other.ComponentId));
+						return Out;
+					}
+				}
 				Link.ActuatorKind = ESlgActuatorKind::Splitter;
 				Link.SplitterOutput = Output;
 				Out.Add(FString::Printf(TEXT("Rules now: %s"), *DescribeRules(Splitter->GetSortRules())));
@@ -1771,14 +1815,8 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		{
 			return Out;
 		}
-		if (Link.ActuatorKind == ESlgActuatorKind::PowerSwitch)
-		{
-			// A new actuator starts "confirmed" at its current command and is never written at creation (spec 02
-			// section 7.5). The player expects the switch to follow the logic right away, so ask for one delivery.
-			// The other kinds wait until something is connected to them (see connect), so a machine is not put in
-			// standby by an actuator that has no input yet.
-			Driver.resync();
-		}
+		// A new actuator starts "confirmed" at its current command and is never written at creation (spec 02 section
+		// 7.5): the switch, machine or light stays as it is until something is connected to it (see connect).
 		Out.Add(FString::Printf(TEXT("#%u = output%s. Connect something to #%u.0."), static_cast<uint32>(Id),
 			*DescribeBinding(Link), static_cast<uint32>(Id)));
 		return Out;
@@ -1953,6 +1991,11 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		}
 		Driver.setSensorMode(static_cast<slg::ComponentId>(Id),
 			Verb == TEXT("pulse") ? slg::host::SensorMode::Pulse : slg::host::SensorMode::Level);
+		if (FSlgBinding* Mutable = FindBindingMutable(Id))
+		{
+			Mutable->bPulse = Verb == TEXT("pulse");
+			Mutable->LastReading = -1;
+		}
 		Out.Add(FString::Printf(TEXT("#%d reads as %s."), Id, *Verb));
 		return Out;
 	}
@@ -1976,6 +2019,10 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		}
 		for (const slg::Wire& Wire : Sim.netlist().wires())
 		{
+			if (Lines > MaxListedLines)
+			{
+				break; // already cut while listing the parts
+			}
 			if (++Lines > MaxListedLines)
 			{
 				Out.Add(TEXT("... (list cut)"));
