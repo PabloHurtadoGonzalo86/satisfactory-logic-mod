@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mod-build-${{ inputs.plugin }}-${{ inputs.targets }}
+  group: mod-build-${{ inputs.plugin }}-${{ inputs.targets }}-${{ github.sha }}
   cancel-in-progress: false
 
 defaults:
@@ -86,14 +86,26 @@ jobs:
       - name: Dependencies
         run: sudo apt-get update && sudo apt-get install -y wget build-essential zstd dos2unix msitools perl
 
+      - name: Restore the built Wine
+        id: wine-cache
+        if: inputs.targets != 'linux-server'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /opt/wine
+          key: wine-${{ env.WINE_VERSION }}-mr9640-opt-v1
+
       - name: Setup Wine (with the oleaut32 typelib patch, as SML CI)
         if: inputs.targets != 'linux-server'
+        env:
+          WINE_CACHED: ${{ steps.wine-cache.outputs.cache-hit }}
         run: |
           sudo apt-get install -y gcc-multilib gcc-mingw-w64 libasound2-dev bluez libpulse-dev libdbus-1-dev \
             libfontconfig-dev libfreetype-dev libgnutls28-dev libgl-dev libunwind-dev libx11-dev libxcomposite-dev \
             libxcursor-dev libxfixes-dev libxi-dev libxrandr-dev libxrender-dev libxext-dev libwayland-bin \
             libwayland-dev libegl-dev libxkbcommon-dev libxkbregistry-dev libgstreamer1.0-dev \
             libgstreamer-plugins-base1.0-dev libosmesa6-dev libsdl2-dev libudev-dev libvulkan-dev flex bison
+          if [ "$WINE_CACHED" != true ]; then
+          sudo mkdir -p /opt/wine && sudo chown "$USER" /opt/wine
           wget -q -O "$RUNNER_TEMP/wine_typelib.patch" https://gitlab.winehq.org/wine/wine/-/merge_requests/9640.patch
           sha256sum "$RUNNER_TEMP/wine_typelib.patch"
           sudo mkdir -p /mnt/wine-src && sudo chown "$USER" /mnt/wine-src
@@ -101,16 +113,27 @@ jobs:
           cd /mnt/wine-src
           git -c user.email=ci@example.com -c user.name=CI am "$RUNNER_TEMP/wine_typelib.patch"
           mkdir build && cd build
-          ../configure --enable-archs=x86_64,i386 --without-tests > /dev/null
+          ../configure --prefix=/opt/wine --enable-archs=x86_64,i386 --without-tests > /dev/null
           make -j"$(nproc)" > /dev/null
-          sudo make install > /dev/null
+          make install > /dev/null
           cd / && sudo rm -rf /mnt/wine-src
+          fi
+          export PATH="/opt/wine/bin:$PATH"
+          echo "/opt/wine/bin" >> "$GITHUB_PATH"
           export WINEPREFIX="$RUNNER_TEMP/.wine"
           mkdir -p "$WINEPREFIX"
           WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u
           wineserver -w
           echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
           echo "WINEDEBUG=-all" >> "$GITHUB_ENV"
+
+      # Saved right away (not in a post step) so a later compile failure still keeps the hour-long Wine build.
+      - name: Save the built Wine
+        if: inputs.targets != 'linux-server' && steps.wine-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /opt/wine
+          key: wine-${{ env.WINE_VERSION }}-mr9640-opt-v1
 
       - name: Setup MSVC (msvc-wine, as SML CI)
         if: inputs.targets != 'linux-server'
