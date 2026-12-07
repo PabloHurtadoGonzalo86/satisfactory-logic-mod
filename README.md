@@ -3,7 +3,8 @@
 > **Estado: borrador de trabajo.** El repositorio es público desde el 13-oct-2026 para servir la web de
 > documentación: **<https://pablohurtadogonzalo86.github.io/satisfactory-logic-mod/>**. El mod todavía no existe y
 > no está publicado en ficsit.app. El nombre definitivo y la referencia de ficsit.app (`mod_reference`, permanente
-> una vez creada) están pendientes.
+> una vez creada) están pendientes. Lo único publicado desde este repositorio es un mod aparte de solo recetas,
+> [Circuitry: Iron Ore Recipes](https://ficsit.app/mod/CircuitryIronOre) (`packs/CircuitryIronOre`).
 
 Un mod de lógica digital **estilo Redstone** para Satisfactory: señales de 4 bits (0–15, un dígito
 hexadecimal), cables, puertas, memoria, relojes, sensores y actuadores, con un simulador determinista de tiempo
