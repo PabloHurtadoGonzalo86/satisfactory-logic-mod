@@ -2,9 +2,10 @@
 """Make sure every target folder in an Alpakit multi-target zip carries the plugin's ContentLib/ JSON files.
 
 Usage: python3 -I scripts/add_contentlib_to_zip.py <plugin dir> <zip>
-Each top-level folder of the zip that holds <Plugin>.uplugin gets <folder>/ContentLib/... copied from
-<plugin dir>/ContentLib unless the packager already staged it (Config/FilterPlugin.ini). Bytes are copied
-as-is: ContentLib needs CRLF in patch files. Exits 1 if no target folder is found.
+Each top-level folder of the zip that holds <Plugin>.uplugin gets <folder>/ContentLib/... replaced by
+<plugin dir>/ContentLib (whatever the packager staged there, e.g. via Config/FilterPlugin.ini, is dropped), so an
+existing zip can be refreshed with new JSON without rebuilding. Bytes are copied as-is: ContentLib needs CRLF in
+patch files. Exits 1 if no target folder is found.
 
 The packaged <Plugin>.uplugin also gets a ContentLib dependency (DEPENDENCY below) so SMM installs it. It is
 added here and not in the source .uplugin because the CI's Unreal project has no ContentLib plugin to resolve.
@@ -43,19 +44,20 @@ def main(plugin_dir, zip_path):
             os.unlink(tmp)
             raise SystemExit("no target folder with " + uplugin + " in " + str(zip_path))
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+            stale = tuple(target + "/ContentLib/" for target in targets)
             for info in zin.infolist():
+                if info.filename.startswith(stale):
+                    continue
                 data = zin.read(info.filename)
                 if info.filename.endswith("/" + uplugin):
                     data = with_dependency(data)
                 zout.writestr(info, data)
             for target in targets:
                 for src in sources:
-                    arc = target + "/" + src.relative_to(plugin_dir).as_posix()
-                    if arc not in names:
-                        zout.writestr(arc, src.read_bytes())
-                        added += 1
+                    zout.writestr(target + "/" + src.relative_to(plugin_dir).as_posix(), src.read_bytes())
+                    added += 1
     os.replace(tmp, zip_path)
-    print("targets: %s; ContentLib files added: %d" % (", ".join(targets), added))
+    print("targets: %s; ContentLib files written: %d" % (", ".join(targets), added))
 
 
 if __name__ == "__main__":

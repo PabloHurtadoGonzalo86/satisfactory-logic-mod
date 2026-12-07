@@ -5,7 +5,7 @@
   "Ingredients": [
     {
       "Item": "/Game/FactoryGame/Resource/RawResources/OreIron/Desc_OreIron.Desc_OreIron_C",
-      "Amount": 10
+      "Amount": 1
     }
   ]
 }
