@@ -26,7 +26,9 @@ Son credenciales personales: solo las puede crear el titular de las cuentas.
    | `WWISE_EMAIL` | el correo de la cuenta de Audiokinetic |
    | `WWISE_PASSWORD` | su contraseña |
 
-4. *Actions → Mod build (Unreal) → Run workflow*. Al terminar, el zip del plugin queda como artefacto.
+4. Fusiona en `main` el PR que añade este workflow: GitHub solo ofrece *Run workflow* para un
+   `workflow_dispatch` cuyo archivo está en la rama por defecto.
+5. *Actions → Mod build (Unreal) → Run workflow*. Al terminar, el zip del plugin queda como artefacto.
 
 ## Riesgos conocidos
 
