@@ -1,0 +1,49 @@
+#include "SatisfactoryLogicChatCommand.h"
+
+#include "SatisfactoryLogic.h"
+#include "SatisfactoryLogicSubsystem.h"
+#include "Command/CommandSender.h"
+#include "Engine/World.h"
+
+ASatisfactoryLogicChatCommand::ASatisfactoryLogicChatCommand()
+{
+	CommandName = TEXT("logic");
+	Usage = NSLOCTEXT("SatisfactoryLogic", "ChatCommand.Usage", "/logic help");
+	MinNumberOfArguments = 0;
+	bOnlyUsableByPlayer = false;
+}
+
+EExecutionStatus ASatisfactoryLogicChatCommand::ExecuteCommand_Implementation(UCommandSender* Sender, const TArray<FString>& Arguments, const FString& Label)
+{
+	// SML's RunChatCommand removes the command name before the call, while its own help command reads Arguments[1];
+	// dropping a leading copy of the label works with either layout.
+	TArray<FString> Args = Arguments;
+	if (Args.Num() > 0 && Args[0].Equals(Label, ESearchCase::IgnoreCase))
+	{
+		Args.RemoveAt(0);
+	}
+
+	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=Command sender=%s args=%s"),
+		Sender != nullptr ? *Sender->GetSenderName() : TEXT("none"), *FString::Join(Args, TEXT(" ")));
+
+	ASatisfactoryLogicSubsystem* Logic = ASatisfactoryLogicSubsystem::Get(GetWorld());
+	TArray<FString> Lines;
+	if (Logic == nullptr)
+	{
+		Lines.Add(TEXT("Satisfactory Logic is not running in this world (the server needs the mod too)."));
+	}
+	else
+	{
+		Lines = Logic->ExecuteCommand(Args);
+	}
+
+	for (const FString& Line : Lines)
+	{
+		if (Sender != nullptr)
+		{
+			Sender->SendChatMessage(Line);
+		}
+		UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] reply=%s"), *Line);
+	}
+	return Logic != nullptr ? EExecutionStatus::COMPLETED : EExecutionStatus::UNCOMPLETED;
+}

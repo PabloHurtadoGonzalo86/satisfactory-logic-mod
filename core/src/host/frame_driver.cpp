@@ -272,12 +272,12 @@ Status FrameDriver::decode(std::span<const std::uint8_t> bytes) {
 
   const auto body = bytes.first(bytes.size() - kTailBytes);
   {
-    internal::Fnv64 check;
-    for (const std::uint8_t b : body) check.byte(b);
+    internal::Fnv64 sum;
+    for (const std::uint8_t b : body) sum.byte(b);
     std::uint64_t stored = 0;
     ByteReader tailReader(bytes.last(kTailBytes));
     tailReader.u64(stored);
-    if (stored != check.value()) return Status::FormatCorrupt;
+    if (stored != sum.value()) return Status::FormatCorrupt;
   }
 
   ByteReader r(body.subspan(6));

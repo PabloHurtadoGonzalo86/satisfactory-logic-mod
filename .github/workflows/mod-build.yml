@@ -17,13 +17,20 @@ on:
       plugin:
         description: Plugin folder under mod/ to package
         type: string
-        default: SlgSpike
+        default: SatisfactoryLogic
+      targets:
+        description: windows-and-linux (client + dedicated server) or linux-server (faster, no Wine or MSVC)
+        type: choice
+        options:
+          - windows-and-linux
+          - linux-server
+        default: windows-and-linux
 
 permissions:
   contents: read
 
 concurrency:
-  group: mod-build
+  group: mod-build-${{ inputs.plugin }}-${{ inputs.targets }}
   cancel-in-progress: false
 
 defaults:
@@ -80,6 +87,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y wget build-essential zstd dos2unix msitools perl
 
       - name: Setup Wine (with the oleaut32 typelib patch, as SML CI)
+        if: inputs.targets != 'linux-server'
         run: |
           sudo apt-get install -y gcc-multilib gcc-mingw-w64 libasound2-dev bluez libpulse-dev libdbus-1-dev \
             libfontconfig-dev libfreetype-dev libgnutls28-dev libgl-dev libunwind-dev libx11-dev libxcomposite-dev \
@@ -105,6 +113,7 @@ jobs:
           echo "WINEDEBUG=-all" >> "$GITHUB_ENV"
 
       - name: Setup MSVC (msvc-wine, as SML CI)
+        if: inputs.targets != 'linux-server'
         run: |
           git clone https://github.com/mircearoata/msvc-wine.git "$RUNNER_TEMP/msvc-wine"
           git -C "$RUNNER_TEMP/msvc-wine" checkout --detach "$MSVC_WINE_SHA"
@@ -182,15 +191,20 @@ jobs:
       - name: Build editor (Linux Development)
         run: '"$UE_DIR/Engine/Build/BatchFiles/Linux/Build.sh" FactoryEditor Linux Development -project=/tmp/work/SML/FactoryGame.uproject'
 
-      - name: Package plugin (Win64 client + Linux server)
+      - name: Package plugin
         env:
           PLUGIN: ${{ inputs.plugin }}
+          TARGETS: ${{ inputs.targets }}
         run: |
           ulimit -n 1048576 || ulimit -n "$(ulimit -Hn)"
+          if [ "$TARGETS" = linux-server ]; then
+            platform_args=(-noclient -serverplatform=Linux)
+          else
+            platform_args=(-clientconfig=Shipping -platform=Win64 -serverplatform=Linux)
+          fi
           "$UE_DIR/Engine/Build/BatchFiles/RunUAT.sh" -ScriptsForProject=/tmp/work/SML/FactoryGame.uproject \
             PackagePlugin -Project=/tmp/work/SML/FactoryGame.uproject -dlcname="$PLUGIN" \
-            -merge -build -server -clientconfig=Shipping -serverconfig=Shipping \
-            -platform=Win64 -serverplatform=Linux -nocompileeditor -installed
+            -merge -build -server -serverconfig=Shipping "${platform_args[@]}" -nocompileeditor -installed
 
       - name: Upload the mod zip only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

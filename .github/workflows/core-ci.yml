@@ -41,6 +41,8 @@ jobs:
         run: make forbidden
       - name: The check detects every forbidden token and tolerates look-alikes
         run: make scripts-test
+      - name: The core copy inside the Unreal plugin matches core/
+        run: python3 -I scripts/sync_core_into_mod.py --check
 
   build:
     if: github.event_name != 'schedule'
