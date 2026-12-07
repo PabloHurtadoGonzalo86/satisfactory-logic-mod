@@ -1,9 +1,13 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.1.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.2.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
-(el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **interruptores de energía
-vanilla**. No añade edificios ni modelos 3D nuevos: las entradas y salidas son los interruptores de energía que ya
-construyes en el juego, y los circuitos se montan con el comando de chat `/logic`.
+(el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
+añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energía, máquinas, generadores, contenedores
+y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
+encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**0.2 (7-dic-2026): escrita, sin compilar todavía y sin probar en el juego.** Todo lo nuevo de 0.2 (sección
+[Edificios de la fábrica](#edificios-de-la-fábrica-02-sin-probar-en-el-juego)) está **sin probar en el juego**.
 
 **Estado (7-dic-2026): escrito y en compilación, sin probar en el juego.** Nada de lo que sigue está comprobado
 dentro de Satisfactory todavía. Qué falta: que la compilación en GitHub Actions salga bien, cargarlo en el servidor y
@@ -49,7 +53,13 @@ Resultado: las luces se encienden solo si la palanca `boton` está encendida **y
 | `add toggle` | cambia con cada flanco de subida | 0 |
 | `add clock <periodo> <alto>` | reloj: `alto` pasos a 15 de cada `periodo` | ninguna |
 | `sensor lever\|power0\|power1 <interruptor>` | entrada desde un interruptor | ninguna |
-| `actuator <interruptor>` | salida a un interruptor | 0 |
+| `actuator <interruptor>` (o `actuator switch <interruptor>`) | salida a un interruptor | 0 |
+| `sensor fill [in\|out] [edificio] [>=N\|<N]` | 0.2: lo lleno que está un inventario (0–15) o 15/0 contra N objetos | ninguna |
+| `sensor fluid [edificio]` | 0.2: lo lleno que está un depósito de fluidos (0–15) | ninguna |
+| `sensor running [edificio]` | 0.2: 15 si la máquina está produciendo, si no 0 | ninguna |
+| `actuator standby [edificio]` | 0.2: la máquina funciona con > 0 y queda en standby con 0 | 0 |
+| `actuator splitter left\|center\|right [divisor]` | 0.2: con > 0 todo el divisor inteligente va a esa salida | 0 |
+| `actuator light [luz]` | 0.2: luz o panel de control de luces encendido con > 0 | 0 |
 
 Cada pieza recibe un número al crearla (`#1`, `#2`…; `/logic list` las muestra). `#7` es la salida de la pieza 7 y `#7.0` … `#7.7` son sus entradas. Un interruptor también se puede elegir por su posición en `/logic switches` (`@0`, `@1`…). Varias salidas en una
 misma red se combinan con el máximo. Un paso lógico dura 0,1 s, y cada pieza con entradas tarda un paso en
@@ -58,18 +68,156 @@ responder ([semántica](../../docs/spec/01-semantica.md)).
 Otros: `list`, `status`, `remove #id`, `disconnect #a #b.n`, `pulse #id` / `level #id` (una entrada que solo cuenta
 el instante en que cambia, o su nivel), `resync` (vuelve a escribir todas las salidas), `clear confirm`.
 
+## Edificios de la fábrica (0.2, sin probar en el juego)
+
+**Nada de esta sección está probado en el juego.** Está escrito contra las cabeceras de FactoryGame y SML y
+comprobado solo con un compilador sobre cabeceras de imitación.
+
+### Elegir un edificio
+
+Los generadores, divisores y contenedores no tienen nombre en vanilla (solo los interruptores de energía lo tienen),
+así que el mod guarda sus propios nombres con la partida. Donde los comandos dicen `[edificio]` vale:
+
+- **nada** (o `here`): el edificio que estás mirando (hasta 50 m). Es un intento: en un servidor dedicado el
+  servidor usa la última dirección de cámara que le mandó tu cliente. Comprueba siempre lo que te contesta el chat.
+- **un nombre** dado con `/logic name` (o el nombre de un interruptor), entero o una parte que solo tenga uno.
+- **`@n`**: el número que da `/logic near` o `/logic buildings`. Cambia si se construye o se desmonta algo, así que
+  úsalo enseguida o, mejor, ponle un nombre.
+
+```text
+/logic near [palabra] [metros]      edificios usables a tu alrededor (30 m por defecto), con su @n y qué se puede hacer con ellos
+/logic buildings [palabra]          lo mismo en todo el mapa (palabra: parte del tipo, p. ej. generator, splitter, storage)
+/logic look                         qué edificio estás mirando
+/logic name gen1                    llama "gen1" al edificio que miras (una palabra; también /logic name gen1 @12)
+/logic unname gen1                  quita el nombre
+```
+
+### Entradas nuevas
+
+- `sensor fill [in|out] [edificio]`: lo lleno que está un inventario, de 0 a 15. Qué inventario: el **combustible**
+  de un generador de combustible (solo la ranura de combustible: el agua del generador de carbón no cuenta), la
+  **entrada** de una máquina (`in`, por defecto) o su **salida** (`out`), la salida de un extractor o minero, el
+  almacén de un contenedor y el de un andén de carga de tren; `out` en una central nuclear son los residuos.
+  **Regla**: cada ranura cuenta igual, como objetos / tamaño de su ranura (el de la pila de su objeto) y una ranura
+  vacía como 0; el valor es `fullness` de la media (0 si está vacío; si no `mín(15, 1 + 14·lleno)` redondeado hacia
+  abajo). Con una sola ranura es exactamente `fullness(objetos, pila)`: carbón en un generador de carbón (pila de 100)
+  da 12 desde 79 unidades y 9 desde 58.
+- `sensor fill ... >=N` o `<N`: en vez de 0–15, da **15 o 0** comparando el número de objetos de esas ranuras con `N`
+  (`>=80` es «80 o más», `<60` es «menos de 60»). Es lo que hace falta para umbrales exactos.
+- `sensor fluid [edificio]`: lo lleno que está un depósito de fluidos (*Fluid Buffer*, industrial), contenido contra
+  capacidad, en litros.
+- `sensor running [edificio]`: 15 si la máquina o el generador está produciendo, si no 0.
+
+Una entrada lee el edificio una vez por paso; si el edificio se desmonta, la lógica conserva el último valor (como en 0.1).
+
+### Salidas nuevas
+
+- `actuator standby [máquina]`: con una señal **> 0 la máquina funciona**; con **0 queda en standby** (producción
+  en pausa). Vale para máquinas y generadores. No se escribe nada hasta que conectas algo a su entrada.
+- `actuator splitter left|center|right [divisor]`: para el divisor inteligente o programable. Con una señal **> 0**
+  el mod guarda las reglas que tiene el divisor y las reescribe todas para que apunten a esa salida (las reglas
+  «Ninguno» se quitan); con **0** le devuelve sus reglas. Así que antes **ponle al divisor su regla normal** (por
+  ejemplo «Cualquiera» en la salida que va a los generadores); sin ninguna regla el comando se niega. Si mientras está
+  desviado cambias sus reglas a mano, al volver se pierden: se ponen las guardadas. `remove` y `clear confirm` le
+  devuelven sus reglas. Sin comprobar: que `left`, `center` y `right` sean los índices 0, 1 y 2 de las reglas; al crear
+  el actuador el chat muestra las reglas actuales con su índice (`[Coal -> 1]`) para comprobarlo, y también se puede
+  escribir `0`, `1` o `2`.
+- `actuator light [luz]`: farola, luz de techo, foco o **panel de control de luces**: encendido con > 0, apagado con 0.
+- `actuator [switch] <interruptor>`: el de 0.1. `switch` solo hace falta si el interruptor se llama como una palabra
+  clave (`standby`, `light`, `splitter`).
+
+Como en 0.1, solo escribe el servidor y solo cuando el valor cambia; si el edificio se desmonta, esa salida deja de
+escribirse. Al conectar algo a la entrada de un actuador se vuelven a entregar todas las salidas una vez (como
+`resync`).
+
+### Ejemplo: 8 generadores de carbón y un divisor inteligente en una estación
+
+Ocho generadores de carbón se alimentan desde un divisor inteligente en la estación de tren. Cuando **los 8 tienen 80
+o más** de carbón, el divisor manda el carbón a la salida lateral (almacén o quemador); cuando **alguno baja de 60**,
+vuelve a mandarlo a los generadores. Entre medias no cambia (un latch lo recuerda).
+
+1. Pon al divisor su regla normal: «Cualquiera» (o «Carbón») en la salida que va a los generadores. Aquí la lateral es
+   la izquierda.
+2. Mira cada generador y dale nombre: `/logic name gen1`, … `/logic name gen8`. Mira el divisor: `/logic name divisor`.
+   (O usa `/logic near generator` y `/logic name gen1 @n`.)
+3. En el chat, con la red vacía (los números `#` son los que tendrán si no hay más piezas; si no, usa los que conteste
+   el chat):
+
+```text
+/logic sensor fill gen1 >=80        #1  15 si gen1 tiene 80 o más de carbón
+/logic sensor fill gen2 >=80        #2
+/logic sensor fill gen3 >=80        #3
+/logic sensor fill gen4 >=80        #4
+/logic sensor fill gen5 >=80        #5
+/logic sensor fill gen6 >=80        #6
+/logic sensor fill gen7 >=80        #7
+/logic sensor fill gen8 >=80        #8
+/logic sensor fill gen1 <60         #9  15 si gen1 tiene menos de 60
+/logic sensor fill gen2 <60         #10
+/logic sensor fill gen3 <60         #11
+/logic sensor fill gen4 <60         #12
+/logic sensor fill gen5 <60         #13
+/logic sensor fill gen6 <60         #14
+/logic sensor fill gen7 <60         #15
+/logic sensor fill gen8 <60         #16
+/logic add and 8                    #17 los 8 llenos
+/logic add or 8                     #18 alguno bajo
+/logic add latch                    #19 set = #17, reset = #18 (gana el reset)
+/logic actuator splitter left divisor   #20 con 15 todo a la izquierda; con 0 sus reglas de siempre
+/logic connect #1 #17.0
+/logic connect #2 #17.1
+/logic connect #3 #17.2
+/logic connect #4 #17.3
+/logic connect #5 #17.4
+/logic connect #6 #17.5
+/logic connect #7 #17.6
+/logic connect #8 #17.7
+/logic connect #9 #18.0
+/logic connect #10 #18.1
+/logic connect #11 #18.2
+/logic connect #12 #18.3
+/logic connect #13 #18.4
+/logic connect #14 #18.5
+/logic connect #15 #18.6
+/logic connect #16 #18.7
+/logic connect #17 #19.0
+/logic connect #18 #19.1
+/logic connect #19 #20.0
+```
+
+Con 0–15 en vez de umbrales (`sensor fill genN`, `add const 12`, `add compare`) también se puede, pero los cortes ya
+no son 80 y 60: `fill ≥ 12` es «79 o más» y `fill ≤ 8` es «57 o menos». Para cada generador: `compare` con
+`#genN → .0` y `const 12 → .1` (da algo > 0 si fill ≥ 12) va al AND de 8; otro `compare` con `const 8 → .0` y
+`#genN → .1` (da 8 si fill ≤ 8) va al OR de 8. Un mismo `const` puede ir a las 8 entradas.
+
+### Desbloqueo (ContentLib, sin probar en el juego)
+
+Un segundo hito de Tier 0, **«Satisfactory Logic: Factory I/O»** (10 de mineral de hierro, 5 s,
+`ContentLib/Schematics/Schematic_HUB_SatisfactoryLogic_IO.json`), desbloquea lo que usan las entradas y salidas
+nuevas, y `ContentLib/RecipePatches/` lo deja en 1–5 de mineral de hierro: divisor inteligente (3), divisor
+programable (5), panel de control de luces (2), farola (1), luz de techo (1), foco de pared (1), torre de focos (2),
+depósito de fluidos (3) y depósito industrial (5). Es un hito nuevo y no se añaden recetas al de 0.1 porque en una
+partida donde ese ya está comprado las recetas nuevas probablemente no llegarían. Los generadores y máquinas no se
+tocan: se usan los que ya tengas. **Rutas deducidas, sin comprobar** (ContentLib avisará en el log si alguna no
+existe): `/Game/FactoryGame/Recipes/Buildings/` + `Recipe_ConveyorAttachmentSplitterSmart`,
+`Recipe_ConveyorAttachmentSplitterProgrammable`, `Recipe_LightsControlPanel`, `Recipe_StreetLight`,
+`Recipe_CeilingLight`, `Recipe_FloodlightWall`, `Recipe_FloodlightPole`, `Recipe_PipeStorageTank`,
+`Recipe_IndustrialTank` (cada una `.<nombre>_C`).
+
 ## Lo que hace por dentro
 
 - `ASatisfactoryLogicSubsystem` (subsistema de SML, solo en el servidor) crea `slg::Simulator` y
   `slg::host::FrameDriver`, registra un manejador del tick de fábrica y, en cada `PreFactoryTick`, sigue la
   secuencia de la [spec 02 §7.1](../../docs/spec/02-api-nucleo.md): convierte el tiempo en pasos con `StepPacer`
   (0,1 s por paso, máximo 4 por llamada), lee las entradas, ejecuta los pasos y escribe solo las salidas que cambian.
-- Guarda con la partida los dos blobs del núcleo (`SLGC` y `SLGD`) y los enlaces a los interruptores. Si al cargar
+- Guarda con la partida los dos blobs del núcleo (`SLGC` y `SLGD`), los enlaces a los edificios, los nombres de
+  `/logic name` y, para cada divisor desviado, sus reglas originales. Formato propio 2 (0.2); una partida de 0.1
+  (formato 1) carga igual, y una de un formato más nuevo congela la lógica. Si al cargar
   el blob no se puede leer (versión más nueva o datos dañados), el mod se **congela**: no ejecuta nada y no
   sobrescribe el dato.
-- Si se desmonta un interruptor, su entrada conserva el último valor y su salida deja de escribirse.
-- Si un jugador mueve a mano un interruptor de salida, manda la mano hasta que la lógica cambie de valor o se use
-  `/logic resync`.
+- Si se desmonta un edificio, su entrada conserva el último valor y su salida deja de escribirse.
+- Si un jugador mueve a mano un interruptor, el standby o una luz de salida, manda la mano hasta que la lógica cambie
+  de valor, se conecte algo a un actuador o se use `/logic resync`.
 - Cualquier jugador del servidor puede usar `/logic`.
 
 ## Compilar
