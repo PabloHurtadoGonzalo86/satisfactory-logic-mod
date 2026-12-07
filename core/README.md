@@ -117,8 +117,8 @@ Son convenciones elegidas porque la spec no las fija; cada una es una variable o
   `ERROR`, nunca "matado"; uno que sobrevive hace fallar el objetivo salvo que esté en `equivalent.txt`
   (`M07 motivo`, un id por línea). Con menos de 12 parches (03 §7) falla. Los símbolos de la cabecera tienen que
   existir en `--list`: copiar 03 §7 tal cual (M14: `T13, G12`) da `ERROR` si no hay una prueba con ese nombre.
-- **Fuzz**: `core/fuzz/fuzz_*.cpp`, uno por objetivo (`fuzz_decode`, `fuzz_lnet`, `fuzz_frame`), compilados con
-  todo `core/src` y libFuzzer+ASan+UBSan. Corpus semilla opcional en `core/fuzz/corpus/<objetivo>/`. Sin
+- **Fuzz**: `core/fuzz/fuzz_*.cpp`, uno por objetivo (hay `fuzz_decode`, con los blobs dorados como semilla; faltan
+  `fuzz_lnet` y `fuzz_frame`), compilados con todo `core/src` y libFuzzer+ASan+UBSan. Corpus semilla opcional en `core/fuzz/corpus/<objetivo>/`. Sin
   objetivos, `make fuzz` falla. Como CI no sube artefactos, un fallo se reproduce con la línea `Base64:` que
   libFuzzer imprime en el registro.
 - **Prohibidos** (`scripts/check_forbidden.py`): `float`, `double` y literales en coma flotante, `<random>`,
