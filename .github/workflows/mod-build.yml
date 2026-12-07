@@ -19,7 +19,7 @@ on:
         type: string
         default: SatisfactoryLogic
       targets:
-        description: windows-and-linux (client + dedicated server) or linux-server (faster, no Wine or MSVC)
+        description: windows-and-linux (client + dedicated server); linux-server does not work yet (stops at once)
         type: choice
         options:
           - windows-and-linux
@@ -56,6 +56,7 @@ jobs:
           WWISE_EMAIL: ${{ secrets.WWISE_EMAIL }}
           WWISE_PASSWORD: ${{ secrets.WWISE_PASSWORD }}
           PLUGIN: ${{ inputs.plugin }}
+          TARGETS: ${{ inputs.targets }}
         run: |
           missing=()
           [ -n "$UE_TOKEN" ] || missing+=(UE_TOKEN)
@@ -66,6 +67,13 @@ jobs:
             exit 1
           fi
           [[ "$PLUGIN" =~ ^[A-Za-z][A-Za-z0-9_]{0,63}$ ]] || { echo "::error::bad plugin name"; exit 1; }
+          # 2026-12-07 (run 47933261344): with -noclient UAT still builds FactoryGameEGS for Linux, and this engine has no
+          # Linux client target ("not currently supported from this engine distribution"). Fail before the 20 minutes of
+          # UE download and editor build instead of after them.
+          if [ "$TARGETS" = linux-server ]; then
+            echo "::error title=linux-server does not work yet::UAT builds the Linux client target, which this engine cannot. Use windows-and-linux."
+            exit 1
+          fi
 
       - name: Free disk space and add swap
         run: |
