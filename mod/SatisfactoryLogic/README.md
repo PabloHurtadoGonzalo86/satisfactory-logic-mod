@@ -22,14 +22,14 @@ en el cliente, y la prueba del propietario.
 2. En el chat del juego:
 
 ```text
-/logic switches                     lista los interruptores con su nombre y si están encendidos
+/logic switches                     lista los interruptores (@0, @1…) con su nombre y si están encendidos
 /logic sensor lever boton           #1 = entrada: la palanca del interruptor "boton" (encendido = 15, apagado = 0)
 /logic sensor power0 generador      #2 = entrada: ¿hay energía en el lado 0 del interruptor "generador"? (15 / 0)
 /logic actuator luces               #3 = salida: enciende "luces" si su entrada es > 0, la apaga si es 0
 /logic add and 2                    #4 = puerta AND de 2 entradas
-/logic wire 1 4.0                   la salida de #1 a la entrada 0 de #4
-/logic wire 2 4.1                   la salida de #2 a la entrada 1 de #4
-/logic wire 4 3.0                   la salida de #4 a la entrada de #3
+/logic connect #1 #4.0              la salida de #1 a la entrada 0 de #4
+/logic connect #2 #4.1              la salida de #2 a la entrada 1 de #4
+/logic connect #4 #3.0              la salida de #4 a la entrada de #3
 ```
 
 Resultado: las luces se encienden solo si la palanca `boton` está encendida **y** hay energía en `generador`.
@@ -38,7 +38,7 @@ Resultado: las luces se encienden solo si la palanca `boton` está encendida **y
 
 | Comando | Pieza | Entradas |
 | --- | --- | --- |
-| `add const <0-15>` | valor fijo; `set <id> <v>` lo cambia | ninguna |
+| `add const <0-15>` | valor fijo; `set #id <v>` lo cambia | ninguna |
 | `add not` | NOT | 0 |
 | `add and\|or\|xor\|nand\|nor\|xnor [1-8]` | puerta (2 entradas por defecto) | 0 .. n−1 |
 | `add delay <1-255>` | retraso de N pasos | 0 |
@@ -50,11 +50,11 @@ Resultado: las luces se encienden solo si la palanca `boton` está encendida **y
 | `sensor lever\|power0\|power1 <interruptor>` | entrada desde un interruptor | ninguna |
 | `actuator <interruptor>` | salida a un interruptor | 0 |
 
-Un pin se escribe `7` o `7.out` (salida de la pieza 7) y `7.0` … `7.7` (sus entradas). Varias salidas en una
+Cada pieza recibe un número al crearla (`#1`, `#2`…; `/logic list` las muestra). `#7` es la salida de la pieza 7 y `#7.0` … `#7.7` son sus entradas. Un interruptor también se puede elegir por su posición en `/logic switches` (`@0`, `@1`…). Varias salidas en una
 misma red se combinan con el máximo. Un paso lógico dura 0,1 s, y cada pieza con entradas tarda un paso en
 responder ([semántica](../../docs/spec/01-semantica.md)).
 
-Otros: `list`, `status`, `remove <id>`, `unwire <a> <b>`, `pulse <id>` / `level <id>` (una entrada que solo cuenta
+Otros: `list`, `status`, `remove #id`, `disconnect #a #b.n`, `pulse #id` / `level #id` (una entrada que solo cuenta
 el instante en que cambia, o su nivel), `resync` (vuelve a escribir todas las salidas), `clear confirm`.
 
 ## Lo que hace por dentro

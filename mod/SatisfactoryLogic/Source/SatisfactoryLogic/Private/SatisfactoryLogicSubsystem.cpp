@@ -121,9 +121,16 @@ namespace
 		return true;
 	}
 
-	/** "12" or "12.out" is the output of 12; "12.0" .. "12.7" are its inputs. */
-	bool ParsePin(const FString& Text, slg::Pin& Out)
+	/** A part id, written "#7" (as the chat shows it) or "7". */
+	bool ParseId(const FString& Text, int32& Out)
 	{
+		return ParseInt(Text.StartsWith(TEXT("#")) ? Text.RightChop(1) : Text, 1, 2147483647, Out);
+	}
+
+	/** "#12" or "#12.out" is the output of part 12; "#12.0" .. "#12.7" are its inputs. The "#" is optional. */
+	bool ParsePin(const FString& RawText, slg::Pin& Out)
+	{
+		const FString Text = RawText.StartsWith(TEXT("#")) ? RawText.RightChop(1) : RawText;
 		FString Left = Text;
 		FString Right;
 		if (Text.Split(TEXT("."), &Left, &Right))
@@ -153,8 +160,8 @@ namespace
 	FString DescribePin(const slg::Pin& Pin)
 	{
 		return Pin.index == slg::kOut
-			? FString::Printf(TEXT("%u.out"), static_cast<uint32>(Pin.component))
-			: FString::Printf(TEXT("%u.%u"), static_cast<uint32>(Pin.component), static_cast<uint32>(Pin.index));
+			? FString::Printf(TEXT("#%u"), static_cast<uint32>(Pin.component))
+			: FString::Printf(TEXT("#%u.%u"), static_cast<uint32>(Pin.component), static_cast<uint32>(Pin.index));
 	}
 
 	FString SwitchLabel(AFGBuildableCircuitSwitch* Switch)
@@ -185,12 +192,12 @@ namespace
 		return {
 			TEXT("Satisfactory Logic 0.1.0 - signals are 0..15, one logic step every 0.1 s."),
 			TEXT("/logic switches  -> list power switches (name them in the switch's menu)"),
-			TEXT("/logic sensor lever|power0|power1 <switch name or #n>  -> input from a power switch"),
-			TEXT("/logic actuator <switch name or #n>  -> output that turns a power switch on (>0) or off (0)"),
+			TEXT("/logic sensor lever|power0|power1 <switch name or @n>  -> input from a power switch"),
+			TEXT("/logic actuator <switch name or @n>  -> output that turns a power switch on (>0) or off (0)"),
 			TEXT("/logic add const <0-15> | not | and|or|xor|nand|nor|xnor [inputs 1-8] | delay <1-255>"),
 			TEXT("/logic add compare | subtract | latch | toggle | clock <period> <high>"),
-			TEXT("/logic wire <from> <to>   pins: 7 or 7.out = output of 7, 7.0..7.7 = its inputs"),
-			TEXT("/logic unwire <a> <b> | remove <id> | set <const id> <0-15> | pulse <sensor id> | level <sensor id>"),
+			TEXT("/logic connect #<from> #<to>.<input>   e.g. connect #1 #3.0 = output of part 1 to input 0 of part 3"),
+			TEXT("/logic disconnect #a #b.n | remove #id | set #const <0-15> | pulse #sensor | level #sensor"),
 			TEXT("/logic list | status | resync | clear confirm"),
 		};
 	}
@@ -514,7 +521,7 @@ void ASatisfactoryLogicSubsystem::RemoveBindingsOf(int64 ComponentId)
 TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString>& Args)
 {
 	TArray<FString> Out;
-	const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("help"));
+	FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("help"));
 
 	if (Verb == TEXT("help"))
 	{
@@ -551,11 +558,11 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		return Switches;
 	};
 
-	// "#n" (index of /logic switches), an exact name tag, a unique part of a name tag, or an exact actor name.
+	// "@n" (index of /logic switches), an exact name tag, a unique part of a name tag, or an exact actor name.
 	auto FindSwitch = [&ListSwitches](const FString& Query, FString& Error) -> AFGBuildableCircuitSwitch*
 	{
 		const TArray<AFGBuildableCircuitSwitch*> Switches = ListSwitches();
-		if (Query.StartsWith(TEXT("#")))
+		if (Query.StartsWith(TEXT("@")))
 		{
 			int32 Index = -1;
 			if (ParseInt(Query.RightChop(1), 0, Switches.Num() - 1, Index))
@@ -646,7 +653,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		Out.Add(FString::Printf(TEXT("%d power switches:"), Switches.Num()));
 		for (int32 Index = 0; Index < Switches.Num() && Index < MaxListedLines; ++Index)
 		{
-			Out.Add(FString::Printf(TEXT("#%d %s %s"), Index, *SwitchLabel(Switches[Index]),
+			Out.Add(FString::Printf(TEXT("@%d %s %s"), Index, *SwitchLabel(Switches[Index]),
 				Switches[Index]->IsSwitchOn() ? TEXT("ON") : TEXT("off")));
 		}
 		return Out;
@@ -702,7 +709,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		}
 		Out.Add(bSensor
 			? FString::Printf(TEXT("#%u = input from %s (%s)."), static_cast<uint32>(Id), *SwitchLabel(Switch), SourceName(Source))
-			: FString::Printf(TEXT("#%u = output to %s. Wire something into %u.0."), static_cast<uint32>(Id),
+			: FString::Printf(TEXT("#%u = output to %s. Connect something to #%u.0."), static_cast<uint32>(Id),
 				*SwitchLabel(Switch), static_cast<uint32>(Id)));
 		return Out;
 	}
@@ -752,15 +759,20 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 
 	if (Verb == TEXT("wire") || Verb == TEXT("unwire"))
 	{
+		Verb = Verb == TEXT("wire") ? TEXT("connect") : TEXT("disconnect"); // the first 0.1 names, kept as aliases
+	}
+
+	if (Verb == TEXT("connect") || Verb == TEXT("disconnect"))
+	{
 		slg::Pin PinA;
 		slg::Pin PinB;
 		if (Args.Num() < 3 || !ParsePin(Args[1], PinA) || !ParsePin(Args[2], PinB))
 		{
-			Out.Add(TEXT("Usage: /logic wire <pin> <pin>, a pin is 7 or 7.out (output) or 7.0 .. 7.7 (inputs)."));
+			Out.Add(TEXT("Usage: /logic connect #<from> #<to>.<input>, e.g. /logic connect #1 #3.0 (#3 alone is the output of part 3)."));
 			return Out;
 		}
 		slg::EditBatch Batch = Sim.newBatch();
-		if (Verb == TEXT("wire"))
+		if (Verb == TEXT("connect"))
 		{
 			Batch.connect(PinA, PinB);
 		}
@@ -770,7 +782,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		}
 		if (Apply(Batch))
 		{
-			Out.Add(FString::Printf(TEXT("%s %s - %s."), Verb == TEXT("wire") ? TEXT("Wired") : TEXT("Unwired"),
+			Out.Add(FString::Printf(TEXT("%s %s - %s."), Verb == TEXT("connect") ? TEXT("Connected") : TEXT("Disconnected"),
 				*DescribePin(PinA), *DescribePin(PinB)));
 		}
 		return Out;
@@ -779,9 +791,9 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 	if (Verb == TEXT("remove"))
 	{
 		int32 Id = 0;
-		if (Args.Num() < 2 || !ParseInt(Args[1], 1, 2147483647, Id))
+		if (Args.Num() < 2 || !ParseId(Args[1], Id))
 		{
-			Out.Add(TEXT("Usage: /logic remove <id>"));
+			Out.Add(TEXT("Usage: /logic remove #<id>"));
 			return Out;
 		}
 		slg::EditBatch Batch = Sim.newBatch();
@@ -789,7 +801,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		if (Apply(Batch))
 		{
 			RemoveBindingsOf(Id);
-			Out.Add(FString::Printf(TEXT("Removed #%d and its wires."), Id));
+			Out.Add(FString::Printf(TEXT("Removed #%d and its connections."), Id));
 		}
 		return Out;
 	}
@@ -798,9 +810,9 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 	{
 		int32 Id = 0;
 		int32 Value = 0;
-		if (Args.Num() < 3 || !ParseInt(Args[1], 1, 2147483647, Id) || !ParseInt(Args[2], 0, 15, Value))
+		if (Args.Num() < 3 || !ParseId(Args[1], Id) || !ParseInt(Args[2], 0, 15, Value))
 		{
-			Out.Add(TEXT("Usage: /logic set <const id> <0-15>"));
+			Out.Add(TEXT("Usage: /logic set #<const id> <0-15>"));
 			return Out;
 		}
 		bool bIsConst = false;
@@ -829,10 +841,10 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 	if (Verb == TEXT("pulse") || Verb == TEXT("level"))
 	{
 		int32 Id = 0;
-		const FSlgBinding* Binding = (Args.Num() > 1 && ParseInt(Args[1], 1, 2147483647, Id)) ? FindBinding(Id) : nullptr;
+		const FSlgBinding* Binding = (Args.Num() > 1 && ParseId(Args[1], Id)) ? FindBinding(Id) : nullptr;
 		if (Binding == nullptr || Binding->Role != ESlgBindingRole::Sensor)
 		{
-			Out.Add(TEXT("Usage: /logic pulse|level <sensor id>"));
+			Out.Add(TEXT("Usage: /logic pulse|level #<sensor id>"));
 			return Out;
 		}
 		Driver.setSensorMode(static_cast<slg::ComponentId>(Id),
@@ -867,7 +879,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Out.Add(TEXT("... (list cut)"));
 				break;
 			}
-			Out.Add(FString::Printf(TEXT("wire %s - %s"), *DescribePin(Wire.a), *DescribePin(Wire.b)));
+			Out.Add(FString::Printf(TEXT("connect %s -> %s"), *DescribePin(Wire.a), *DescribePin(Wire.b)));
 		}
 		if (Lines == 0)
 		{
@@ -887,7 +899,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 	{
 		if (Args.Num() < 2 || Args[1].ToLower() != TEXT("confirm"))
 		{
-			Out.Add(TEXT("This removes every part, wire and link. Type /logic clear confirm"));
+			Out.Add(TEXT("This removes every part, connection and link. Type /logic clear confirm"));
 			return Out;
 		}
 		slg::EditBatch Batch = Sim.newBatch();
