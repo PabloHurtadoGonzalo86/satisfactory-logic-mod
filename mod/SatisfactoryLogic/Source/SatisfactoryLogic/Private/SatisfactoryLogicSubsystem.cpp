@@ -1140,7 +1140,9 @@ AFGBuildable* ASatisfactoryLogicSubsystem::FindAimedBuilding(AFGPlayerController
 		return Found;
 	};
 	TArray<AFGBuildable*> InBox;
-	BuildableSubsystem->GetCollidingBuildablesInBoundingBox<AFGBuildable>(InBox,
+	// The non-template overload: the template walks the octree inline and needs FBuildableOctreeSemantics, which the
+	// game does not export (undefined symbol at link time).
+	BuildableSubsystem->GetCollidingBuildablesInBoundingBox(InBox,
 		FBox(ImpactPoint - FVector(AimBoxHalfSize), ImpactPoint + FVector(AimBoxHalfSize)));
 	AFGBuildable* Best = Closest(InBox);
 	if (Best == nullptr)
