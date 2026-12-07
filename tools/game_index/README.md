@@ -8,10 +8,10 @@ están en `/Game/FactoryGame/Buildable/Factory/Train/...`, y las puertas en `/Ga
 
 ## Regenerar tras una actualización del juego
 
-En el servidor (solo lee un archivo de unos 4 MB):
+En el servidor dedicado (solo lee un archivo de unos 4 MB):
 
 ```bash
-sudo cat /srv/satisfactory/game/gamefiles/FactoryGame/Content/Paks/FactoryGame-LinuxServer.utoc \
+cat <carpeta del servidor dedicado>/FactoryGame/Content/Paks/FactoryGame-LinuxServer.utoc \
   | python3 -I tools/game_index/utoc_paths.py /Recipe_ /Desc_ 2>/dev/null | grep '\.uasset$' \
   | sed 's#^\.\./\.\./\.\./FactoryGame/Content/#/Game/#; s#\.uasset$##' \
   | awk -F/ '{n=$NF; print $0"."n"_C"}' | LC_ALL=C sort > tools/game_index/object-paths-CL<CL>.txt
