@@ -57,7 +57,11 @@ enum class ESlgSensorSource : uint8
 	/** Consumption against production capacity of the building's power circuit, 0..15, or 15/0 against a percent. */
 	Load,
 	/** Flow through a pipeline pump or valve against its maximum, 0..15, or 15/0 against a percent. */
-	Flow
+	Flow,
+	/** The world's clock, no building: 15 by day, 0 by night. */
+	Day,
+	/** The world's clock, no building: the hour 0..23 halved (0..11), or 15/0 against an hour. */
+	Hour
 };
 
 /** What an actuator drives. Added in 0.2; a 0.1 save has no value and loads as PowerSwitch. */
@@ -75,7 +79,9 @@ enum class ESlgActuatorKind : uint8
 	/** 0.4: when the signal goes from 0 to > 0, reset the blown fuse of the building's power circuit. */
 	FuseReset,
 	/** 0.4: the flow limit of a pipeline valve or pump: 0 closed, 15 fully open, n = n/15 of its maximum. */
-	Valve
+	Valve,
+	/** 0.4: a sign as a display: the value replaces {v} in the sign texts saved when the output was made. */
+	Sign
 };
 
 /** Links one sensor or actuator of the logic network to a vanilla building. Saved with the world. */
@@ -145,6 +151,18 @@ struct FSlgBinding
 
 	/** Not saved, 0.4 fuse reset actuator: the last written signal was > 0. Only a 0 -> >0 change resets the fuse. */
 	bool bWasOn = false;
+
+	/** 0.4, sign actuator: the sign's text elements that held {v} when the output was made, and those texts. */
+	UPROPERTY(SaveGame)
+	TArray<FString> SignKeys;
+	UPROPERTY(SaveGame)
+	TArray<FString> SignTemplates;
+
+	/** Not saved, sign actuator: when it was last written (world seconds), to write a sign at most twice a second. */
+	double LastWriteSeconds = -1.0;
+
+	/** Not saved: the last write was put off on purpose (not a failure); the driver offers the value again. */
+	bool bDeferred = false;
 };
 
 /** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */

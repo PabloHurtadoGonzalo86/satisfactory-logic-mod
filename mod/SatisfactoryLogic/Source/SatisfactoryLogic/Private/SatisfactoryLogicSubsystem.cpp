@@ -5,6 +5,7 @@
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableCircuitSwitch.h"
 #include "Buildables/FGBuildablePipelinePump.h"
+#include "Buildables/FGBuildableWidgetSign.h"
 #include "Buildables/FGBuildablePowerPole.h"
 #include "Buildables/FGBuildableFactory.h"
 #include "Buildables/FGBuildableGenerator.h"
@@ -30,6 +31,8 @@
 #include "FGPowerCircuit.h"
 #include "FGPowerConnectionComponent.h"
 #include "FGPowerInfoComponent.h"
+#include "FGSignTypes.h"
+#include "FGTimeSubsystem.h"
 #include "GameFramework/Pawn.h"
 #include "Resources/FGItemDescriptor.h"
 #include "Resources/FGNoneDescriptor.h"
@@ -246,6 +249,8 @@ namespace
 		case ESlgSensorSource::Fuse: return TEXT("fuse");
 		case ESlgSensorSource::Load: return TEXT("load");
 		case ESlgSensorSource::Flow: return TEXT("flow");
+		case ESlgSensorSource::Day: return TEXT("day");
+		case ESlgSensorSource::Hour: return TEXT("hour");
 		}
 		return TEXT("?");
 	}
@@ -297,7 +302,24 @@ namespace
 	{
 		return Building->IsA<AFGBuildableFactory>() || Building->IsA<AFGBuildableSplitterSmart>()
 			|| Building->IsA<AFGBuildableLightSource>() || Building->IsA<AFGBuildableLightsControlPanel>()
-			|| Building->IsA<AFGBuildableCircuitSwitch>() || Building->IsA<AFGBuildablePowerPole>();
+			|| Building->IsA<AFGBuildableCircuitSwitch>() || Building->IsA<AFGBuildablePowerPole>()
+			|| Building->IsA<AFGBuildableWidgetSign>();
+	}
+
+	/** 0.4: the sign texts with {v} in them, as keys and texts. False when there is none. */
+	bool SignTemplatesOf(const AFGBuildableWidgetSign* Sign, TArray<FString>& OutKeys, TArray<FString>& OutTemplates)
+	{
+		FPrefabSignData Data;
+		Sign->GetSignPrefabData(Data);
+		for (const TPair<FString, FString>& Element : Data.TextElementData)
+		{
+			if (Element.Value.Contains(TEXT("{v}")))
+			{
+				OutKeys.Add(Element.Key);
+				OutTemplates.Add(Element.Value);
+			}
+		}
+		return OutKeys.Num() > 0;
 	}
 
 	/**
@@ -610,6 +632,10 @@ namespace
 		{
 			Parts.Add(TEXT("flow valve"));
 		}
+		if (Building->IsA<AFGBuildableWidgetSign>())
+		{
+			Parts.Add(TEXT("sign"));
+		}
 		if (Building->IsA<AFGBuildableSplitterSmart>())
 		{
 			Parts.Add(TEXT("splitter"));
@@ -638,6 +664,7 @@ namespace
 			TEXT("/logic sensor battery|load [building] [>=N%|<N%] | fuse [building]  -> the building's power circuit"),
 			TEXT("/logic actuator fuse [building]  -> resets the blown fuse of its circuit when the signal goes from 0 to > 0"),
 			TEXT("/logic sensor flow [pump or valve] [>=N%|<N%] | actuator valve [pump or valve]  -> 0 closed .. 15 fully open"),
+			TEXT("/logic sensor day | hour [>=H|<H]  -> the clock | actuator sign [sign]  -> the value replaces {v} in the sign's texts"),
 			TEXT("/logic add const <0-15> | not | and|or|xor|nand|nor|xnor [inputs 1-8] | delay <1-255>"),
 			TEXT("/logic add compare | subtract | latch | toggle | clock <period> <high>"),
 			TEXT("/logic add edge [rising|falling|both] | pulse <steps 1-4096> | counter <max 1-15> [clamp|wrap] | random | dlatch | bit <0-3>"),
@@ -853,6 +880,31 @@ void ASatisfactoryLogicSubsystem::UnregisterHandler()
 
 bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& OutValue) const
 {
+	if (Binding.Source == ESlgSensorSource::Day || Binding.Source == ESlgSensorSource::Hour)
+	{
+		// 0.4: the world's clock; no building.
+		const AFGTimeOfDaySubsystem* Time = AFGTimeOfDaySubsystem::Get(GetWorld());
+		if (Time == nullptr)
+		{
+			return false;
+		}
+		if (Binding.Source == ESlgSensorSource::Day)
+		{
+			OutValue = Time->IsDay() ? 15 : 0;
+			return true;
+		}
+		const int32 Hours = FMath::Clamp(Time->GetHours(), 0, 23);
+		if (Binding.Threshold >= 0)
+		{
+			const bool bAtLeast = Hours >= Binding.Threshold;
+			OutValue = (Binding.bBelowThreshold ? !bAtLeast : bAtLeast) ? 15 : 0;
+		}
+		else
+		{
+			OutValue = static_cast<uint8>(Hours / 2);
+		}
+		return true;
+	}
 	if (!UsesSwitch(Binding))
 	{
 		// 0.2 sensors read any building; a dismantled one gives no reading and the logic keeps the last value.
@@ -1114,6 +1166,32 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		}
 		return true;
 	}
+	case ESlgActuatorKind::Sign:
+	{
+		AFGBuildableWidgetSign* Sign = Cast<AFGBuildableWidgetSign>(Building);
+		if (Sign == nullptr || Binding.SignKeys.Num() == 0 || Binding.SignKeys.Num() != Binding.SignTemplates.Num())
+		{
+			return false;
+		}
+		// Every write makes each client redraw the sign: at most twice a second. A put-off write is not a failure;
+		// the driver offers the latest value again on the next call.
+		const double Now = GetWorld() != nullptr ? GetWorld()->GetTimeSeconds() : 0.0;
+		if (Binding.LastWriteSeconds >= 0.0 && Now - Binding.LastWriteSeconds < 0.5)
+		{
+			Binding.bDeferred = true;
+			return false;
+		}
+		Binding.LastWriteSeconds = Now;
+		FPrefabSignData Data;
+		Sign->GetSignPrefabData(Data);
+		const FString Number = FString::Printf(TEXT("%u"), static_cast<uint32>(Value));
+		for (int32 Index = 0; Index < Binding.SignKeys.Num(); ++Index)
+		{
+			Data.TextElementData.Add(Binding.SignKeys[Index], Binding.SignTemplates[Index].Replace(TEXT("{v}"), *Number));
+		}
+		Sign->SetPrefabSignData(Data);
+		return true;
+	}
 	default:
 		return false;
 	}
@@ -1199,7 +1277,11 @@ void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*Buil
 			}
 			if (!WriteActuator(*Binding, Change.value))
 			{
-				++FailedWrites;
+				if (!Binding->bDeferred)
+				{
+					++FailedWrites;
+				}
+				Binding->bDeferred = false;
 				continue;
 			}
 			Driver.acknowledge(Change.id);
@@ -1449,6 +1531,15 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 		{
 			return FString::Printf(TEXT(" <- %s %s"), *SwitchLabel(Binding.Switch.Get()), SourceName(Binding.Source));
 		}
+		if (Binding.Source == ESlgSensorSource::Day)
+		{
+			return TEXT(" <- day (15 by day, 0 by night)");
+		}
+		if (Binding.Source == ESlgSensorSource::Hour)
+		{
+			return Binding.Threshold < 0 ? FString(TEXT(" <- hour of the day / 2 (0-11)"))
+				: FString::Printf(TEXT(" <- hour of the day %s%d"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold);
+		}
 		const bool bPercent = Binding.Source == ESlgSensorSource::Battery || Binding.Source == ESlgSensorSource::Load
 			|| Binding.Source == ESlgSensorSource::Flow;
 		const FString Threshold = Binding.Threshold < 0
@@ -1474,6 +1565,9 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 		return FString::Printf(TEXT(" -> fuse reset of the circuit of %s (when it goes from 0 to > 0)"), *BuildingLabel(Binding.Target.Get()));
 	case ESlgActuatorKind::Valve:
 		return FString::Printf(TEXT(" -> flow limit of %s (0 closed, 15 fully open)"), *BuildingLabel(Binding.Target.Get()));
+	case ESlgActuatorKind::Sign:
+		return FString::Printf(TEXT(" -> sign %s (%d text%s with {v})"), *BuildingLabel(Binding.Target.Get()),
+			Binding.SignKeys.Num(), Binding.SignKeys.Num() == 1 ? TEXT("") : TEXT("s"));
 	}
 	return TEXT(" -> ?");
 }
@@ -1867,6 +1961,22 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Link.Source = ESlgSensorSource::Running;
 			}
 		}
+		else if (Kind == TEXT("day") || Kind == TEXT("hour"))
+		{
+			if (Kind == TEXT("hour") && Args.Num() > 2)
+			{
+				int32 Hour = -1;
+				bool bBelow = false;
+				if (Args.Num() > 3 || !ParseThreshold(Args[2], Hour, bBelow) || Hour > 24)
+				{
+					Out.Add(TEXT("Usage: /logic sensor hour [>=H|<H]  (H is 0-24; without it the sensor reads the hour / 2)"));
+					return Out;
+				}
+				Link.Threshold = Hour;
+				Link.bBelowThreshold = bBelow;
+			}
+			Link.Source = Kind == TEXT("day") ? ESlgSensorSource::Day : ESlgSensorSource::Hour;
+		}
 		else if (Kind == TEXT("flow"))
 		{
 			int32 To = Args.Num();
@@ -1928,7 +2038,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		else
 		{
 			Out.Add(TEXT("Usage: /logic sensor fill [in|out] [building] [>=N|<N] | fluid [building] | running [building] | lever|power0|power1 [switch]"));
-			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building] | flow [pump or valve] [>=N%|<N%]"));
+			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building] | flow [pump or valve] [>=N%|<N%] | day | hour [>=H|<H]"));
 			Out.Add(TEXT("[building] is a /logic name, @n from /logic near, or nothing for the one you are looking at."));
 			return Out;
 		}
@@ -2017,6 +2127,29 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Link.SplitterOutput = Output;
 				Out.Add(FString::Printf(TEXT("Rules now: %s"), *DescribeRules(Splitter->GetSortRules())));
 			}
+		}
+		else if (Kind == TEXT("sign"))
+		{
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			const AFGBuildableWidgetSign* Sign = Cast<AFGBuildableWidgetSign>(Building);
+			if (Sign == nullptr)
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a sign."), *BuildingLabel(Building)));
+				return Out;
+			}
+			if (!SignTemplatesOf(Sign, Link.SignKeys, Link.SignTemplates))
+			{
+				Out.Add(FString::Printf(TEXT("%s has no {v} in its texts. Write {v} where the number goes (e.g. \"Coal {v}\"), then run this again."),
+					*BuildingLabel(Building)));
+				return Out;
+			}
+			Link.Target = Building;
+			Link.ActuatorKind = ESlgActuatorKind::Sign;
 		}
 		else if (Kind == TEXT("valve"))
 		{

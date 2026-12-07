@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/budak7273/ContentLib_Documentation/main/JsonSchemas/CL_Schematic.json",
-  "Name": "Satisfactory Logic: Power & Fluids",
+  "Name": "Satisfactory Logic: Power, Fluids & Signs",
   "Type": "Milestone",
   "Tier": 0,
   "VisualKit": "Desc_OreIron_C",
@@ -16,6 +16,9 @@
     "Recipe_PowerStorageMk1_C",
     "Recipe_PriorityPowerSwitch_C",
     "Recipe_Valve_C",
-    "Recipe_PipelinePump_C"
+    "Recipe_PipelinePump_C",
+    "Recipe_StandaloneWidgetSign_Small_C",
+    "Recipe_StandaloneWidgetSign_Medium_C",
+    "Recipe_StandaloneWidgetSign_Square_Small_C"
   ]
 }

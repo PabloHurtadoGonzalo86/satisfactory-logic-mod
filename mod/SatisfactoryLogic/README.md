@@ -11,7 +11,8 @@ lo de la 0.3 y añade energía y fluidos (ver [Energía y fluidos](#energía-y-f
 entradas `battery` (carga de las baterías del circuito), `load` (consumo contra capacidad), `fuse` (fusible fundido) y
 `flow` (caudal de una bomba o válvula), las salidas `actuator fuse` (rearma el fusible) y `actuator valve` (abre la
 válvula de 0 a 15, la primera salida analógica) y un tercer hito de Tier 0 con batería, interruptor de prioridad,
-válvula y bomba.
+válvula, bomba y tres carteles. También trae el reloj (`sensor day`, `sensor hour`) y el cartel como pantalla
+(`actuator sign`), que estaban previstos para la 0.3.x (ver [Reloj y carteles](#reloj-y-carteles-04-sin-probar-en-el-juego)).
 
 **0.3 (7-dic-2026): rama `feat/v0.3-core-v2`, compilándose en CI; no instalada.** Añade las seis piezas del núcleo v2
 (`edge`, `pulse`, `counter`, `random`, `dlatch`, `bit`; ver [Piezas](#piezas) y [Núcleo v2](#núcleo-v2-03)). No
@@ -291,10 +292,10 @@ presión):
   de la mitad). Escribe solo cuando la señal cambia; si la mueves a mano, se queda como la dejes hasta el siguiente
   cambio. Al quitar la salida, la válvula se queda en su último valor (no se devuelve el de antes).
 
-El tercer hito de Tier 0, **«Satisfactory Logic: Power & Fluids»** (10 de mineral de hierro, 5 s,
+El tercer hito de Tier 0, **«Satisfactory Logic: Power, Fluids & Signs»** (10 de mineral de hierro, 5 s,
 `ContentLib/Schematics/Schematic_HUB_SatisfactoryLogic_Power.json`), desbloquea la **batería** (*Power Storage*, 5
-de mineral de hierro), el **interruptor de prioridad** (*Priority Power Switch*, 2), la **válvula** (2) y la
-**bomba de tubería** Mk1 (3). La lógica maneja el interruptor de prioridad como cualquier otro interruptor
+de mineral de hierro), el **interruptor de prioridad** (*Priority Power Switch*, 2), la **válvula** (2), la
+**bomba de tubería** Mk1 (3) y tres **carteles** (pequeño, mediano y cuadrado pequeño, 1 cada uno). La lógica maneja el interruptor de prioridad como cualquier otro interruptor
 (`actuator`, `lever`, `power0`, `power1`). Ojo: el juego también apaga los interruptores
 de prioridad cuando falta energía, y la lógica solo escribe cuando su señal cambia, así que no lo vuelve a encender
 hasta que su señal cambie. Las rutas están en el índice del juego y la CI las revisa.
@@ -305,9 +306,25 @@ servidor dedicado al ritmo de la lógica, que el límite de caudal escrito por e
 y qué cuentan `load` y `battery` cuando dos circuitos están unidos por un interruptor encendido (las estadísticas son
 de cada circuito; puede que solo vean los generadores y baterías de su lado).
 
-**Volver a una versión anterior.** Una partida guardada con entradas o salidas de energía de la 0.4 en una 0.3 o 0.2:
-esas entradas no leen nada y esas salidas no escriben (cuentan como escrituras fallidas en `status`); el resto sigue
-igual, salvo lo que ya avisa la 0.3 sobre las piezas del núcleo v2.
+### Reloj y carteles (0.4, sin probar en el juego)
+
+- `sensor day`: **15 de día y 0 de noche**, según el reloj del mundo. No mira ningún edificio.
+- `sensor hour`: la **hora del día dividida entre 2** (0–11: 7 son las 14 y las 15). Con `>=H` o `<H` (0–24) da 15
+  o 0 comparando la hora: `hour >=20` es «de las 20:00 a medianoche».
+- `actuator sign [cartel]`: el cartel como **pantalla**. Escribe antes en el cartel, con su menú de siempre, el texto
+  con `{v}` donde va el número (por ejemplo `Carbón {v}`); al crear la salida el mod guarda los textos que tienen
+  `{v}` y, cada vez que la señal cambia, los vuelve a escribir con el valor (0–15) en lugar de `{v}`. Si no hay
+  ningún `{v}`, el comando se niega. Escribe como mucho dos veces por segundo (cada cambio hace que cada cliente
+  vuelva a dibujar el cartel); un valor que llega antes espera y se escribe el último. Para cambiar el texto: quita
+  la salida (`remove`), vuelve a escribir el texto con `{v}` y créala otra vez. Sin comprobar: que el texto escrito
+  por el servidor llegue a los clientes (el juego avisa a los clientes con un contador de versión del cartel).
+
+Ejemplo, lo lleno de carbón que está un generador, en un cartel: `/logic sensor fill generador1` (lee 0–15) y
+`/logic actuator sign pantalla`, conectando la entrada a la salida.
+
+**Volver a una versión anterior.** Una partida guardada con entradas o salidas de la 0.4 (energía, fluidos, reloj,
+cartel) en una 0.3 o 0.2: esas entradas no leen nada y esas salidas no escriben (cuentan como escrituras fallidas en
+`status`); el resto sigue igual, salvo lo que ya avisa la 0.3 sobre las piezas del núcleo v2.
 
 ## Lo que hace por dentro
 
