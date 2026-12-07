@@ -169,7 +169,10 @@ Spec randomSpec(SplitMix64& rng) {
   if (pick == 18) return slg::makeEdge(static_cast<slg::EdgeMode>(rng.below(3)));
   if (pick == 19) return slg::makePulse(static_cast<std::uint16_t>(1 + rng.below(6)));
   if (pick == 20) {
-    return slg::makeCounter(static_cast<std::uint16_t>(1 + rng.below(15)), static_cast<slg::CounterMode>(rng.below(2)));
+    // one draw per statement: the order in which function arguments are evaluated differs between compilers
+    const std::uint32_t top = 1 + rng.below(15);
+    const std::uint32_t mode = rng.below(2);
+    return slg::makeCounter(static_cast<std::uint16_t>(top), static_cast<slg::CounterMode>(mode));
   }
   if (pick == 21) return slg::makeRandom();
   if (pick == 22) return slg::makeDLatch();

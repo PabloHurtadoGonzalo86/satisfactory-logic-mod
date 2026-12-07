@@ -36,7 +36,10 @@ Spec genSpecOfKind(SplitMix64& rng, Kind k, bool allowWide) {
     }
     case Kind::Edge: return specEdge(static_cast<EdgeMode>(rng.pick(3)));
     case Kind::Pulse: return specPulse(rng.chance(85, 100) ? 1 + rng.pick(5) : 6 + rng.pick(300));
-    case Kind::Counter: return specCounter(rng.chance(70, 100) ? 1 + rng.pick(4) : 1 + rng.pick(15), static_cast<CounterMode>(rng.pick(2)));
+    case Kind::Counter: {   // one draw per statement: argument evaluation order is unspecified
+      const unsigned top = rng.chance(70, 100) ? 1 + rng.pick(4) : 1 + rng.pick(15);
+      return specCounter(top, static_cast<CounterMode>(rng.pick(2)));
+    }
     case Kind::Random: return specRandom();
     case Kind::DLatch: return specDLatch();
     case Kind::Bit: return specBit(rng.pick(4));
