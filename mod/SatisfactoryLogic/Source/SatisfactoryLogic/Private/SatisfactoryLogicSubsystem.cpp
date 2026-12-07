@@ -221,6 +221,19 @@ namespace
 		return TEXT("?");
 	}
 
+	/** True when some wire touches input 0 of the component. */
+	bool HasInputWire(const slg::Simulator& Sim, slg::ComponentId Id)
+	{
+		for (const slg::Wire& Wire : Sim.netlist().wires())
+		{
+			if ((Wire.a.component == Id && Wire.a.index == 0) || (Wire.b.component == Id && Wire.b.index == 0))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** One line of /logic near or /logic buildings: the @n index and the distance to the player (cm). */
 	struct FSlgListedBuilding
 	{
@@ -828,6 +841,12 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 	if (!IsValid(Building) || !Building->HasAuthority())
 	{
 		return false;
+	}
+	if ((Binding.ActuatorKind == ESlgActuatorKind::Standby || Binding.ActuatorKind == ESlgActuatorKind::Light)
+		&& (Runtime == nullptr || !HasInputWire(Runtime->Sim, static_cast<slg::ComponentId>(Binding.ComponentId))))
+	{
+		// Nothing connected: a resync must not put a machine in standby or turn a light off with the default 0.
+		return true;
 	}
 	switch (Binding.ActuatorKind)
 	{
@@ -1469,13 +1488,20 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			? FString::Printf(TEXT("%d buildings within %d m (the @n stays valid until something is built or dismantled):"),
 				Listed.Num(), Metres)
 			: FString::Printf(TEXT("%d of %d buildings:"), Listed.Num(), Usable.Num()));
+		const TArray<AFGBuildableCircuitSwitch*> Switches = ListSwitches();
 		for (int32 Line = 0; Line < Listed.Num() && Line < MaxListedLines; ++Line)
 		{
 			AFGBuildable* Building = Usable[Listed[Line].Index];
+			// Switch commands number switches as /logic switches does; show that number too so a copied @n is right.
+			AFGBuildableCircuitSwitch* AsSwitch = Cast<AFGBuildableCircuitSwitch>(Building);
+			const FString SwitchIndex = AsSwitch != nullptr
+				? FString::Printf(TEXT(" (as a switch: @%d of /logic switches)"), Switches.Find(AsSwitch))
+				: FString();
 			Out.Add(bNear
-				? FString::Printf(TEXT("@%d %s, %d m: %s"), Listed[Line].Index, *BuildingLabel(Building),
-					static_cast<int32>(Listed[Line].Distance / 100.0), *Capabilities(Building))
-				: FString::Printf(TEXT("@%d %s: %s"), Listed[Line].Index, *BuildingLabel(Building), *Capabilities(Building)));
+				? FString::Printf(TEXT("@%d %s, %d m: %s%s"), Listed[Line].Index, *BuildingLabel(Building),
+					static_cast<int32>(Listed[Line].Distance / 100.0), *Capabilities(Building), *SwitchIndex)
+				: FString::Printf(TEXT("@%d %s: %s%s"), Listed[Line].Index, *BuildingLabel(Building), *Capabilities(Building),
+					*SwitchIndex));
 		}
 		if (Listed.Num() > MaxListedLines)
 		{
@@ -1493,8 +1519,12 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(Error);
 			return Out;
 		}
-		Out.Add(FString::Printf(TEXT("@%d %s: %s"), ListUsableBuildings().Find(Building), *BuildingLabel(Building),
-			*Capabilities(Building)));
+		AFGBuildableCircuitSwitch* AsSwitch = Cast<AFGBuildableCircuitSwitch>(Building);
+		const FString SwitchIndex = AsSwitch != nullptr
+			? FString::Printf(TEXT(" (as a switch: @%d of /logic switches)"), ListSwitches().Find(AsSwitch))
+			: FString();
+		Out.Add(FString::Printf(TEXT("@%d %s: %s%s"), ListUsableBuildings().Find(Building), *BuildingLabel(Building),
+			*Capabilities(Building), *SwitchIndex));
 		return Out;
 	}
 

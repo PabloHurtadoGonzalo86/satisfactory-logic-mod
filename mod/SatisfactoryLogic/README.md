@@ -82,7 +82,9 @@ así que el mod guarda sus propios nombres con la partida. Donde los comandos di
   servidor usa la última dirección de cámara que le mandó tu cliente. Comprueba siempre lo que te contesta el chat.
 - **un nombre** dado con `/logic name` (o el nombre de un interruptor), entero o una parte que solo tenga uno.
 - **`@n`**: el número que da `/logic near` o `/logic buildings`. Cambia si se construye o se desmonta algo, así que
-  úsalo enseguida o, mejor, ponle un nombre.
+  úsalo enseguida o, mejor, ponle un nombre. Ojo: en los comandos de interruptor (`lever`, `power0`, `power1`, `actuator <interruptor>`)
+  `@n` sigue siendo el número de `/logic switches` como en 0.1; `near`, `buildings` y `look` lo muestran al lado
+  («as a switch: @2»).
 
 ```text
 /logic near [palabra] [metros]      edificios usables a tu alrededor (30 m por defecto), con su @n y qué se puede hacer con ellos
@@ -113,7 +115,8 @@ Una entrada lee el edificio una vez por paso; si el edificio se desmonta, la ló
 ### Salidas nuevas
 
 - `actuator standby [máquina]`: con una señal **> 0 la máquina funciona**; con **0 queda en standby** (producción
-  en pausa). Vale para máquinas y generadores. No se escribe nada hasta que conectas algo a su entrada.
+  en pausa). Vale para máquinas y generadores. Mientras no haya nada conectado a su entrada no escribe nada
+  (tampoco con `resync`).
 - `actuator splitter left|center|right [divisor]`: para el divisor inteligente o programable. Con una señal **> 0**
   el mod guarda las reglas que tiene el divisor y las reescribe todas para que apunten a esa salida (las reglas
   «Ninguno» se quitan); con **0** le devuelve sus reglas. Así que antes **ponle al divisor su regla normal** (por
@@ -122,7 +125,8 @@ Una entrada lee el edificio una vez por paso; si el edificio se desmonta, la ló
   devuelven sus reglas. Sin comprobar: que `left`, `center` y `right` sean los índices 0, 1 y 2 de las reglas; al crear
   el actuador el chat muestra las reglas actuales con su índice (`[Coal -> 1]`) para comprobarlo, y también se puede
   escribir `0`, `1` o `2`.
-- `actuator light [luz]`: farola, luz de techo, foco o **panel de control de luces**: encendido con > 0, apagado con 0.
+- `actuator light [luz]`: farola, luz de techo, foco o **panel de control de luces**: encendido con > 0, apagado con 0. Igual
+  que `standby`, sin nada conectado no escribe.
 - `actuator [switch] <interruptor>`: el de 0.1. `switch` solo hace falta si el interruptor se llama como una palabra
   clave (`standby`, `light`, `splitter`).
 
