@@ -198,15 +198,13 @@ no son 80 y 60: `fill ≥ 12` es «79 o más» y `fill ≤ 8` es «57 o menos».
 
 Un segundo hito de Tier 0, **«Satisfactory Logic: Factory I/O»** (10 de mineral de hierro, 5 s,
 `ContentLib/Schematics/Schematic_HUB_SatisfactoryLogic_IO.json`), desbloquea lo que usan las entradas y salidas
-nuevas, y `ContentLib/RecipePatches/` lo deja en 1–5 de mineral de hierro: divisor inteligente (3), divisor
-programable (5), panel de control de luces (2), farola (1), luz de techo (1), foco de pared (1), torre de focos (2),
-depósito de fluidos (3) y depósito industrial (5). Es un hito nuevo y no se añaden recetas al de 0.1 porque en una
-partida donde ese ya está comprado las recetas nuevas probablemente no llegarían. Los generadores y máquinas no se
-tocan: se usan los que ya tengas. **Rutas deducidas, sin comprobar** (ContentLib avisará en el log si alguna no
-existe): `/Game/FactoryGame/Recipes/Buildings/` + `Recipe_ConveyorAttachmentSplitterSmart`,
-`Recipe_ConveyorAttachmentSplitterProgrammable`, `Recipe_LightsControlPanel`, `Recipe_StreetLight`,
-`Recipe_CeilingLight`, `Recipe_FloodlightWall`, `Recipe_FloodlightPole`, `Recipe_PipeStorageTank`,
-`Recipe_IndustrialTank` (cada una `.<nombre>_C`).
+nuevas, y `ContentLib/RecipePatches/` lo deja en 1–5 de mineral de hierro: divisor inteligente (3) y su versión
+de elevador (3), divisor programable (5) y su versión de elevador (5), panel de control de luces (2), farola (1), luz
+de techo (1), foco de pared (1), torre de focos (2), depósito de fluidos (3) y depósito industrial (5). Es un hito
+nuevo y no se añaden recetas al de 0.1 porque en una partida donde ese ya está comprado las recetas nuevas
+probablemente no llegarían. Los generadores y máquinas no se tocan: se usan los que ya tengas. Las rutas
+(`/Game/FactoryGame/Recipes/Buildings/Recipe_<nombre>.Recipe_<nombre>_C`) están comprobadas en el índice del juego
+(`tools/game_index/`) y la CI las revisa; falta verlas aplicadas en una partida.
 
 ## Lo que hace por dentro
 
