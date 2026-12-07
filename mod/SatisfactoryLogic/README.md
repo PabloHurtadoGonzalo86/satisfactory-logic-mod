@@ -15,9 +15,9 @@ en el cliente, y la prueba del propietario.
    interruptor de energía, que con el mod cuesta **1 de mineral de hierro** (vanilla: investigación de caterio en el
    MAM). Regla del proyecto: todo lo que use la lógica se desbloquea en Tier 0 y cuesta muy poco mineral de hierro.
    Lo hacen los JSON de `ContentLib/` (el mod depende de ContentLib; la CI los mete en el zip y añade la dependencia
-   al `.uplugin` empaquetado; `scripts/add_contentlib_to_zip.py` también refresca un zip ya hecho). Sin probar en el
-   juego: la ruta de la receta del interruptor (`/Game/FactoryGame/Recipes/Buildings/Recipe_PowerSwitch`) está
-   deducida, no comprobada; ContentLib lo dirá en el log al arrancar.
+   al `.uplugin` empaquetado; `scripts/add_contentlib_to_zip.py` también refresca un zip ya hecho). La ruta de la
+   receta del interruptor (`/Game/FactoryGame/Recipes/Buildings/Recipe_PowerSwitch`) está comprobada en el índice del
+   juego (`tools/game_index/`) y la CI revisa todas las rutas; falta verlo aplicado en una partida.
 1. Construye interruptores de energía (*Power Switch*) y **ponles nombre** desde su menú (por ejemplo `boton`,
    `puerta`, `luces`). El nombre es como el mod los encuentra.
 2. En el chat del juego:
