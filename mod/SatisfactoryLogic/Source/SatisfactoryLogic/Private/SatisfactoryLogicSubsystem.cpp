@@ -26,6 +26,8 @@
 #include "FGInventoryComponent.h"
 #include "FGPlayerController.h"
 #include "FGPowerCircuit.h"
+#include "FGPowerConnectionComponent.h"
+#include "FGPowerInfoComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Resources/FGItemDescriptor.h"
 #include "Resources/FGNoneDescriptor.h"
@@ -238,6 +240,9 @@ namespace
 		case ESlgSensorSource::FillOutput: return TEXT("fill out");
 		case ESlgSensorSource::Fluid: return TEXT("fluid");
 		case ESlgSensorSource::Running: return TEXT("running");
+		case ESlgSensorSource::Battery: return TEXT("battery");
+		case ESlgSensorSource::Fuse: return TEXT("fuse");
+		case ESlgSensorSource::Load: return TEXT("load");
 		}
 		return TEXT("?");
 	}
@@ -408,6 +413,13 @@ namespace
 		return false;
 	}
 
+	/** 0.4: ">=80%" or "<20%" (the % is optional), 0..Max. */
+	bool ParsePercent(const FString& Text, int32 Max, int32& OutPercent, bool& bOutBelow)
+	{
+		const FString Plain = Text.EndsWith(TEXT("%")) ? Text.LeftChop(1) : Text;
+		return ParseThreshold(Plain, OutPercent, bOutBelow) && OutPercent <= Max;
+	}
+
 	/** m^3 (float, as the reservoir reports it) to whole litres; NaN or negative is 0. */
 	int64 ToLitres(float CubicMeters)
 	{
@@ -495,7 +507,62 @@ namespace
 		}
 	}
 
-	/** What /logic can do with a building, for /logic buildings and /logic look. */
+	/**
+	 * 0.4: the power circuit a building is on, valid for this tick only (resolve, use and drop). A factory uses its
+	 * power info; anything else (poles, wall outlets) its first power connection that is on a circuit. Switches are
+	 * refused by the commands: they sit between two circuits (use power0/power1).
+	 */
+	UFGPowerCircuit* CircuitOf(AFGBuildable* Building)
+	{
+		if (const AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(Building))
+		{
+			if (UFGPowerInfoComponent* Info = Factory->GetPowerInfo())
+			{
+				if (UFGPowerCircuit* Circuit = Info->GetPowerCircuit())
+				{
+					return Circuit;
+				}
+			}
+		}
+		TInlineComponentArray<UFGPowerConnectionComponent*> Connections(Building);
+		for (UFGPowerConnectionComponent* Connection : Connections)
+		{
+			if (Connection != nullptr)
+			{
+				if (UFGPowerCircuit* Circuit = Connection->GetPowerCircuit())
+				{
+					return Circuit;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	/** 0.4: true for a building whose power circuit the battery, fuse and load sensors can read. */
+	bool HasPowerCircuit(AFGBuildable* Building)
+	{
+		return !Building->IsA<AFGBuildableCircuitSwitch>() && CircuitOf(Building) != nullptr;
+	}
+
+	/** 0.4: part / whole as a percent threshold (15/0) or as fullness 0..15, in thousandths to keep the arithmetic integer. */
+	uint8 PercentReading(double Part, double Whole, int32 Threshold, bool bBelow)
+	{
+		const double SafePart = FMath::IsFinite(Part) ? FMath::Max(Part, 0.0) : 0.0;
+		const double SafeWhole = FMath::IsFinite(Whole) ? FMath::Max(Whole, 0.0) : 0.0;
+		if (Threshold >= 0)
+		{
+			// part >= T% of whole  <=>  100 * part >= T * whole (a circuit with no capacity and no part is at 0 %).
+			const bool bAtLeast = 100.0 * SafePart >= static_cast<double>(Threshold) * SafeWhole && !(SafeWhole <= 0.0 && SafePart <= 0.0 && Threshold > 0);
+			return (bBelow ? !bAtLeast : bAtLeast) ? 15 : 0;
+		}
+		if (SafeWhole <= 0.0)
+		{
+			return SafePart > 0.0 ? 15 : 0;
+		}
+		return static_cast<uint8>(slg::host::fullness(static_cast<int64>(FMath::RoundToDouble(SafePart * 1000.0)),
+			static_cast<int64>(FMath::RoundToDouble(SafeWhole * 1000.0))));
+	}
+
 	/**
 	 * Standby only where pausing production means something: machines, generators and extractors. Storage, fluid
 	 * buffers, train platforms and the trading post are factories too, but what a pause does there is unknown.
@@ -506,6 +573,7 @@ namespace
 			|| Building->IsA<AFGBuildableResourceExtractorBase>();
 	}
 
+	/** What /logic can do with a building, for /logic buildings and /logic look. */
 	FString Capabilities(AFGBuildable* Building)
 	{
 		TArray<FString> Parts;
@@ -531,6 +599,10 @@ namespace
 		{
 			Parts.Add(TEXT("standby"));
 		}
+		if (HasPowerCircuit(Building))
+		{
+			Parts.Add(TEXT("battery fuse load"));
+		}
 		if (Building->IsA<AFGBuildableSplitterSmart>())
 		{
 			Parts.Add(TEXT("splitter"));
@@ -549,13 +621,15 @@ namespace
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 0.3.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("Satisfactory Logic 0.4.0 - signals are 0..15, one logic step every 0.1 s."),
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
 			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),
 			TEXT("/logic sensor fluid [building] | running [building] | lever|power0|power1 [switch]  (switches: /logic switches)"),
 			TEXT("/logic actuator standby [building] (runs while > 0) | light [building] | splitter left|center|right [building]"),
 			TEXT("/logic actuator [switch] <switch name or @n>  -> turns a power switch on (>0) or off (0)"),
+			TEXT("/logic sensor battery|load [building] [>=N%|<N%] | fuse [building]  -> the building's power circuit"),
+			TEXT("/logic actuator fuse [building]  -> resets the blown fuse of its circuit when the signal goes from 0 to > 0"),
 			TEXT("/logic add const <0-15> | not | and|or|xor|nand|nor|xnor [inputs 1-8] | delay <1-255>"),
 			TEXT("/logic add compare | subtract | latch | toggle | clock <period> <high>"),
 			TEXT("/logic add edge [rising|falling|both] | pulse <steps 1-4096> | counter <max 1-15> [clamp|wrap] | random | dlatch | bit <0-3>"),
@@ -825,6 +899,34 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			OutValue = Factory->IsProducing() ? 15 : 0;
 			return true;
 		}
+		case ESlgSensorSource::Battery:
+		case ESlgSensorSource::Fuse:
+		case ESlgSensorSource::Load:
+		{
+			UFGPowerCircuit* Circuit = CircuitOf(Building);
+			if (Circuit == nullptr)
+			{
+				return false; // not connected right now: keep the last value
+			}
+			if (Binding.Source == ESlgSensorSource::Fuse)
+			{
+				OutValue = Circuit->IsFuseTriggered() ? 15 : 0;
+				return true;
+			}
+			if (Binding.Source == ESlgSensorSource::Battery)
+			{
+				const bool bBatteries = Circuit->HasBatteries();
+				OutValue = PercentReading(bBatteries ? Circuit->GetBatterySumPowerStore() : 0.0,
+					bBatteries ? Circuit->GetBatterySumPowerStoreCapacity() : 0.0, Binding.Threshold, Binding.bBelowThreshold);
+				return true;
+			}
+			// The stats' current values, not the graph: its last point reads 0 until the history has filled up.
+			FPowerCircuitStats Stats;
+			Circuit->GetStats(Stats);
+			OutValue = PercentReading(Stats.PowerConsumed, Circuit->GetPowerProductionCapacity(), Binding.Threshold,
+				Binding.bBelowThreshold);
+			return true;
+		}
 		default:
 			return false;
 		}
@@ -957,6 +1059,24 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		if (!SameRules(Splitter->GetSortRules(), Redirected))
 		{
 			Splitter->SetSortRules(Redirected);
+		}
+		return true;
+	}
+	case ESlgActuatorKind::FuseReset:
+	{
+		// Only 0 -> >0 does something: holding the signal high (or moving it between values above 0) does not keep
+		// resetting a fuse that blows again.
+		const bool bRise = bOn && !Binding.bWasOn;
+		Binding.bWasOn = bOn;
+		if (bRise)
+		{
+			if (UFGPowerCircuit* Circuit = CircuitOf(Building))
+			{
+				if (Circuit->IsFuseTriggered())
+				{
+					Circuit->ResetFuse(nullptr);
+				}
+			}
 		}
 		return true;
 	}
@@ -1295,9 +1415,11 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 		{
 			return FString::Printf(TEXT(" <- %s %s"), *SwitchLabel(Binding.Switch.Get()), SourceName(Binding.Source));
 		}
+		const bool bPercent = Binding.Source == ESlgSensorSource::Battery || Binding.Source == ESlgSensorSource::Load;
 		const FString Threshold = Binding.Threshold < 0
 			? FString()
-			: FString::Printf(TEXT(" %s%d items"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold);
+			: FString::Printf(TEXT(" %s%d%s"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold,
+				bPercent ? TEXT("%") : TEXT(" items"));
 		return FString::Printf(TEXT(" <- %s of %s%s"), SourceName(Binding.Source), *BuildingLabel(Binding.Target.Get()),
 			*Threshold);
 	}
@@ -1313,6 +1435,8 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 			Binding.bSplitterOverride ? TEXT(", ACTIVE") : TEXT(""));
 	case ESlgActuatorKind::Light:
 		return FString::Printf(TEXT(" -> light %s"), *BuildingLabel(Binding.Target.Get()));
+	case ESlgActuatorKind::FuseReset:
+		return FString::Printf(TEXT(" -> fuse reset of the circuit of %s (when it goes from 0 to > 0)"), *BuildingLabel(Binding.Target.Get()));
 	}
 	return TEXT(" -> ?");
 }
@@ -1706,9 +1830,43 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Link.Source = ESlgSensorSource::Running;
 			}
 		}
+		else if (Kind == TEXT("battery") || Kind == TEXT("fuse") || Kind == TEXT("load"))
+		{
+			int32 To = Args.Num();
+			int32 Percent = -1;
+			bool bBelow = false;
+			// Load can pass 100 % (that is what blows the fuse), the battery charge cannot.
+			if (Kind != TEXT("fuse") && To > 2 && ParsePercent(Args[To - 1], Kind == TEXT("load") ? 1000 : 100, Percent, bBelow))
+			{
+				Link.Threshold = Percent;
+				Link.bBelowThreshold = bBelow;
+				--To;
+			}
+			AFGBuildable* Building = FindBuilding(Between(2, To), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (Building->IsA<AFGBuildableCircuitSwitch>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is a power switch between two circuits: pick a building or pole on the side you want."),
+					*BuildingLabel(Building)));
+				return Out;
+			}
+			if (CircuitOf(Building) == nullptr)
+			{
+				Out.Add(FString::Printf(TEXT("%s is not on a power circuit."), *BuildingLabel(Building)));
+				return Out;
+			}
+			Link.Target = Building;
+			Link.Source = Kind == TEXT("battery") ? ESlgSensorSource::Battery
+				: (Kind == TEXT("fuse") ? ESlgSensorSource::Fuse : ESlgSensorSource::Load);
+		}
 		else
 		{
 			Out.Add(TEXT("Usage: /logic sensor fill [in|out] [building] [>=N|<N] | fluid [building] | running [building] | lever|power0|power1 [switch]"));
+			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building]"));
 			Out.Add(TEXT("[building] is a /logic name, @n from /logic near, or nothing for the one you are looking at."));
 			return Out;
 		}
@@ -1797,6 +1955,28 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Link.SplitterOutput = Output;
 				Out.Add(FString::Printf(TEXT("Rules now: %s"), *DescribeRules(Splitter->GetSortRules())));
 			}
+		}
+		else if (Kind == TEXT("fuse"))
+		{
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (Building->IsA<AFGBuildableCircuitSwitch>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is a power switch between two circuits: pick a building or pole on the side you want."),
+					*BuildingLabel(Building)));
+				return Out;
+			}
+			if (CircuitOf(Building) == nullptr)
+			{
+				Out.Add(FString::Printf(TEXT("%s is not on a power circuit."), *BuildingLabel(Building)));
+				return Out;
+			}
+			Link.Target = Building;
+			Link.ActuatorKind = ESlgActuatorKind::FuseReset;
 		}
 		else
 		{

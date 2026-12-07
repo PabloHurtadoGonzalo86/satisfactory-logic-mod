@@ -1,10 +1,15 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.3.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.4.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
 añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**0.4 (8-dic-2026): rama `feat/v0.4-energy`, compilándose en CI; no instalada; sin probar en el juego.** Lleva todo
+lo de la 0.3 y añade la energía (ver [Energía](#energía-04-sin-probar-en-el-juego)): las entradas `battery` (carga de
+las baterías del circuito), `load` (consumo contra capacidad) y `fuse` (fusible fundido), la salida `actuator fuse`
+(rearma el fusible) y un tercer hito de Tier 0 con la batería y el interruptor de prioridad.
 
 **0.3 (7-dic-2026): rama `feat/v0.3-core-v2`, compilándose en CI; no instalada.** Añade las seis piezas del núcleo v2
 (`edge`, `pulse`, `counter`, `random`, `dlatch`, `bit`; ver [Piezas](#piezas) y [Núcleo v2](#núcleo-v2-03)). No
@@ -241,6 +246,46 @@ nuevo y no se añaden recetas al de 0.1 porque en una partida donde ese ya está
 probablemente no llegarían. Los generadores y máquinas no se tocan: se usan los que ya tengas. Las rutas
 (`/Game/FactoryGame/Recipes/Buildings/Recipe_<nombre>.Recipe_<nombre>_C`) están comprobadas en el índice del juego
 (`tools/game_index/`) y la CI las revisa; falta verlas aplicadas en una partida.
+
+## Energía (0.4, sin probar en el juego)
+
+Las tres entradas y la salida nuevas miran el **circuito eléctrico** del edificio que elijas: una máquina, un
+generador, una batería, un poste o un enchufe de pared. Un interruptor de energía no vale, porque une dos circuitos
+(para él siguen `power0` y `power1`). Si el edificio no está conectado a ningún circuito, el comando se niega; si se
+desconecta después, la entrada conserva su último valor.
+
+- `sensor battery [edificio]`: la carga de **todas las baterías** del circuito, de 0 a 15 (`fullness` de carga
+  contra capacidad; 0 si el circuito no tiene baterías). Con `>=N%` o `<N%` (0–100; el `%` se puede omitir) da
+  **15 o 0**: `battery >=90%` es «baterías al 90 % o más».
+- `sensor load [edificio]`: el **consumo contra la capacidad de producción** del circuito, de 0 a 15 (15 al 100 % o
+  más). Con `>=N%` o `<N%` (0–1000) da 15 o 0: `load >=95%` avisa antes de que salte el fusible. Sin generadores y
+  con consumo, cuenta como más del 100 %.
+- `sensor fuse [edificio]`: **15 si el fusible del circuito está fundido**, si no 0.
+- `actuator fuse [edificio]`: cuando su señal pasa **de 0 a más de 0**, rearma el fusible del circuito si está
+  fundido. Mantenerla alta no lo rearma una y otra vez si vuelve a saltar: hace falta volver a 0. Sin nada conectado
+  no hace nada (como las demás salidas).
+
+Ejemplo, encender la planta de reserva cuando las baterías bajan del 20 % y apagarla al llegar al 90 %:
+
+```
+/logic name baterias        (mirando un poste del circuito principal)
+/logic sensor battery baterias <20%      -> #1
+/logic sensor battery baterias >=90%     -> #2
+/logic add latch                          -> #3 (0 = poner, 1 = quitar)
+/logic connect #1 #3.0
+/logic connect #2 #3.1
+/logic actuator reserva                   -> #4 (el interruptor de la planta de reserva)
+/logic connect #3 #4.0
+```
+
+El tercer hito de Tier 0, **«Satisfactory Logic: Power»** (10 de mineral de hierro, 5 s,
+`ContentLib/Schematics/Schematic_HUB_SatisfactoryLogic_Power.json`), desbloquea la **batería** (*Power Storage*, 5
+de mineral de hierro) y el **interruptor de prioridad** (*Priority Power Switch*, 2), que la lógica maneja como
+cualquier otro interruptor (`actuator`, `lever`, `power0`, `power1`). Las rutas están en el índice del juego y la CI
+las revisa.
+
+Leer la carga usa los valores actuales de las estadísticas del circuito (no la gráfica, que da 0 hasta que se llena
+su historial). Sin comprobar en el juego: que esos valores se actualicen en un servidor dedicado al ritmo de la lógica.
 
 ## Lo que hace por dentro
 

@@ -48,7 +48,14 @@ enum class ESlgSensorSource : uint8
 	/** Fullness 0..15 of a fluid buffer (content against capacity). */
 	Fluid,
 	/** 15 while the building is producing, else 0. */
-	Running
+	Running,
+	// The values below were added in 0.4; keep the order.
+	/** Charge 0..15 of all batteries on the building's power circuit (0 without batteries), or 15/0 against a percent. */
+	Battery,
+	/** 15 while the fuse of the building's power circuit is blown, else 0. */
+	Fuse,
+	/** Consumption against production capacity of the building's power circuit, 0..15, or 15/0 against a percent. */
+	Load
 };
 
 /** What an actuator drives. Added in 0.2; a 0.1 save has no value and loads as PowerSwitch. */
@@ -62,7 +69,9 @@ enum class ESlgActuatorKind : uint8
 	/** A smart or programmable splitter: with a signal > 0 every sort rule points at one output; with 0 the rules it had are put back. */
 	Splitter,
 	/** A light or a light control panel: on with a signal > 0, off with 0. */
-	Light
+	Light,
+	/** 0.4: when the signal goes > 0, reset the blown fuse of the building's power circuit. 0 does nothing. */
+	FuseReset
 };
 
 /** Links one sensor or actuator of the logic network to a vanilla building. Saved with the world. */
@@ -96,6 +105,7 @@ struct FSlgBinding
 	/**
 	 * 0.2, fill sensors: -1 reads fullness 0..15. Otherwise the sensor reads 15 or 0 by comparing the number of items
 	 * in the read slots with this value: items >= Threshold, or items < Threshold when bBelowThreshold.
+	 * 0.4, battery and load sensors: the same with a percent (0..100) of the charge or of the load.
 	 */
 	UPROPERTY(SaveGame)
 	int32 Threshold = -1;
@@ -128,6 +138,9 @@ struct FSlgBinding
 
 	/** Not saved: the last reading of a pulse sensor, -1 before the first one (which only sets it, never pulses). */
 	int32 LastReading = -1;
+
+	/** Not saved, 0.4 fuse reset actuator: the last written signal was > 0. Only a 0 -> >0 change resets the fuse. */
+	bool bWasOn = false;
 };
 
 /** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */

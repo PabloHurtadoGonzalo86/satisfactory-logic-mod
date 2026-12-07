@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/budak7273/ContentLib_Documentation/main/JsonSchemas/CL_Schematic.json",
+  "Name": "Satisfactory Logic: Power",
+  "Type": "Milestone",
+  "Tier": 0,
+  "VisualKit": "Desc_OreIron_C",
+  "MenuPriority": 99.2,
+  "Time": 5,
+  "Cost": [
+    {
+      "Item": "Desc_OreIron",
+      "Amount": 10
+    }
+  ],
+  "Recipes": [
+    "Recipe_PowerStorageMk1_C",
+    "Recipe_PriorityPowerSwitch_C"
+  ]
+}
