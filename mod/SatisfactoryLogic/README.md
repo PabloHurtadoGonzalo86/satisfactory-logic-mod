@@ -1,10 +1,16 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.2.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.2.1)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
 añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**0.2.1 (8-dic-2026): correcciones de una revisión del código antes de la primera prueba; compilándose, no
+instalada.** `/logic pulse #id` ya cuenta solo el instante en que cambia la lectura (en 0.2 se comportaba como
+`level`); un actuador sin nada conectado ya no apaga su interruptor al crearlo ni al desconectarlo; un divisor solo
+admite un actuador (dos se pisaban las reglas guardadas y se perdían las del jugador); mirar un edificio usa los ojos
+del personaje y ya no adivina «el más cercano en 8 m»; `standby` solo en máquinas, generadores y extractores.
 
 **0.2 (7-dic-2026): compila en CI y está instalada en el servidor del propietario; sin probar en el juego.** Todo lo nuevo de 0.2 (sección
 [Edificios de la fábrica](#edificios-de-la-fábrica-02-sin-probar-en-el-juego)) está **sin probar en el juego**.
@@ -78,8 +84,8 @@ comprobado solo con un compilador sobre cabeceras de imitación.
 Los generadores, divisores y contenedores no tienen nombre en vanilla (solo los interruptores de energía lo tienen),
 así que el mod guarda sus propios nombres con la partida. Donde los comandos dicen `[edificio]` vale:
 
-- **nada** (o `here`): el edificio que estás mirando (hasta 50 m). Es un intento: en un servidor dedicado el
-  servidor usa la última dirección de cámara que le mandó tu cliente. Comprueba siempre lo que te contesta el chat.
+- **nada** (o `here`): el edificio que estás mirando (hasta 50 m), desde los ojos del personaje. Si lo que miras no
+  es un edificio usable ni está pegado a uno, se niega en vez de adivinar. Comprueba siempre lo que te contesta el chat.
 - **un nombre** dado con `/logic name` (o el nombre de un interruptor), entero o una parte que solo tenga uno.
 - **`@n`**: el número que da `/logic near` o `/logic buildings`. Cambia si se construye o se desmonta algo, así que
   úsalo enseguida o, mejor, ponle un nombre. Ojo: en los comandos de interruptor (`lever`, `power0`, `power1`, `actuator <interruptor>`)
@@ -115,7 +121,7 @@ Una entrada lee el edificio una vez por paso; si el edificio se desmonta, la ló
 ### Salidas nuevas
 
 - `actuator standby [máquina]`: con una señal **> 0 la máquina funciona**; con **0 queda en standby** (producción
-  en pausa). Vale para máquinas y generadores. Mientras no haya nada conectado a su entrada no escribe nada
+  en pausa). Vale para máquinas, generadores y extractores (no para contenedores ni depósitos). Mientras no haya nada conectado a su entrada no escribe nada
   (tampoco con `resync`).
 - `actuator splitter left|center|right [divisor]`: para el divisor inteligente o programable. Con una señal **> 0**
   el mod guarda las reglas que tiene el divisor y las reescribe todas para que apunten a esa salida (las reglas
