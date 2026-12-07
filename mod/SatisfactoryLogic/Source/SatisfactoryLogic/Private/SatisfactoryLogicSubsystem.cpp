@@ -2,16 +2,37 @@
 
 #include "SatisfactoryLogic.h"
 #include "SatisfactoryLogicTickHandler.h"
+#include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableCircuitSwitch.h"
+#include "Buildables/FGBuildableFactory.h"
+#include "Buildables/FGBuildableGeneratorFuel.h"
+#include "Buildables/FGBuildableGeneratorNuclear.h"
+#include "Buildables/FGBuildableLightSource.h"
+#include "Buildables/FGBuildableLightsControlPanel.h"
+#include "Buildables/FGBuildableManufacturer.h"
+#include "Buildables/FGBuildablePipeReservoir.h"
+#include "Buildables/FGBuildableResourceExtractorBase.h"
+#include "Buildables/FGBuildableSplitterSmart.h"
+#include "Buildables/FGBuildableStorage.h"
+#include "Buildables/FGBuildableTrainPlatformCargo.h"
+#include "CollisionQueryParams.h"
+#include "Engine/EngineTypes.h"
+#include "Engine/HitResult.h"
 #include "Engine/World.h"
 #include "FGBuildableSubsystem.h"
 #include "FGBuildingTagInterface.h"
 #include "FGCircuitSubsystem.h"
+#include "FGInventoryComponent.h"
+#include "FGPlayerController.h"
 #include "FGPowerCircuit.h"
+#include "GameFramework/Pawn.h"
+#include "Resources/FGItemDescriptor.h"
+#include "Resources/FGNoneDescriptor.h"
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
 
 #include "slg/host/frame_driver.hpp"
+#include "slg/host/fullness.hpp"
 #include "slg/host/step_pacer.hpp"
 #include "slg/simulator.hpp"
 #include "slg/types.hpp"
@@ -42,8 +63,17 @@ namespace
 {
 	/** About 10 s at 60 frames per second before giving up on the buildable subsystem. */
 	constexpr int32 MaxRegisterAttempts = 600;
-	constexpr int32 CurrentLogicSaveVersion = 1;
+	/** 1: 0.1 (power switches only). 2: 0.2 (any building, names, splitter restores); a 1 loads as it is. */
+	constexpr int32 CurrentLogicSaveVersion = 2;
 	constexpr int32 MaxListedLines = 60;
+	/** How far a player can aim at a building, in cm. */
+	constexpr double MaxAimDistance = 5000.0;
+	/** Half size of the box around the aimed point used to find a building drawn as instances (cm). */
+	constexpr double AimBoxHalfSize = 25.0;
+	/** Last resort around the aimed point: the closest building pivot within this distance (cm). */
+	constexpr float AimSearchRadius = 800.0f;
+	/** Fixed point of the per-slot fill average (one full slot). */
+	constexpr int64 FillScale = 1 << 20;
 
 	const TCHAR* StatusName(slg::Status Status)
 	{
@@ -183,17 +213,302 @@ namespace
 		case ESlgSensorSource::Lever: return TEXT("lever");
 		case ESlgSensorSource::PowerSide0: return TEXT("power0");
 		case ESlgSensorSource::PowerSide1: return TEXT("power1");
+		case ESlgSensorSource::FillInput: return TEXT("fill in");
+		case ESlgSensorSource::FillOutput: return TEXT("fill out");
+		case ESlgSensorSource::Fluid: return TEXT("fluid");
+		case ESlgSensorSource::Running: return TEXT("running");
 		}
 		return TEXT("?");
+	}
+
+	/** One line of /logic near or /logic buildings: the @n index and the distance to the player (cm). */
+	struct FSlgListedBuilding
+	{
+		int32 Index = 0;
+		double Distance = 0.0;
+	};
+
+	bool UsesSwitch(const FSlgBinding& Binding)
+	{
+		return Binding.Role == ESlgBindingRole::Sensor
+			? (Binding.Source == ESlgSensorSource::Lever || Binding.Source == ESlgSensorSource::PowerSide0
+				|| Binding.Source == ESlgSensorSource::PowerSide1)
+			: Binding.ActuatorKind == ESlgActuatorKind::PowerSwitch;
+	}
+
+	/** "Build_GeneratorCoal_C" -> "GeneratorCoal"; "Desc_Coal_C" -> "Coal". */
+	FString ShortClassName(const UClass* Class)
+	{
+		if (Class == nullptr)
+		{
+			return TEXT("none");
+		}
+		FString ClassName = Class->GetName();
+		ClassName.RemoveFromStart(TEXT("Build_"));
+		ClassName.RemoveFromStart(TEXT("Desc_"));
+		ClassName.RemoveFromEnd(TEXT("_C"));
+		return ClassName;
+	}
+
+	/** The buildings the 0.2 sensors and actuators know how to use. */
+	bool IsUsableBuilding(const AFGBuildable* Building)
+	{
+		return Building->IsA<AFGBuildableFactory>() || Building->IsA<AFGBuildableSplitterSmart>()
+			|| Building->IsA<AFGBuildableLightSource>() || Building->IsA<AFGBuildableLightsControlPanel>()
+			|| Building->IsA<AFGBuildableCircuitSwitch>();
+	}
+
+	/**
+	 * The inventory "fill" reads. Input: the fuel slot of a fuel generator, the input of a manufacturer, the storage of a
+	 * container or of a freight platform. Output: the output of a manufacturer or a miner, the waste of a nuclear plant.
+	 * OutOnlySlot is the one slot to read, or INDEX_NONE for all of them.
+	 */
+	bool PickInventory(AFGBuildable* Building, bool bOutput, UFGInventoryComponent*& OutInventory, int32& OutOnlySlot)
+	{
+		OutInventory = nullptr;
+		OutOnlySlot = INDEX_NONE;
+		if (AFGBuildableGeneratorFuel* Generator = Cast<AFGBuildableGeneratorFuel>(Building))
+		{
+			if (!bOutput)
+			{
+				OutInventory = Generator->GetFuelInventory();
+				// Only the fuel slot: a coal generator keeps its water (counted in litres) in the same inventory.
+				if (OutInventory != nullptr && OutInventory->IsValidIndex(Generator->GetFuelInventoryIndex()))
+				{
+					OutOnlySlot = Generator->GetFuelInventoryIndex();
+				}
+			}
+			else if (AFGBuildableGeneratorNuclear* Nuclear = Cast<AFGBuildableGeneratorNuclear>(Building))
+			{
+				OutInventory = Nuclear->GetWasteInventory();
+			}
+		}
+		else if (AFGBuildableManufacturer* Manufacturer = Cast<AFGBuildableManufacturer>(Building))
+		{
+			OutInventory = bOutput ? Manufacturer->GetOutputInventory() : Manufacturer->GetInputInventory();
+		}
+		else if (AFGBuildableResourceExtractorBase* Extractor = Cast<AFGBuildableResourceExtractorBase>(Building))
+		{
+			OutInventory = bOutput ? Extractor->GetOutputInventory() : nullptr;
+		}
+		else if (AFGBuildableStorage* Storage = Cast<AFGBuildableStorage>(Building))
+		{
+			OutInventory = bOutput ? nullptr : Storage->GetStorageInventory();
+		}
+		else if (AFGBuildableTrainPlatformCargo* Platform = Cast<AFGBuildableTrainPlatformCargo>(Building))
+		{
+			OutInventory = bOutput ? nullptr : Platform->GetInventory();
+		}
+		return IsValid(OutInventory);
+	}
+
+	/**
+	 * Fill rule: every slot counts the same, as items / slot size of its own item (GetSlotSize, else the item's stack
+	 * size), and an empty slot as 0. OutFill is fullness() of the average: with one slot it is exactly
+	 * fullness(items, slot size), e.g. coal in a coal generator is fullness(items, 100). OutItems is the item count of
+	 * the read slots (fluids in litres), used by threshold sensors.
+	 */
+	bool ReadInventory(UFGInventoryComponent* Inventory, int32 OnlySlot, uint8& OutFill, int64& OutItems)
+	{
+		if (!IsValid(Inventory))
+		{
+			return false;
+		}
+		int64 Filled = 0;
+		int64 Slots = 0;
+		int64 LastItems = 0;
+		int64 LastCapacity = 0;
+		OutItems = 0;
+		const int32 Size = Inventory->GetSizeLinear();
+		for (int32 Index = 0; Index < Size; ++Index)
+		{
+			if (OnlySlot != INDEX_NONE && Index != OnlySlot)
+			{
+				continue;
+			}
+			++Slots;
+			FInventoryStack Stack;
+			if (!Inventory->GetStackFromIndex(Index, Stack) || !Stack.HasItems())
+			{
+				continue;
+			}
+			const TSubclassOf<UFGItemDescriptor> ItemClass = Stack.Item.GetItemClass();
+			int64 Capacity = Inventory->GetSlotSize(Index, ItemClass);
+			if (Capacity <= 0)
+			{
+				Capacity = UFGItemDescriptor::GetStackSize(ItemClass);
+			}
+			const int64 Items = Stack.NumItems;
+			if (Capacity <= 0)
+			{
+				Capacity = Items; // unknown slot size: count the slot as full
+			}
+			OutItems += Items;
+			LastItems = Items;
+			LastCapacity = Capacity;
+			Filled += Items >= Capacity ? FillScale : Items * FillScale / Capacity;
+		}
+		if (Slots == 0)
+		{
+			return false;
+		}
+		OutFill = Slots == 1
+			? static_cast<uint8>(slg::host::fullness(LastItems, LastCapacity))
+			: static_cast<uint8>(slg::host::fullness(Filled, Slots * FillScale));
+		return true;
+	}
+
+	/** ">=80" or "<60" (items). */
+	bool ParseThreshold(const FString& Text, int32& OutThreshold, bool& bOutBelow)
+	{
+		if (Text.StartsWith(TEXT(">=")))
+		{
+			bOutBelow = false;
+			return ParseInt(Text.RightChop(2), 0, 1000000000, OutThreshold);
+		}
+		if (Text.StartsWith(TEXT("<")))
+		{
+			bOutBelow = true;
+			return ParseInt(Text.RightChop(1), 0, 1000000000, OutThreshold);
+		}
+		return false;
+	}
+
+	/** m^3 (float, as the reservoir reports it) to whole litres; NaN or negative is 0. */
+	int64 ToLitres(float CubicMeters)
+	{
+		const double Litres = static_cast<double>(CubicMeters) * 1000.0;
+		if (!FMath::IsFinite(Litres) || Litres <= 0.0)
+		{
+			return 0;
+		}
+		return static_cast<int64>(FMath::RoundToDouble(FMath::Min(Litres, 1.0e15)));
+	}
+
+	/** Every rule of the splitter pointed at one output. "None" rules are dropped: they would block that output. */
+	TArray<FSplitterSortRule> RedirectRules(const TArray<FSplitterSortRule>& Rules, int32 Output)
+	{
+		TArray<FSplitterSortRule> Redirected;
+		for (const FSplitterSortRule& Rule : Rules)
+		{
+			const UClass* ItemClass = Rule.ItemClass.Get();
+			if (ItemClass == nullptr || ItemClass->IsChildOf(UFGNoneDescriptor::StaticClass()))
+			{
+				continue;
+			}
+			bool bAlreadyThere = false;
+			for (const FSplitterSortRule& Kept : Redirected)
+			{
+				bAlreadyThere = bAlreadyThere || Kept.ItemClass == Rule.ItemClass;
+			}
+			if (!bAlreadyThere)
+			{
+				Redirected.Add(FSplitterSortRule(Rule.ItemClass, Output));
+			}
+		}
+		return Redirected;
+	}
+
+	bool SameRules(const TArray<FSplitterSortRule>& Left, const TArray<FSplitterSortRule>& Right)
+	{
+		if (Left.Num() != Right.Num())
+		{
+			return false;
+		}
+		for (int32 Index = 0; Index < Left.Num(); ++Index)
+		{
+			if (Left[Index].ItemClass != Right[Index].ItemClass || Left[Index].OutputIndex != Right[Index].OutputIndex)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** "[Coal -> 1] [WildCard -> 0]": the class names and OutputIndex values, to calibrate left/center/right in game. */
+	FString DescribeRules(const TArray<FSplitterSortRule>& Rules)
+	{
+		if (Rules.Num() == 0)
+		{
+			return TEXT("(no rules)");
+		}
+		TArray<FString> Parts;
+		for (const FSplitterSortRule& Rule : Rules)
+		{
+			Parts.Add(FString::Printf(TEXT("[%s -> %d]"), *ShortClassName(Rule.ItemClass.Get()), Rule.OutputIndex));
+		}
+		return FString::Join(Parts, TEXT(" "));
+	}
+
+	/** Splitter outputs as FSplitterSortRule::OutputIndex: 0 left, 1 center, 2 right (not verified in game). */
+	bool ParseSplitterOutput(const FString& Text, int32& Out)
+	{
+		const FString Lower = Text.ToLower();
+		if (Lower == TEXT("left")) { Out = 0; return true; }
+		if (Lower == TEXT("center") || Lower == TEXT("centre") || Lower == TEXT("middle")) { Out = 1; return true; }
+		if (Lower == TEXT("right")) { Out = 2; return true; }
+		return ParseInt(Text, 0, 2, Out);
+	}
+
+	const TCHAR* SplitterOutputName(int32 Output)
+	{
+		switch (Output)
+		{
+		case 0: return TEXT("left");
+		case 1: return TEXT("center");
+		case 2: return TEXT("right");
+		default: return TEXT("?");
+		}
+	}
+
+	/** What /logic can do with a building, for /logic buildings and /logic look. */
+	FString Capabilities(AFGBuildable* Building)
+	{
+		TArray<FString> Parts;
+		UFGInventoryComponent* Inventory = nullptr;
+		int32 OnlySlot = INDEX_NONE;
+		if (PickInventory(Building, false, Inventory, OnlySlot))
+		{
+			Parts.Add(TEXT("fill in"));
+		}
+		if (PickInventory(Building, true, Inventory, OnlySlot))
+		{
+			Parts.Add(TEXT("fill out"));
+		}
+		if (Building->IsA<AFGBuildablePipeReservoir>())
+		{
+			Parts.Add(TEXT("fluid"));
+		}
+		if (Building->IsA<AFGBuildableFactory>())
+		{
+			Parts.Add(TEXT("running"));
+			Parts.Add(TEXT("standby"));
+		}
+		if (Building->IsA<AFGBuildableSplitterSmart>())
+		{
+			Parts.Add(TEXT("splitter"));
+		}
+		if (Building->IsA<AFGBuildableLightSource>() || Building->IsA<AFGBuildableLightsControlPanel>())
+		{
+			Parts.Add(TEXT("light"));
+		}
+		if (Building->IsA<AFGBuildableCircuitSwitch>())
+		{
+			Parts.Add(TEXT("lever power0 power1 switch"));
+		}
+		return FString::Join(Parts, TEXT(", "));
 	}
 
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 0.1.0 - signals are 0..15, one logic step every 0.1 s."),
-			TEXT("/logic switches  -> list power switches (name them in the switch's menu)"),
-			TEXT("/logic sensor lever|power0|power1 <switch name or @n>  -> input from a power switch"),
-			TEXT("/logic actuator <switch name or @n>  -> output that turns a power switch on (>0) or off (0)"),
+			TEXT("Satisfactory Logic 0.2.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
+			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
+			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),
+			TEXT("/logic sensor fluid [building] | running [building] | lever|power0|power1 [switch]  (switches: /logic switches)"),
+			TEXT("/logic actuator standby [building] (runs while > 0) | light [building] | splitter left|center|right [building]"),
+			TEXT("/logic actuator [switch] <switch name or @n>  -> turns a power switch on (>0) or off (0)"),
 			TEXT("/logic add const <0-15> | not | and|or|xor|nand|nor|xnor [inputs 1-8] | delay <1-255>"),
 			TEXT("/logic add compare | subtract | latch | toggle | clock <period> <high>"),
 			TEXT("/logic connect #<from> #<to>.<input>   e.g. connect #1 #3.0 = output of part 1 to input 0 of part 3"),
@@ -255,6 +570,16 @@ void ASatisfactoryLogicSubsystem::StartCore()
 	bFrozen = false;
 	FrozenReason.Reset();
 
+	if (LogicSaveVersion > CurrentLogicSaveVersion)
+	{
+		// Saved by a newer Satisfactory Logic: the links may mean something this version does not know.
+		bFrozen = true;
+		FrozenReason = FString::Printf(TEXT("saved by a newer Satisfactory Logic (save format %d, this one reads up to %d)"),
+			LogicSaveVersion, CurrentLogicSaveVersion);
+		UE_LOG(LogSatisfactoryLogic, Error, TEXT("[SATLOGIC] event=Frozen reason=%s"), *FrozenReason);
+		return;
+	}
+
 	FSlgRuntime* Fresh = new FSlgRuntime();
 	if (SimulatorBlob.Num() > 0)
 	{
@@ -306,8 +631,8 @@ void ASatisfactoryLogicSubsystem::PreSaveGame_Implementation(int32 saveVersion, 
 	{
 		SimulatorBlob = ToArray(Runtime->Sim.encode());
 		DriverBlob = ToArray(Runtime->Driver->encode());
+		LogicSaveVersion = CurrentLogicSaveVersion;
 	}
-	LogicSaveVersion = CurrentLogicSaveVersion;
 }
 
 void ASatisfactoryLogicSubsystem::PostSaveGame_Implementation(int32 saveVersion, int32 gameVersion)
@@ -397,6 +722,65 @@ void ASatisfactoryLogicSubsystem::UnregisterHandler()
 
 bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& OutValue) const
 {
+	if (!UsesSwitch(Binding))
+	{
+		// 0.2 sensors read any building; a dismantled one gives no reading and the logic keeps the last value.
+		AFGBuildable* Building = Binding.Target.Get();
+		if (!IsValid(Building))
+		{
+			return false;
+		}
+		switch (Binding.Source)
+		{
+		case ESlgSensorSource::FillInput:
+		case ESlgSensorSource::FillOutput:
+		{
+			UFGInventoryComponent* Inventory = nullptr;
+			int32 OnlySlot = INDEX_NONE;
+			uint8 Fill = 0;
+			int64 Items = 0;
+			if (!PickInventory(Building, Binding.Source == ESlgSensorSource::FillOutput, Inventory, OnlySlot)
+				|| !ReadInventory(Inventory, OnlySlot, Fill, Items))
+			{
+				return false;
+			}
+			if (Binding.Threshold < 0)
+			{
+				OutValue = Fill;
+			}
+			else
+			{
+				const bool bTrue = Binding.bBelowThreshold ? Items < Binding.Threshold : Items >= Binding.Threshold;
+				OutValue = bTrue ? 15 : 0;
+			}
+			return true;
+		}
+		case ESlgSensorSource::Fluid:
+		{
+			const AFGBuildablePipeReservoir* Reservoir = Cast<AFGBuildablePipeReservoir>(Building);
+			if (Reservoir == nullptr)
+			{
+				return false;
+			}
+			OutValue = static_cast<uint8>(slg::host::fullness(ToLitres(Reservoir->GetFluidContent()),
+				ToLitres(Reservoir->GetFluidContentMax())));
+			return true;
+		}
+		case ESlgSensorSource::Running:
+		{
+			const AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(Building);
+			if (Factory == nullptr)
+			{
+				return false;
+			}
+			OutValue = Factory->IsProducing() ? 15 : 0;
+			return true;
+		}
+		default:
+			return false;
+		}
+	}
+
 	AFGBuildableCircuitSwitch* Switch = Binding.Switch.Get();
 	if (!IsValid(Switch))
 	{
@@ -423,6 +807,122 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 	return true;
 }
 
+bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Value)
+{
+	const bool bOn = Value > 0;
+	if (Binding.ActuatorKind == ESlgActuatorKind::PowerSwitch)
+	{
+		AFGBuildableCircuitSwitch* Switch = Binding.Switch.Get();
+		if (!IsValid(Switch) || !Switch->HasAuthority())
+		{
+			return false;
+		}
+		if (Switch->IsSwitchOn() != bOn)
+		{
+			Switch->SetSwitchOn(bOn);
+		}
+		return true;
+	}
+
+	AFGBuildable* Building = Binding.Target.Get();
+	if (!IsValid(Building) || !Building->HasAuthority())
+	{
+		return false;
+	}
+	switch (Binding.ActuatorKind)
+	{
+	case ESlgActuatorKind::Standby:
+	{
+		// Signal > 0: the machine runs; 0: standby (production paused).
+		AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(Building);
+		if (Factory == nullptr)
+		{
+			return false;
+		}
+		if (Factory->IsProductionPaused() == bOn)
+		{
+			Factory->SetIsProductionPaused(!bOn);
+		}
+		return true;
+	}
+	case ESlgActuatorKind::Light:
+	{
+		if (AFGBuildableLightSource* Light = Cast<AFGBuildableLightSource>(Building))
+		{
+			if (Light->IsLightEnabled() != bOn)
+			{
+				Light->SetLightEnabled(bOn);
+			}
+			return true;
+		}
+		if (AFGBuildableLightsControlPanel* Panel = Cast<AFGBuildableLightsControlPanel>(Building))
+		{
+			if (Panel->IsLightEnabled() != bOn)
+			{
+				Panel->SetLightEnabled(bOn);
+			}
+			return true;
+		}
+		return false;
+	}
+	case ESlgActuatorKind::Splitter:
+	{
+		AFGBuildableSplitterSmart* Splitter = Cast<AFGBuildableSplitterSmart>(Building);
+		if (Splitter == nullptr)
+		{
+			return false;
+		}
+		if (!bOn)
+		{
+			if (Binding.bSplitterOverride)
+			{
+				Splitter->SetSortRules(Binding.SavedSortRules);
+				Binding.bSplitterOverride = false;
+				Binding.SavedSortRules.Reset();
+			}
+			return true;
+		}
+		// Capture the player's rules only when the override starts: a resync re-delivers "> 0" while it is active.
+		if (!Binding.bSplitterOverride)
+		{
+			Binding.SavedSortRules = Splitter->GetSortRules();
+		}
+		const TArray<FSplitterSortRule> Redirected = RedirectRules(Binding.SavedSortRules, Binding.SplitterOutput);
+		if (Redirected.Num() == 0)
+		{
+			UE_LOG(LogSatisfactoryLogic, Warning, TEXT("[SATLOGIC] event=SplitterWithoutRules splitter=%s"),
+				*Splitter->GetName());
+			if (!Binding.bSplitterOverride)
+			{
+				Binding.SavedSortRules.Reset();
+			}
+			return true;
+		}
+		Binding.bSplitterOverride = true;
+		if (!SameRules(Splitter->GetSortRules(), Redirected))
+		{
+			Splitter->SetSortRules(Redirected);
+		}
+		return true;
+	}
+	default:
+		return false;
+	}
+}
+
+void ASatisfactoryLogicSubsystem::ApplyPendingRestores()
+{
+	for (const FSlgBinding& Released : PendingRestores)
+	{
+		AFGBuildableSplitterSmart* Splitter = Cast<AFGBuildableSplitterSmart>(Released.Target.Get());
+		if (IsValid(Splitter) && Splitter->HasAuthority())
+		{
+			Splitter->SetSortRules(Released.SavedSortRules);
+		}
+	}
+	PendingRestores.Reset();
+}
+
 void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*BuildableSubsystem*/, float DeltaSeconds)
 {
 	++FactoryCalls;
@@ -430,6 +930,12 @@ void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*Buil
 	if (!HasAuthority() || Runtime == nullptr || bFrozen)
 	{
 		return;
+	}
+
+	// Splitters whose actuator was removed get their own rules back (writes happen only here, spec 02 section 7.1).
+	if (PendingRestores.Num() > 0)
+	{
+		ApplyPendingRestores();
 	}
 
 	// 3. The only float in the adapter: dt in whole microseconds; NaN or negative is 0.
@@ -464,23 +970,17 @@ void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*Buil
 		// 6. Only changes are written, and only with authority on a switch that still exists.
 		for (const slg::host::ActuatorChange& Change : Driver.changes())
 		{
-			const FSlgBinding* Binding = FindBinding(static_cast<int64>(Change.id));
+			FSlgBinding* Binding = FindBindingMutable(static_cast<int64>(Change.id));
 			if (Binding == nullptr || Binding->Role != ESlgBindingRole::Actuator)
 			{
 				// An actuator that drives nothing: accept the value so it is not offered again on every call.
 				Driver.acknowledge(Change.id);
 				continue;
 			}
-			AFGBuildableCircuitSwitch* Switch = Binding->Switch.Get();
-			if (!IsValid(Switch) || !Switch->HasAuthority())
+			if (!WriteActuator(*Binding, Change.value))
 			{
 				++FailedWrites;
 				continue;
-			}
-			const bool bWantOn = Change.value > 0;
-			if (Switch->IsSwitchOn() != bWantOn)
-			{
-				Switch->SetSwitchOn(bWantOn);
 			}
 			Driver.acknowledge(Change.id);
 		}
@@ -509,16 +1009,246 @@ const FSlgBinding* ASatisfactoryLogicSubsystem::FindBinding(int64 ComponentId) c
 	return nullptr;
 }
 
+FSlgBinding* ASatisfactoryLogicSubsystem::FindBindingMutable(int64 ComponentId)
+{
+	for (FSlgBinding& Binding : Bindings)
+	{
+		if (Binding.ComponentId == ComponentId)
+		{
+			return &Binding;
+		}
+	}
+	return nullptr;
+}
+
+void ASatisfactoryLogicSubsystem::ReleaseBinding(const FSlgBinding& Binding)
+{
+	if (Binding.Role == ESlgBindingRole::Actuator && Binding.ActuatorKind == ESlgActuatorKind::Splitter
+		&& Binding.bSplitterOverride)
+	{
+		PendingRestores.Add(Binding);
+	}
+}
+
 void ASatisfactoryLogicSubsystem::RemoveBindingsOf(int64 ComponentId)
 {
+	for (const FSlgBinding& Binding : Bindings)
+	{
+		if (Binding.ComponentId == ComponentId)
+		{
+			ReleaseBinding(Binding);
+		}
+	}
 	Bindings.RemoveAll([ComponentId](const FSlgBinding& Binding) { return Binding.ComponentId == ComponentId; });
+}
+
+// -------------------------------------------------------------------------------------------------------------------
+// Buildings
+// -------------------------------------------------------------------------------------------------------------------
+
+TArray<AFGBuildable*> ASatisfactoryLogicSubsystem::ListUsableBuildings() const
+{
+	TArray<AFGBuildable*> Usable;
+	UWorld* World = GetWorld();
+	AFGBuildableSubsystem* BuildableSubsystem = World != nullptr ? AFGBuildableSubsystem::Get(World) : nullptr;
+	if (BuildableSubsystem == nullptr)
+	{
+		return Usable;
+	}
+	TArray<AFGBuildable*> All;
+	BuildableSubsystem->GetTypedBuildable<AFGBuildable>(All);
+	for (AFGBuildable* Building : All)
+	{
+		if (IsValid(Building) && IsUsableBuilding(Building))
+		{
+			Usable.Add(Building);
+		}
+	}
+	return Usable;
+}
+
+AFGBuildable* ASatisfactoryLogicSubsystem::FindAimedBuilding(AFGPlayerController* Player, FString& OutError) const
+{
+	UWorld* World = GetWorld();
+	if (!IsValid(Player) || World == nullptr)
+	{
+		OutError = TEXT("Only a player can aim at a building. Give a name or @n (see /logic near and /logic buildings).");
+		return nullptr;
+	}
+	// Best effort: on a dedicated server the view point of a remote player is what the server last heard from it.
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Player->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector TraceEnd = ViewLocation + ViewRotation.Vector() * MaxAimDistance;
+	FCollisionQueryParams QueryParams(FName(TEXT("SatisfactoryLogicAim")), false, Player->GetPawn());
+	FHitResult Hit;
+	if (!World->LineTraceSingleByChannel(Hit, ViewLocation, TraceEnd, ECC_Visibility, QueryParams))
+	{
+		OutError = TEXT("You are not looking at anything within 50 m. Give a name or @n instead.");
+		return nullptr;
+	}
+	AFGBuildable* Direct = Cast<AFGBuildable>(Hit.GetActor());
+	if (IsValid(Direct) && IsUsableBuilding(Direct))
+	{
+		return Direct;
+	}
+
+	// Many buildings are drawn as instances, so the hit actor is not the building: look for one around the hit point.
+	AFGBuildableSubsystem* BuildableSubsystem = AFGBuildableSubsystem::Get(World);
+	if (BuildableSubsystem == nullptr)
+	{
+		OutError = TEXT("The building list is not available yet.");
+		return nullptr;
+	}
+	const FVector ImpactPoint = Hit.ImpactPoint;
+	auto Closest = [&ImpactPoint](const TArray<AFGBuildable*>& Candidates) -> AFGBuildable*
+	{
+		AFGBuildable* Found = nullptr;
+		double FoundDistance = 0.0;
+		for (AFGBuildable* Candidate : Candidates)
+		{
+			if (!IsValid(Candidate) || !IsUsableBuilding(Candidate))
+			{
+				continue;
+			}
+			const double Distance = FVector::DistSquared(Candidate->GetActorLocation(), ImpactPoint);
+			if (Found == nullptr || Distance < FoundDistance)
+			{
+				Found = Candidate;
+				FoundDistance = Distance;
+			}
+		}
+		return Found;
+	};
+	TArray<AFGBuildable*> InBox;
+	BuildableSubsystem->GetCollidingBuildablesInBoundingBox<AFGBuildable>(InBox,
+		FBox(ImpactPoint - FVector(AimBoxHalfSize), ImpactPoint + FVector(AimBoxHalfSize)));
+	AFGBuildable* Best = Closest(InBox);
+	if (Best == nullptr)
+	{
+		TArray<AFGBuildable*> Around;
+		BuildableSubsystem->GetNearestBuildables(Around, ImpactPoint, AimSearchRadius);
+		Best = Closest(Around);
+	}
+	if (Best == nullptr)
+	{
+		OutError = TEXT("What you are looking at is not a building the logic can use. Try /logic near.");
+	}
+	return Best;
+}
+
+FString ASatisfactoryLogicSubsystem::NameOf(AFGBuildable* Building) const
+{
+	if (!IsValid(Building))
+	{
+		return FString();
+	}
+	for (const FSlgBuildingName& Entry : BuildingNames)
+	{
+		if (Entry.Building.Get() == Building)
+		{
+			return Entry.Name;
+		}
+	}
+	// Execute_ on an object that does not implement the interface asserts: only switches (and drone ports) do.
+	if (Building->GetClass()->ImplementsInterface(UFGBuildingTagInterface::StaticClass())
+		&& IFGBuildingTagInterface::Execute_HasBuildingTag(Building))
+	{
+		return IFGBuildingTagInterface::Execute_GetBuildingTag(Building);
+	}
+	return FString();
+}
+
+FString ASatisfactoryLogicSubsystem::BuildingLabel(AFGBuildable* Building) const
+{
+	if (!IsValid(Building))
+	{
+		return TEXT("(building missing)");
+	}
+	const FString Named = NameOf(Building);
+	return Named.IsEmpty()
+		? FString::Printf(TEXT("%s [%s]"), *ShortClassName(Building->GetClass()), *Building->GetName())
+		: FString::Printf(TEXT("%s \"%s\""), *ShortClassName(Building->GetClass()), *Named);
+}
+
+AFGBuildable* ASatisfactoryLogicSubsystem::FindBuilding(const FString& Query, AFGPlayerController* Player, FString& OutError) const
+{
+	if (Query.IsEmpty() || Query.Equals(TEXT("here"), ESearchCase::IgnoreCase))
+	{
+		return FindAimedBuilding(Player, OutError);
+	}
+	const TArray<AFGBuildable*> Usable = ListUsableBuildings();
+	if (Query.StartsWith(TEXT("@")))
+	{
+		int32 Index = -1;
+		if (ParseInt(Query.RightChop(1), 0, Usable.Num() - 1, Index))
+		{
+			return Usable[Index];
+		}
+		OutError = FString::Printf(TEXT("No building %s (there are %d; see /logic near or /logic buildings)."), *Query,
+			Usable.Num());
+		return nullptr;
+	}
+	TArray<AFGBuildable*> Exact;
+	TArray<AFGBuildable*> Partial;
+	for (AFGBuildable* Building : Usable)
+	{
+		const FString Named = NameOf(Building);
+		if (Named.Equals(Query, ESearchCase::IgnoreCase) || Building->GetName() == Query)
+		{
+			Exact.Add(Building);
+		}
+		else if (!Named.IsEmpty() && Named.Contains(Query, ESearchCase::IgnoreCase))
+		{
+			Partial.Add(Building);
+		}
+	}
+	const TArray<AFGBuildable*>& Pick = Exact.Num() > 0 ? Exact : Partial;
+	if (Pick.Num() == 1)
+	{
+		return Pick[0];
+	}
+	OutError = Pick.Num() == 0
+		? FString::Printf(TEXT("No building named \"%s\". Name one with /logic name <name> @n (see /logic near)."), *Query)
+		: FString::Printf(TEXT("\"%s\" matches %d buildings; give each a different name."), *Query, Pick.Num());
+	return nullptr;
+}
+
+FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding) const
+{
+	if (Binding.Role == ESlgBindingRole::Sensor)
+	{
+		if (UsesSwitch(Binding))
+		{
+			return FString::Printf(TEXT(" <- %s %s"), *SwitchLabel(Binding.Switch.Get()), SourceName(Binding.Source));
+		}
+		const FString Threshold = Binding.Threshold < 0
+			? FString()
+			: FString::Printf(TEXT(" %s%d items"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold);
+		return FString::Printf(TEXT(" <- %s of %s%s"), SourceName(Binding.Source), *BuildingLabel(Binding.Target.Get()),
+			*Threshold);
+	}
+	switch (Binding.ActuatorKind)
+	{
+	case ESlgActuatorKind::PowerSwitch:
+		return FString::Printf(TEXT(" -> %s"), *SwitchLabel(Binding.Switch.Get()));
+	case ESlgActuatorKind::Standby:
+		return FString::Printf(TEXT(" -> standby of %s (runs when > 0)"), *BuildingLabel(Binding.Target.Get()));
+	case ESlgActuatorKind::Splitter:
+		return FString::Printf(TEXT(" -> %s: everything to %s (OutputIndex %d) when > 0%s"),
+			*BuildingLabel(Binding.Target.Get()), SplitterOutputName(Binding.SplitterOutput), Binding.SplitterOutput,
+			Binding.bSplitterOverride ? TEXT(", ACTIVE") : TEXT(""));
+	case ESlgActuatorKind::Light:
+		return FString::Printf(TEXT(" -> light %s"), *BuildingLabel(Binding.Target.Get()));
+	}
+	return TEXT(" -> ?");
 }
 
 // -------------------------------------------------------------------------------------------------------------------
 // /logic
 // -------------------------------------------------------------------------------------------------------------------
 
-TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString>& Args)
+TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString>& Args, AFGPlayerController* Player)
 {
 	TArray<FString> Out;
 	FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("help"));
@@ -558,9 +1288,20 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		return Switches;
 	};
 
-	// "@n" (index of /logic switches), an exact name tag, a unique part of a name tag, or an exact actor name.
-	auto FindSwitch = [&ListSwitches](const FString& Query, FString& Error) -> AFGBuildableCircuitSwitch*
+	// "" or "here" (the switch the player looks at), "@n" (index of /logic switches), an exact name tag or /logic name,
+	// a unique part of one, or an exact actor name.
+	auto FindSwitch = [this, &ListSwitches, Player](const FString& Query, FString& Error) -> AFGBuildableCircuitSwitch*
 	{
+		if (Query.IsEmpty() || Query.Equals(TEXT("here"), ESearchCase::IgnoreCase))
+		{
+			AFGBuildable* Aimed = FindAimedBuilding(Player, Error);
+			AFGBuildableCircuitSwitch* AimedSwitch = Cast<AFGBuildableCircuitSwitch>(Aimed);
+			if (Aimed != nullptr && AimedSwitch == nullptr)
+			{
+				Error = FString::Printf(TEXT("%s is not a power switch."), *BuildingLabel(Aimed));
+			}
+			return AimedSwitch;
+		}
 		const TArray<AFGBuildableCircuitSwitch*> Switches = ListSwitches();
 		if (Query.StartsWith(TEXT("@")))
 		{
@@ -579,11 +1320,14 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			const FString Tag = IFGBuildingTagInterface::Execute_HasBuildingTag(Switch)
 				? IFGBuildingTagInterface::Execute_GetBuildingTag(Switch)
 				: FString();
-			if (Tag.Equals(Query, ESearchCase::IgnoreCase) || Switch->GetName() == Query)
+			const FString Named = NameOf(Switch);
+			if (Tag.Equals(Query, ESearchCase::IgnoreCase) || Named.Equals(Query, ESearchCase::IgnoreCase)
+				|| Switch->GetName() == Query)
 			{
 				Exact.Add(Switch);
 			}
-			else if (!Tag.IsEmpty() && Tag.Contains(Query, ESearchCase::IgnoreCase))
+			else if ((!Tag.IsEmpty() && Tag.Contains(Query, ESearchCase::IgnoreCase))
+				|| (!Named.IsEmpty() && Named.Contains(Query, ESearchCase::IgnoreCase)))
 			{
 				Partial.Add(Switch);
 			}
@@ -624,15 +1368,33 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		return Apply(Batch) ? Id : 0;
 	};
 
-	// Everything after Args[From], joined with spaces (switch names may contain spaces).
-	auto Rest = [&Args](int32 From)
+	// Args[From] .. Args[To - 1], joined with spaces (switch names may contain spaces).
+	auto Between = [&Args](int32 From, int32 To)
 	{
 		TArray<FString> Parts;
-		for (int32 Index = From; Index < Args.Num(); ++Index)
+		for (int32 Index = From; Index < To && Index < Args.Num(); ++Index)
 		{
 			Parts.Add(Args[Index]);
 		}
 		return FString::Join(Parts, TEXT(" "));
+	};
+
+	// Everything after Args[From].
+	auto Rest = [&Between, &Args](int32 From)
+	{
+		return Between(From, Args.Num());
+	};
+
+	// Creates the sensor or actuator part of a link and stores the link; 0 when refused (the reason is in Out).
+	auto AddLink = [this, &AddPart](FSlgBinding Link) -> slg::ComponentId
+	{
+		const slg::ComponentId Id = AddPart(Link.Role == ESlgBindingRole::Sensor ? slg::makeSensor() : slg::makeActuator());
+		if (Id != 0)
+		{
+			Link.ComponentId = static_cast<int64>(Id);
+			Bindings.Add(Link);
+		}
+		return Id;
 	};
 
 	if (Verb == TEXT("status"))
@@ -644,6 +1406,8 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		Out.Add(FString::Printf(TEXT("Factory calls %lld, dropped steps %llu, failed writes %lld, handler %s."),
 			FactoryCalls, static_cast<unsigned long long>(Runtime->Pacer->droppedSteps()), FailedWrites,
 			bHandlerRegistered ? TEXT("registered") : TEXT("NOT registered")));
+		Out.Add(FString::Printf(TEXT("Named buildings %d, splitters waiting for their rules back %d, save format %d."),
+			BuildingNames.Num(), PendingRestores.Num(), LogicSaveVersion));
 		return Out;
 	}
 
@@ -659,58 +1423,313 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		return Out;
 	}
 
-	if (Verb == TEXT("sensor") || Verb == TEXT("actuator"))
+	if (Verb == TEXT("buildings") || Verb == TEXT("near"))
 	{
-		const bool bSensor = Verb == TEXT("sensor");
-		ESlgSensorSource Source = ESlgSensorSource::Lever;
-		int32 NameFrom = 1;
-		if (bSensor)
+		const bool bNear = Verb == TEXT("near");
+		const TArray<AFGBuildable*> Usable = ListUsableBuildings();
+		int32 FilterTo = Args.Num();
+		int32 Metres = 30;
+		if (bNear && Args.Num() > 1 && ParseInt(Args[Args.Num() - 1], 1, 1000, Metres))
 		{
-			const FString Kind = Args.Num() > 1 ? Args[1].ToLower() : FString();
-			if (Kind == TEXT("lever")) { Source = ESlgSensorSource::Lever; }
-			else if (Kind == TEXT("power0")) { Source = ESlgSensorSource::PowerSide0; }
-			else if (Kind == TEXT("power1")) { Source = ESlgSensorSource::PowerSide1; }
-			else
+			FilterTo = Args.Num() - 1;
+		}
+		const FString Filter = Between(1, FilterTo);
+		FVector Origin = FVector::ZeroVector;
+		if (bNear)
+		{
+			APawn* PlayerPawn = IsValid(Player) ? Player->GetPawn() : nullptr;
+			if (!IsValid(PlayerPawn))
 			{
-				Out.Add(TEXT("Usage: /logic sensor lever|power0|power1 <switch name or #n>"));
+				Out.Add(TEXT("/logic near needs a player in the world; use /logic buildings <word> instead."));
 				return Out;
 			}
-			NameFrom = 2;
+			Origin = PlayerPawn->GetActorLocation();
 		}
-		const FString Query = Rest(NameFrom);
-		if (Query.IsEmpty())
+		const double MaxDistance = static_cast<double>(Metres) * 100.0;
+		TArray<FSlgListedBuilding> Listed;
+		for (int32 Index = 0; Index < Usable.Num(); ++Index)
 		{
-			Out.Add(TEXT("Which switch? Use /logic switches."));
-			return Out;
+			AFGBuildable* Building = Usable[Index];
+			if (!Filter.IsEmpty() && !ShortClassName(Building->GetClass()).Contains(Filter, ESearchCase::IgnoreCase)
+				&& !NameOf(Building).Contains(Filter, ESearchCase::IgnoreCase))
+			{
+				continue;
+			}
+			const double Distance = bNear ? FVector::Dist(Building->GetActorLocation(), Origin) : 0.0;
+			if (!bNear || Distance <= MaxDistance)
+			{
+				Listed.Add(FSlgListedBuilding{Index, Distance});
+			}
 		}
+		if (bNear)
+		{
+			Listed.Sort([](const FSlgListedBuilding& A, const FSlgListedBuilding& B) { return A.Distance < B.Distance; });
+		}
+		Out.Add(bNear
+			? FString::Printf(TEXT("%d buildings within %d m (the @n stays valid until something is built or dismantled):"),
+				Listed.Num(), Metres)
+			: FString::Printf(TEXT("%d of %d buildings:"), Listed.Num(), Usable.Num()));
+		for (int32 Line = 0; Line < Listed.Num() && Line < MaxListedLines; ++Line)
+		{
+			AFGBuildable* Building = Usable[Listed[Line].Index];
+			Out.Add(bNear
+				? FString::Printf(TEXT("@%d %s, %d m: %s"), Listed[Line].Index, *BuildingLabel(Building),
+					static_cast<int32>(Listed[Line].Distance / 100.0), *Capabilities(Building))
+				: FString::Printf(TEXT("@%d %s: %s"), Listed[Line].Index, *BuildingLabel(Building), *Capabilities(Building)));
+		}
+		if (Listed.Num() > MaxListedLines)
+		{
+			Out.Add(TEXT("... (list cut; add a word to filter, e.g. /logic near generator)"));
+		}
+		return Out;
+	}
+
+	if (Verb == TEXT("look"))
+	{
 		FString Error;
-		AFGBuildableCircuitSwitch* Switch = FindSwitch(Query, Error);
-		if (Switch == nullptr)
+		AFGBuildable* Building = FindAimedBuilding(Player, Error);
+		if (Building == nullptr)
 		{
 			Out.Add(Error);
 			return Out;
 		}
-		const slg::ComponentId Id = AddPart(bSensor ? slg::makeSensor() : slg::makeActuator());
+		Out.Add(FString::Printf(TEXT("@%d %s: %s"), ListUsableBuildings().Find(Building), *BuildingLabel(Building),
+			*Capabilities(Building)));
+		return Out;
+	}
+
+	if (Verb == TEXT("name"))
+	{
+		const FString NewName = Args.Num() > 1 ? Args[1] : FString();
+		if (NewName.IsEmpty() || NewName.StartsWith(TEXT("@")) || NewName.StartsWith(TEXT("#"))
+			|| NewName.Equals(TEXT("here"), ESearchCase::IgnoreCase))
+		{
+			Out.Add(TEXT("Usage: /logic name <name> [@n | here]  (one word; not starting with @ or #)"));
+			return Out;
+		}
+		FString Error;
+		AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+		if (Building == nullptr)
+		{
+			Out.Add(Error);
+			return Out;
+		}
+		BuildingNames.RemoveAll([](const FSlgBuildingName& Entry) { return !IsValid(Entry.Building.Get()); });
+		for (const FSlgBuildingName& Entry : BuildingNames)
+		{
+			if (Entry.Name.Equals(NewName, ESearchCase::IgnoreCase) && Entry.Building.Get() != Building)
+			{
+				Out.Add(FString::Printf(TEXT("\"%s\" is already the name of %s. /logic unname %s first."), *NewName,
+					*BuildingLabel(Entry.Building.Get()), *NewName));
+				return Out;
+			}
+		}
+		BuildingNames.RemoveAll([Building](const FSlgBuildingName& Entry) { return Entry.Building.Get() == Building; });
+		FSlgBuildingName NewEntry;
+		NewEntry.Name = NewName;
+		NewEntry.Building = Building;
+		BuildingNames.Add(NewEntry);
+		Out.Add(FString::Printf(TEXT("Named %s."), *BuildingLabel(Building)));
+		return Out;
+	}
+
+	if (Verb == TEXT("unname"))
+	{
+		const FString OldName = Rest(1);
+		const int32 Removed = BuildingNames.RemoveAll([&OldName](const FSlgBuildingName& Entry)
+		{
+			return Entry.Name.Equals(OldName, ESearchCase::IgnoreCase);
+		});
+		Out.Add(Removed > 0 ? FString::Printf(TEXT("Name \"%s\" removed."), *OldName)
+			: FString::Printf(TEXT("No building is named \"%s\"."), *OldName));
+		return Out;
+	}
+
+	if (Verb == TEXT("sensor"))
+	{
+		const FString Kind = Args.Num() > 1 ? Args[1].ToLower() : FString();
+		FSlgBinding Link;
+		Link.Role = ESlgBindingRole::Sensor;
+		FString Error;
+		if (Kind == TEXT("lever") || Kind == TEXT("power0") || Kind == TEXT("power1"))
+		{
+			Link.Source = Kind == TEXT("lever") ? ESlgSensorSource::Lever
+				: (Kind == TEXT("power0") ? ESlgSensorSource::PowerSide0 : ESlgSensorSource::PowerSide1);
+			AFGBuildableCircuitSwitch* Switch = FindSwitch(Rest(2), Error);
+			if (Switch == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			Link.Switch = Switch;
+		}
+		else if (Kind == TEXT("fill") || Kind == TEXT("fluid") || Kind == TEXT("running"))
+		{
+			int32 From = 2;
+			int32 To = Args.Num();
+			FString Side;
+			if (Kind == TEXT("fill") && Args.Num() > From && (Args[From].ToLower() == TEXT("in") || Args[From].ToLower() == TEXT("out")))
+			{
+				Side = Args[From].ToLower();
+				++From;
+			}
+			int32 Threshold = -1;
+			bool bBelow = false;
+			if (Kind == TEXT("fill") && To > From && ParseThreshold(Args[To - 1], Threshold, bBelow))
+			{
+				Link.Threshold = Threshold;
+				Link.bBelowThreshold = bBelow;
+				--To;
+			}
+			AFGBuildable* Building = FindBuilding(Between(From, To), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			Link.Target = Building;
+			if (Kind == TEXT("fill"))
+			{
+				UFGInventoryComponent* Inventory = nullptr;
+				int32 OnlySlot = INDEX_NONE;
+				const bool bHasInput = PickInventory(Building, false, Inventory, OnlySlot);
+				const bool bHasOutput = PickInventory(Building, true, Inventory, OnlySlot);
+				const bool bOutput = Side == TEXT("out") || (Side.IsEmpty() && !bHasInput);
+				if (bOutput ? !bHasOutput : !bHasInput)
+				{
+					Out.Add(FString::Printf(TEXT("%s has no %s inventory the logic can read."), *BuildingLabel(Building),
+						bOutput ? TEXT("output") : TEXT("input")));
+					return Out;
+				}
+				Link.Source = bOutput ? ESlgSensorSource::FillOutput : ESlgSensorSource::FillInput;
+			}
+			else if (Kind == TEXT("fluid"))
+			{
+				if (!Building->IsA<AFGBuildablePipeReservoir>())
+				{
+					Out.Add(FString::Printf(TEXT("%s is not a fluid buffer."), *BuildingLabel(Building)));
+					return Out;
+				}
+				Link.Source = ESlgSensorSource::Fluid;
+			}
+			else
+			{
+				if (!Building->IsA<AFGBuildableFactory>())
+				{
+					Out.Add(FString::Printf(TEXT("%s is not a machine."), *BuildingLabel(Building)));
+					return Out;
+				}
+				Link.Source = ESlgSensorSource::Running;
+			}
+		}
+		else
+		{
+			Out.Add(TEXT("Usage: /logic sensor fill [in|out] [building] [>=N|<N] | fluid [building] | running [building] | lever|power0|power1 [switch]"));
+			Out.Add(TEXT("[building] is a /logic name, @n from /logic near, or nothing for the one you are looking at."));
+			return Out;
+		}
+		const slg::ComponentId Id = AddLink(Link);
 		if (Id == 0)
 		{
 			return Out;
 		}
-		FSlgBinding Binding;
-		Binding.ComponentId = static_cast<int64>(Id);
-		Binding.Role = bSensor ? ESlgBindingRole::Sensor : ESlgBindingRole::Actuator;
-		Binding.Source = Source;
-		Binding.Switch = Switch;
-		Bindings.Add(Binding);
-		if (!bSensor)
+		uint8 Reading = 0;
+		const bool bRead = ReadSensor(Link, Reading);
+		Out.Add(FString::Printf(TEXT("#%u = input%s (reads %s now)."), static_cast<uint32>(Id), *DescribeBinding(Link),
+			bRead ? *FString::Printf(TEXT("%u"), static_cast<uint32>(Reading)) : TEXT("nothing")));
+		return Out;
+	}
+
+	if (Verb == TEXT("actuator"))
+	{
+		const FString Kind = Args.Num() > 1 ? Args[1].ToLower() : FString();
+		FSlgBinding Link;
+		Link.Role = ESlgBindingRole::Actuator;
+		FString Error;
+		if (Kind == TEXT("standby") || Kind == TEXT("light") || Kind == TEXT("splitter"))
+		{
+			int32 From = 2;
+			int32 Output = 0;
+			if (Kind == TEXT("splitter"))
+			{
+				if (Args.Num() < 3 || !ParseSplitterOutput(Args[2], Output))
+				{
+					Out.Add(TEXT("Usage: /logic actuator splitter left|center|right|0|1|2 [splitter]"));
+					return Out;
+				}
+				From = 3;
+			}
+			AFGBuildable* Building = FindBuilding(Rest(From), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			Link.Target = Building;
+			if (Kind == TEXT("standby"))
+			{
+				if (!Building->IsA<AFGBuildableFactory>())
+				{
+					Out.Add(FString::Printf(TEXT("%s has no standby."), *BuildingLabel(Building)));
+					return Out;
+				}
+				Link.ActuatorKind = ESlgActuatorKind::Standby;
+			}
+			else if (Kind == TEXT("light"))
+			{
+				if (!Building->IsA<AFGBuildableLightSource>() && !Building->IsA<AFGBuildableLightsControlPanel>())
+				{
+					Out.Add(FString::Printf(TEXT("%s is not a light or a light control panel."), *BuildingLabel(Building)));
+					return Out;
+				}
+				Link.ActuatorKind = ESlgActuatorKind::Light;
+			}
+			else
+			{
+				AFGBuildableSplitterSmart* Splitter = Cast<AFGBuildableSplitterSmart>(Building);
+				if (Splitter == nullptr)
+				{
+					Out.Add(FString::Printf(TEXT("%s is not a smart or programmable splitter."), *BuildingLabel(Building)));
+					return Out;
+				}
+				if (RedirectRules(Splitter->GetSortRules(), Output).Num() == 0)
+				{
+					Out.Add(FString::Printf(TEXT("%s has no rule to redirect; give it its normal rule first (e.g. Any on the output it uses now). Rules: %s"),
+						*BuildingLabel(Building), *DescribeRules(Splitter->GetSortRules())));
+					return Out;
+				}
+				Link.ActuatorKind = ESlgActuatorKind::Splitter;
+				Link.SplitterOutput = Output;
+				Out.Add(FString::Printf(TEXT("Rules now: %s"), *DescribeRules(Splitter->GetSortRules())));
+			}
+		}
+		else
+		{
+			// 0.1 syntax: /logic actuator <switch>; "switch" lets a switch be named like a keyword.
+			AFGBuildableCircuitSwitch* Switch = FindSwitch(Rest(Kind == TEXT("switch") ? 2 : 1), Error);
+			if (Switch == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			Link.Switch = Switch;
+			Link.ActuatorKind = ESlgActuatorKind::PowerSwitch;
+		}
+		const slg::ComponentId Id = AddLink(Link);
+		if (Id == 0)
+		{
+			return Out;
+		}
+		if (Link.ActuatorKind == ESlgActuatorKind::PowerSwitch)
 		{
 			// A new actuator starts "confirmed" at its current command and is never written at creation (spec 02
 			// section 7.5). The player expects the switch to follow the logic right away, so ask for one delivery.
+			// The other kinds wait until something is connected to them (see connect), so a machine is not put in
+			// standby by an actuator that has no input yet.
 			Driver.resync();
 		}
-		Out.Add(bSensor
-			? FString::Printf(TEXT("#%u = input from %s (%s)."), static_cast<uint32>(Id), *SwitchLabel(Switch), SourceName(Source))
-			: FString::Printf(TEXT("#%u = output to %s. Connect something to #%u.0."), static_cast<uint32>(Id),
-				*SwitchLabel(Switch), static_cast<uint32>(Id)));
+		Out.Add(FString::Printf(TEXT("#%u = output%s. Connect something to #%u.0."), static_cast<uint32>(Id),
+			*DescribeBinding(Link), static_cast<uint32>(Id)));
 		return Out;
 	}
 
@@ -784,6 +1803,14 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		{
 			Out.Add(FString::Printf(TEXT("%s %s - %s."), Verb == TEXT("connect") ? TEXT("Connected") : TEXT("Disconnected"),
 				*DescribePin(PinA), *DescribePin(PinB)));
+			const FSlgBinding* LinkA = FindBinding(static_cast<int64>(PinA.component));
+			const FSlgBinding* LinkB = FindBinding(static_cast<int64>(PinB.component));
+			if ((LinkA != nullptr && LinkA->Role == ESlgBindingRole::Actuator)
+				|| (LinkB != nullptr && LinkB->Role == ESlgBindingRole::Actuator))
+			{
+				// An actuator got a new input: deliver every output once, so it follows the logic right away.
+				Driver.resync();
+			}
 		}
 		return Out;
 	}
@@ -866,9 +1893,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			FString Line = FString::Printf(TEXT("#%u %s"), static_cast<uint32>(Entry.first), *DescribeSpec(Entry.second));
 			if (const FSlgBinding* Binding = FindBinding(static_cast<int64>(Entry.first)))
 			{
-				Line += Binding->Role == ESlgBindingRole::Sensor
-					? FString::Printf(TEXT(" <- %s %s"), *SwitchLabel(Binding->Switch.Get()), SourceName(Binding->Source))
-					: FString::Printf(TEXT(" -> %s"), *SwitchLabel(Binding->Switch.Get()));
+				Line += DescribeBinding(*Binding);
 			}
 			Out.Add(Line);
 		}
@@ -909,8 +1934,12 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		}
 		if (Apply(Batch))
 		{
+			for (const FSlgBinding& Binding : Bindings)
+			{
+				ReleaseBinding(Binding);
+			}
 			Bindings.Reset();
-			Out.Add(TEXT("All logic removed. Switches keep their current position."));
+			Out.Add(TEXT("All logic removed. Switches, machines and lights keep their current state; overridden splitters get their own rules back."));
 		}
 		return Out;
 	}

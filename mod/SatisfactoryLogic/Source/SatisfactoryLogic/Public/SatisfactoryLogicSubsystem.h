@@ -2,20 +2,25 @@
 //
 // SML spawns this actor on the server only (SpawnOnServer). It owns the engine-independent core (slg::Simulator and
 // slg::host::FrameDriver), runs it from PreFactoryTick through a factory tick handler, saves both core blobs and the
-// links to vanilla power switches with the world, and executes the /logic chat command.
+// links to vanilla buildings with the world, and executes the /logic chat command.
 //
-// Inputs (sensors) read a vanilla power switch: its lever (on = 15) or whether the power circuit on one of its two
-// sides has power (15) or not (0). Outputs (actuators) turn a vanilla power switch on (value > 0) or off (0).
+// Inputs (sensors) read a vanilla power switch (its lever, or whether the power circuit on one of its two sides has
+// power) and, since 0.2, any factory building: how full an inventory or a fluid buffer is, or whether it is producing.
+// Outputs (actuators) turn a power switch on or off and, since 0.2, put a machine in standby, send everything a smart
+// splitter sorts to one output, or turn a light on or off.
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Buildables/FGBuildableSplitterSmart.h"
 #include "FGSaveInterface.h"
 #include "Subsystem/ModSubsystem.h"
 #include "SatisfactoryLogicSubsystem.generated.h"
 
+class AFGBuildable;
 class AFGBuildableCircuitSwitch;
 class AFGBuildableSubsystem;
+class AFGPlayerController;
 class USatisfactoryLogicTickHandler;
 struct FSlgRuntime;
 
@@ -34,10 +39,33 @@ enum class ESlgSensorSource : uint8
 	/** Power on the circuit connected to side 0 of the switch: 15 with power, 0 without. */
 	PowerSide0,
 	/** Same for side 1. */
-	PowerSide1
+	PowerSide1,
+	// The values below were added in 0.2; keep the order (saves store the number).
+	/** Fullness 0..15 of the input inventory (the fuel slot of a fuel generator, the storage of a container). */
+	FillInput,
+	/** Fullness 0..15 of the output inventory (machines and miners). */
+	FillOutput,
+	/** Fullness 0..15 of a fluid buffer (content against capacity). */
+	Fluid,
+	/** 15 while the building is producing, else 0. */
+	Running
 };
 
-/** Links one sensor or actuator of the logic network to a vanilla power switch. Saved with the world. */
+/** What an actuator drives. Added in 0.2; a 0.1 save has no value and loads as PowerSwitch. */
+UENUM()
+enum class ESlgActuatorKind : uint8
+{
+	/** Switch on with a signal > 0, off with 0. Uses FSlgBinding::Switch. */
+	PowerSwitch,
+	/** A factory building runs with a signal > 0 and is put in standby (production paused) with 0. */
+	Standby,
+	/** A smart or programmable splitter: with a signal > 0 every sort rule points at one output; with 0 the rules it had are put back. */
+	Splitter,
+	/** A light or a light control panel: on with a signal > 0, off with 0. */
+	Light
+};
+
+/** Links one sensor or actuator of the logic network to a vanilla building. Saved with the world. */
 USTRUCT()
 struct FSlgBinding
 {
@@ -54,9 +82,55 @@ struct FSlgBinding
 	UPROPERTY(SaveGame)
 	ESlgSensorSource Source = ESlgSensorSource::Lever;
 
-	/** The switch. Null or pending kill once the switch is dismantled; the sensor then keeps its last value. */
+	/**
+	 * The switch, for the lever/power0/power1 sensors and the power switch actuator (the only links 0.1 had).
+	 * Null or pending kill once the switch is dismantled; the sensor then keeps its last value.
+	 */
 	UPROPERTY(SaveGame)
 	TObjectPtr<AFGBuildableCircuitSwitch> Switch = nullptr;
+
+	/** 0.2: the building of every other sensor and actuator. Same rule when it is dismantled. */
+	UPROPERTY(SaveGame)
+	TObjectPtr<AFGBuildable> Target = nullptr;
+
+	/**
+	 * 0.2, fill sensors: -1 reads fullness 0..15. Otherwise the sensor reads 15 or 0 by comparing the number of items
+	 * in the read slots with this value: items >= Threshold, or items < Threshold when bBelowThreshold.
+	 */
+	UPROPERTY(SaveGame)
+	int32 Threshold = -1;
+
+	UPROPERTY(SaveGame)
+	bool bBelowThreshold = false;
+
+	/** 0.2: only meaningful for actuators. */
+	UPROPERTY(SaveGame)
+	ESlgActuatorKind ActuatorKind = ESlgActuatorKind::PowerSwitch;
+
+	/** 0.2, splitter actuator: the FSplitterSortRule::OutputIndex every rule gets while the signal is > 0. */
+	UPROPERTY(SaveGame)
+	int32 SplitterOutput = 0;
+
+	/** 0.2, splitter actuator: true while the splitter runs with the rewritten rules and SavedSortRules holds its own. */
+	UPROPERTY(SaveGame)
+	bool bSplitterOverride = false;
+
+	/** 0.2, splitter actuator: the rules the splitter had before the override, put back when the signal returns to 0. */
+	UPROPERTY(SaveGame)
+	TArray<FSplitterSortRule> SavedSortRules;
+};
+
+/** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */
+USTRUCT()
+struct FSlgBuildingName
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame)
+	FString Name;
+
+	UPROPERTY(SaveGame)
+	TObjectPtr<AFGBuildable> Building = nullptr;
 };
 
 UCLASS()
@@ -72,8 +146,10 @@ public:
 	/**
 	 * Runs one /logic command line (arguments without the command name) and returns the reply lines.
 	 * Only call it on the server, outside the factory tick (chat commands run on the game thread between ticks).
+	 * Player is the sender's controller, or nullptr (server console): it is only used to find the building the
+	 * player is looking at.
 	 */
-	TArray<FString> ExecuteCommand(const TArray<FString>& Args);
+	TArray<FString> ExecuteCommand(const TArray<FString>& Args, AFGPlayerController* Player);
 
 	/** Called by the tick handler from PreFactoryTick. Spec 02 section 7.1. */
 	void OnPreFactoryTick(AFGBuildableSubsystem* BuildableSubsystem, float DeltaSeconds);
@@ -106,11 +182,42 @@ private:
 	void TryRegisterHandler();
 	void UnregisterHandler();
 
-	/** Reads one sensor binding. False when there is nothing to read (switch gone, circuit not found). */
+	/** Reads one sensor binding. False when there is nothing to read (building gone, circuit not found). */
 	bool ReadSensor(const FSlgBinding& Binding, uint8& OutValue) const;
 
+	/** Writes one actuator value. False when it could not be written (building gone, no authority). */
+	bool WriteActuator(FSlgBinding& Binding, uint8 Value);
+
+	/** Puts back the sort rules of every splitter released by remove/clear. Called from PreFactoryTick. */
+	void ApplyPendingRestores();
+
 	const FSlgBinding* FindBinding(int64 ComponentId) const;
+	FSlgBinding* FindBindingMutable(int64 ComponentId);
 	void RemoveBindingsOf(int64 ComponentId);
+
+	/** Queues the restore of a splitter actuator that is overriding its splitter. */
+	void ReleaseBinding(const FSlgBinding& Binding);
+
+	/** The buildings the logic can use, in the order /logic buildings numbers them (@0, @1...). */
+	TArray<AFGBuildable*> ListUsableBuildings() const;
+
+	/** The usable building the player is looking at, or nullptr with the reason in OutError. */
+	AFGBuildable* FindAimedBuilding(AFGPlayerController* Player, FString& OutError) const;
+
+	/**
+	 * Finds a building: "" or "here" is the one the player is looking at, "@n" the index of /logic buildings, otherwise
+	 * a name given with /logic name or a name tag (power switches), exactly or as a unique part.
+	 */
+	AFGBuildable* FindBuilding(const FString& Query, AFGPlayerController* Player, FString& OutError) const;
+
+	/** The /logic name of a building, or its name tag, or empty. */
+	FString NameOf(AFGBuildable* Building) const;
+
+	/** How a building is shown in chat. */
+	FString BuildingLabel(AFGBuildable* Building) const;
+
+	/** One line about a binding for /logic list. */
+	FString DescribeBinding(const FSlgBinding& Binding) const;
 
 	/** Version of this plugin's own saved data (the game's versions belong to the game, spec 02 section 6.5). */
 	UPROPERTY(SaveGame)
@@ -126,6 +233,14 @@ private:
 
 	UPROPERTY(SaveGame)
 	TArray<FSlgBinding> Bindings;
+
+	/** 0.2: names given with /logic name. */
+	UPROPERTY(SaveGame)
+	TArray<FSlgBuildingName> BuildingNames;
+
+	/** 0.2: splitters whose rules must be put back on the next factory tick (their actuator was removed). */
+	UPROPERTY(SaveGame)
+	TArray<FSlgBinding> PendingRestores;
 
 	UPROPERTY()
 	TObjectPtr<USatisfactoryLogicTickHandler> TickHandler;

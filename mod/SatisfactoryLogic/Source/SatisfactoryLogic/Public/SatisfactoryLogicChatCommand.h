@@ -1,4 +1,4 @@
-// "/logic": the control surface of Satisfactory Logic 0.1. SML runs chat commands on the server (the client sends the
+// "/logic": the control surface of Satisfactory Logic. SML runs chat commands on the server (the client sends the
 // line through SML's own remote call object), so the command reaches the server subsystem directly.
 
 #pragma once

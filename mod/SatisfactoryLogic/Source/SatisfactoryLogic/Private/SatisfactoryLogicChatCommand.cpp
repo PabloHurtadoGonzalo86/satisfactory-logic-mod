@@ -4,6 +4,7 @@
 #include "SatisfactoryLogicSubsystem.h"
 #include "Command/CommandSender.h"
 #include "Engine/World.h"
+#include "FGPlayerController.h"
 
 ASatisfactoryLogicChatCommand::ASatisfactoryLogicChatCommand()
 {
@@ -34,7 +35,9 @@ EExecutionStatus ASatisfactoryLogicChatCommand::ExecuteCommand_Implementation(UC
 	}
 	else
 	{
-		Lines = Logic->ExecuteCommand(Args);
+		// The controller lets the subsystem find the building the player is looking at; the server console has none.
+		AFGPlayerController* Player = (Sender != nullptr && Sender->IsPlayerSender()) ? Sender->GetPlayer() : nullptr;
+		Lines = Logic->ExecuteCommand(Args, Player);
 	}
 
 	for (const FString& Line : Lines)
