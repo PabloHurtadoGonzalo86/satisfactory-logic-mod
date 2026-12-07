@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/pulse3
+# M104: Pulse no es redisparable: un flanco mientras está activo no reinicia la cuenta
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -283,7 +283,7 @@
+         const bool high = nets[pinNet[pins]] > 0;
+         const bool rising = high && cur[at + 2] == 0;
+         const unsigned left = loadU16(cur + at);
+-        storeU16(nxt + at, rising ? static_cast<unsigned>(slot.p0) : (left > 0 ? left - 1 : 0u));
++        storeU16(nxt + at, rising && left == 0 ? static_cast<unsigned>(slot.p0) : (left > 0 ? left - 1 : 0u));
+         nxt[at + 2] = high ? std::uint8_t{1} : std::uint8_t{0};
+         break;
+       }

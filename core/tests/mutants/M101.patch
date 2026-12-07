@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/edge_first_tick
+# M101: Edge toma p = 2 (sin muestra previa) como una muestra: Both da un pulso en el primer paso
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -262,7 +262,7 @@
+         const unsigned high = nets[pinNet[pins]] > 0 ? 1u : 0u;
+         const unsigned prev = cur[at + 1];
+         bool edge = false;
+-        if (prev != 2) {  // 2: no previous sample yet, so no edge in any mode
++        if (prev != 3) {  // 2: no previous sample yet, so no edge in any mode
+           switch (static_cast<EdgeMode>(slot.mode)) {
+             case EdgeMode::Rising:
+               edge = high == 1 && prev == 0;

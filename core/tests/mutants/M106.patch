@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/pulse3
+# M106: Pulse(n) da n − 1 filas en alto (la salida es c > 1)
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -197,7 +197,7 @@
+                   : Signal{0};
+         break;
+       case Kind::Pulse:
+-        out = loadU16(cur + slot.stateOffset) > 0 ? Signal{15} : Signal{0};
++        out = loadU16(cur + slot.stateOffset) > 1 ? Signal{15} : Signal{0};
+         break;
+       case Kind::Random:
+         out = internal::randomOutput(loadU64(cur + slot.stateOffset));

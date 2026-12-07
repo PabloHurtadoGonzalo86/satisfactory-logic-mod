@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/counter_modes
+# M109: Counter Wrap satura en M al subir en lugar de volver a 0
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -297,7 +297,7 @@
+         if (static_cast<CounterMode>(slot.mode) == CounterMode::Clamp) {
+           moved = std::min(top, std::max(0, moved));
+         } else if (moved > top) {
+-          moved = 0;
++          moved = top;
+         } else if (moved < 0) {
+           moved = top;
+         }

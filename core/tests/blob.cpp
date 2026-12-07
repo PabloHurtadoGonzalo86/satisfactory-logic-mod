@@ -4,7 +4,7 @@
 
 namespace slgt {
 
-std::vector<std::uint8_t> initialStateBytes(const Spec& s, unsigned seed) {
+std::vector<std::uint8_t> initialStateBytes(const Spec& s, unsigned seed, ComponentId id) {
   std::vector<std::uint8_t> st;
   switch (s.kind) {
     case Kind::Const: case Kind::Sensor: break;
@@ -12,8 +12,24 @@ std::vector<std::uint8_t> initialStateBytes(const Spec& s, unsigned seed) {
     case Kind::Toggle: st.push_back(u8(seed)); st.push_back(1); break;
     case Kind::Clock: st.push_back(u8(seed & 0xFFU)); st.push_back(u8(seed >> 8)); break;
     case Kind::Delay: st.assign(s.p0, u8(seed)); break;
+    case Kind::Edge: st = {u8(seed), 2}; break;
+    case Kind::Pulse: st = {u8(seed & 0xFFU), u8(seed >> 8), 1}; break;
+    case Kind::Counter: st = {u8(seed), 1, 1}; break;
+    case Kind::Random: {
+      const std::uint64_t v = randomStart(id, seed);
+      for (unsigned k = 0; k < 8; ++k) st.push_back(u8(v >> (8U * k)));
+      break;
+    }
+    case Kind::DLatch: case Kind::Bit: st.push_back(u8(seed)); break;
   }
   return st;
+}
+
+std::uint16_t lowestFormatVersion(const std::vector<BlobComp>& comps) {
+  for (const BlobComp& c : comps) {
+    if (isCoreV2(c.spec.kind)) return 2;
+  }
+  return 1;
 }
 
 static void putRecord(ByteWriter& w, const BlobComp& c, bool withState) {
@@ -35,7 +51,7 @@ static void putPin(ByteWriter& w, const Pin& p) {
 std::vector<std::uint8_t> encodeBlob(const BlobData& d) {
   ByteWriter w;
   w.u8(0x53); w.u8(0x4C); w.u8(0x47); w.u8(0x43);
-  w.u16(d.formatVersion);
+  w.u16(d.formatVersion != 0 ? d.formatVersion : lowestFormatVersion(d.comps));
   w.u16(d.semanticsVersion);
   w.u32(d.hostStepMicros);
   w.u64(d.tick);
@@ -150,7 +166,7 @@ BlobData blobFromModel(const Model& m, std::uint32_t hostStepMicros, Tick tick) 
   d.hostStepMicros = hostStepMicros;
   d.tick = tick;
   d.nextId = m.nextIdHint();
-  for (const CompDef& c : m.comps) d.comps.push_back(BlobComp{c.id, c.spec, initialStateBytes(c.spec, c.seed)});
+  for (const CompDef& c : m.comps) d.comps.push_back(BlobComp{c.id, c.spec, initialStateBytes(c.spec, c.seed, c.id)});
   d.wires = m.wires;
   return d;
 }

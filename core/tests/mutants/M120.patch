@@ -1,0 +1,13 @@
+# kills: T5, T11
+# M120: El seed de Pulse(n) y Counter(M) tiene que ser menor que n o M (debería admitir n y M)
+--- a/core/src/internal/spec_rules.cpp
++++ b/core/src/internal/spec_rules.cpp
+@@ -113,7 +113,7 @@
+       return seed < spec.p0;
+     case Kind::Pulse:
+     case Kind::Counter:
+-      return seed <= spec.p0;  // ticks left high (Pulse) or the count (Counter)
++      return seed < spec.p0;  // ticks left high (Pulse) or the count (Counter)
+     case Kind::Random:
+       return true;  // any u16; the state is derived from it and the id
+   }

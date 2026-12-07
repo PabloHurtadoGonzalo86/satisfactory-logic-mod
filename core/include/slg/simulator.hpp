@@ -13,7 +13,7 @@ namespace slg::detail {
 // Per-component evaluation record, rebuilt whenever the structure changes.
 struct Slot {
   Kind kind = Kind::Const;
-  std::uint8_t mode = 0;  // GateOp or CompareMode
+  std::uint8_t mode = 0;  // GateOp, CompareMode, EdgeMode or CounterMode
   std::uint8_t invert = 0;
   std::uint8_t inputs = 0;
   std::uint16_t p0 = 0;

@@ -296,19 +296,21 @@ void checkDelayChain(Ctx& ctx, const EngineFactory& f, SplitMix64& rng) {
 
 void checkSpecRules(Ctx& ctx) {
   static const unsigned params[] = {0, 1, 2, 3, 4, 7, 8, 9, 12, 15, 16, 17, 255, 256, 257, 300, 4095, 4096, 4097, 5000, 5001, 65535};
-  static const unsigned seeds[] = {0, 1, 2, 3, 7, 15, 16, 17, 255, 4095, 4096};
+  static const unsigned seeds[] = {0, 1, 2, 3, 7, 15, 16, 17, 255, 4095, 4096, 65535};
   Limits small;
   small.maxArity = 3;
   small.maxDelay = 4;
   small.maxClockPeriod = 6;
+  small.maxPulse = 4;
   Limits raised;   // caps above the catalog ranges: the caps rule, not the ranges of 01 section 3
   raised.maxArity = 12;
   raised.maxDelay = 300;
   raised.maxClockPeriod = 5000;
+  raised.maxPulse = 5000;
   const Limits* const limits[3] = {nullptr, &small, &raised};
   for (const Limits* lim : limits) {
     const Limits l = lim == nullptr ? Limits{} : *lim;
-    for (unsigned kind = 0; kind <= 10; ++kind) {
+    for (unsigned kind = 0; kind <= 16; ++kind) {   // 0 and 16 are outside the catalog
       for (unsigned p0 : params) {
         for (unsigned p1 : params) {
           for (unsigned p2 : params) {
@@ -319,7 +321,7 @@ void checkSpecRules(Ctx& ctx) {
               const Status got = bridge::validateSpec(s, seed, l);
               if (got != want) {
                 SLG_FAIL(ctx, cat("validate(kind ", kind, ", p=", p0, ",", p1, ",", p2, ", seed ", seed, ", maxArity ", static_cast<unsigned>(l.maxArity),
-                                  ", maxDelay ", l.maxDelay, ", maxClockPeriod ", l.maxClockPeriod, ") returned ", statusName(got), " but the spec says ",
+                                  ", maxDelay ", l.maxDelay, ", maxClockPeriod ", l.maxClockPeriod, ", maxPulse ", l.maxPulse, ") returned ", statusName(got), " but the spec says ",
                                   statusName(want)));
                 return;
               }
@@ -329,7 +331,7 @@ void checkSpecRules(Ctx& ctx) {
       }
     }
   }
-  for (unsigned kind = 1; kind <= 9; ++kind) {
+  for (unsigned kind = 1; kind <= 15; ++kind) {
     for (unsigned p0 : {0U, 1U, 2U, 3U, 7U}) {
       for (unsigned p1 : {0U, 1U, 2U}) {
         for (unsigned p2 : {0U, 1U, 3U}) {

@@ -78,6 +78,12 @@ std::string t2Run(const EngineFactory& f, const Model& m, const std::vector<std:
     if (injectState(*a, *state) != Status::Ok || injectState(*b, mapState(*state, phi)) != Status::Ok) {
       return "a legal random state was rejected by decode";
     }
+  } else if (std::any_of(m.comps.begin(), m.comps.end(), [](const CompDef& c) { return c.spec.kind == Kind::Random; })) {
+    // A Random's initial s depends on its id (01 section 6.1): phi(N) starts from N's state transplanted (03 T2).
+    BlobData sa;
+    if (!parseBlob(a->encode(), sa) || injectState(*b, mapState(sa, phi)) != Status::Ok) {
+      return "transplanting the state of N onto phi(N) was rejected by decode";
+    }
   }
   for (std::size_t t = 0; t < frames.size(); ++t) {
     const Obs oa = observe(*a);

@@ -2,12 +2,12 @@
 # M59: settlingBounds no trata un Toggle como memoria
 --- a/core/src/lint.cpp
 +++ b/core/src/lint.cpp
-@@ -164,7 +164,7 @@
-   return 0;
+@@ -172,7 +172,7 @@
+ 
+ // Outside the theorem of 01 section 8; Bit is memoryless and stays in, with Gate and Compare.
+ bool holdsMemory(Kind kind) noexcept {
+-  return kind == Kind::Latch || kind == Kind::Toggle || kind == Kind::Clock || kind == Kind::Edge ||
++  return kind == Kind::Latch || kind == Kind::Clock || kind == Kind::Edge ||
+          kind == Kind::Pulse || kind == Kind::Counter || kind == Kind::Random || kind == Kind::DLatch;
  }
- 
--bool holdsMemory(Kind kind) noexcept { return kind == Kind::Latch || kind == Kind::Toggle || kind == Kind::Clock; }
-+bool holdsMemory(Kind kind) noexcept { return kind == Kind::Latch || kind == Kind::Clock; }
- 
- }  // namespace
  

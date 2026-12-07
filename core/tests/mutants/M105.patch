@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/pulse3
+# M105: Pulse se dispara por nivel: una entrada alta sostenida alarga el pulso
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -281,7 +281,7 @@
+       }
+       case Kind::Pulse: {
+         const bool high = nets[pinNet[pins]] > 0;
+-        const bool rising = high && cur[at + 2] == 0;
++        const bool rising = high;
+         const unsigned left = loadU16(cur + at);
+         storeU16(nxt + at, rising ? static_cast<unsigned>(slot.p0) : (left > 0 ? left - 1 : 0u));
+         nxt[at + 2] = high ? std::uint8_t{1} : std::uint8_t{0};

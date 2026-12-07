@@ -164,7 +164,7 @@ std::vector<std::optional<std::uint32_t>> expectedBounds(const Model& m) {
     bool ok = true;
     for (std::size_t c : cone) {
       const Kind k = m.comps[c].spec.kind;
-      if (reach[c][c] || k == Kind::Latch || k == Kind::Toggle || k == Kind::Clock) ok = false;
+      if (reach[c][c] || holdsMemory(k)) ok = false;
     }
     if (!ok) {
       out.push_back(std::nullopt);
@@ -261,6 +261,19 @@ SLG_PROPERTY(T07_lint, 7, "feedback groups = components on closed paths of the n
     SLG_CHECK(ctx, bridge::analyze(g14Model(), Limits{}, rep) == Status::Ok);
     SLG_CHECK_MSG(ctx, rep.groups == justB, cat("G14 groups: ", groupsText(rep.groups), "(want {2}: the NOT is its own feedback through the merged net)"));
     SLG_CHECK_MSG(ctx, rep.multiDriverNets.size() == 1, "G14 has one multi-driver net (A and B drive in(C,0))");
+  }
+  // core v2 (01 sections 2.5 and 8): sensor -> one new kind -> actuator. The kinds with memory have no bound; Bit is
+  // memoryless and weighs 1, so its actuator settles in 2 rows, like behind a NOT.
+  for (const Spec& sp : {specEdge(EdgeMode::Rising), specPulse(3), specCounter(3, CounterMode::Clamp), specRandom(), specDLatch(), specBit(2)}) {
+    Model m;
+    m.comps = {CompDef{1, specSensor(), 0}, CompDef{2, sp, 0}, CompDef{3, specActuator(), 0}};
+    m.wires = {makeWire(outPin(1), inPin(2, 0)), makeWire(outPin(2), inPin(3, 0))};
+    std::vector<std::optional<std::uint32_t>> bounds;
+    const bool built = bridge::settlingBounds(m, Limits{}, bounds) == Status::Ok && bounds.size() == 1;
+    const std::optional<std::uint32_t> want = sp.kind == Kind::Bit ? std::optional<std::uint32_t>{2} : std::nullopt;
+    SLG_CHECK_MSG(ctx, built && bounds[0] == want && expectedBounds(m) == bounds,
+                  cat(kindToken(sp.kind), " between a sensor and an actuator: settlingBounds gives ",
+                      built && bounds[0].has_value() ? cat(*bounds[0]) : std::string("none"), ", want ", want.has_value() ? cat(*want) : std::string("none")));
   }
   forEachCase(ctx, ctx.cases(), [&](std::uint64_t, SplitMix64& rng) {
     GenConfig cfg;

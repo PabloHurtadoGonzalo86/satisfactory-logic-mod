@@ -254,13 +254,18 @@ class FnvAndBlobTests(unittest.TestCase):
         self.assertEqual(oracle.decode(blob + b"\x00")[0], Status.FormatCorrupt)
 
     def test_newer_versions_are_too_new_without_looking_further(self):
+        # 02 section 6.3: formatVersion > 2 or semanticsVersion > 1. Version 2 is read now (core v2).
         blob = bytearray(golden_bytes("lat_not.slgc"))
-        newer_format = bytes(blob[:4]) + oracle.u16(2) + bytes(blob[6:])
+        newer_format = bytes(blob[:4]) + oracle.u16(3) + bytes(blob[6:])
         self.assertEqual(oracle.decode(newer_format)[0], Status.FormatTooNew)
         newer_semantics = bytes(blob[:6]) + oracle.u16(2) + bytes(blob[8:])
         self.assertEqual(oracle.decode(newer_semantics)[0], Status.FormatTooNew)
         self.assertEqual(oracle.decode(bytes(blob[:8]) + b"junk")[0], Status.FormatCorrupt)
-        self.assertEqual(oracle.decode(blob[:4] + oracle.u16(2) + oracle.u16(1))[0], Status.FormatTooNew)
+        self.assertEqual(oracle.decode(blob[:4] + oracle.u16(3) + oracle.u16(1))[0], Status.FormatTooNew)
+        self.assertEqual(oracle.decode(blob[:4] + oracle.u16(2) + oracle.u16(2))[0], Status.FormatTooNew)
+        self.assertEqual(oracle.decode(blob[:4] + oracle.u16(0xFFFF) + oracle.u16(0))[0], Status.FormatTooNew)
+        # Version 2 is no longer "too new": an 8-byte v2 header is looked at further and is corrupt.
+        self.assertEqual(oracle.decode(blob[:4] + oracle.u16(2) + oracle.u16(1))[0], Status.FormatCorrupt)
 
     def test_broken_invariants_with_recomputed_tail_give_format_corrupt(self):
         base = golden_bytes("lat_not.slgc")[:-8]
@@ -734,7 +739,10 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(rest, 15 if inv else 0)
         for spec in (oracle.make_latch(), oracle.make_toggle(), oracle.make_actuator(),
                      oracle.make_delay(3), oracle.make_compare(oracle.CompareMode.SUBTRACT),
-                     oracle.make_clock(5, 2), oracle.make_const(4), oracle.make_sensor()):
+                     oracle.make_clock(5, 2), oracle.make_const(4), oracle.make_sensor(),
+                     oracle.make_edge(oracle.EdgeMode.BOTH), oracle.make_pulse(7),
+                     oracle.make_counter(9, oracle.CounterMode.WRAP), oracle.make_random(),
+                     oracle.make_dlatch(), oracle.make_bit(3)):
             self.assertEqual(oracle.rest_seed(spec), 0)
 
     def test_seed_effects_per_kind(self):
@@ -785,6 +793,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(ok(oracle.make_clock(4, 0), 0, lim), Status.BadSpec)
         self.assertEqual(ok(oracle.make_clock(4, 2), 4, lim), Status.BadSpec)
         self.assertEqual(ok(oracle.Spec(99, 0, 0, 0), 0, lim), Status.BadSpec)
+        self.assertEqual(ok(oracle.Spec(16, 0, 0, 0), 0, lim), Status.BadSpec)
+        self.assertEqual(ok(oracle.Spec(0, 0, 0, 0), 0, lim), Status.BadSpec)
 
 
 # ---------------------------------------------------------------- ediciones (02 secciones 4 y 5)
@@ -1014,11 +1024,14 @@ class SettlingTheoremTests(unittest.TestCase):
         weights = {}
         arity = {}
         for cid in range(1, n + 1):
-            kind = rng.choice(("sensor", "const", "gate", "gate", "delay", "compare", "actuator"))
+            kind = rng.choice(("sensor", "const", "gate", "gate", "delay", "compare", "bit", "actuator"))
             if cid == 1:
                 kind = "sensor"
             if kind == "sensor":
                 spec, w = oracle.make_sensor(), 0
+            elif kind == "bit":
+                # core v2: Bit is the one new kind inside the theorem (01 section 8, T3)
+                spec, w = oracle.make_bit(rng.randrange(4)), 1
             elif kind == "const":
                 spec, w = oracle.make_const(rng.randrange(16)), 0
             elif kind == "gate":
@@ -1074,7 +1087,7 @@ class SettlingTheoremTests(unittest.TestCase):
 
     def randomize_states(self, sim, rng):
         for cid, spec in sim.world.specs.items():
-            if spec.kind == Kind.GATE:
+            if spec.kind in (Kind.GATE, Kind.BIT):
                 sim.world.states[cid] = rng.choice((0, 15))
             elif spec.kind == Kind.DELAY:
                 sim.world.states[cid] = tuple(rng.randrange(16) for _ in range(spec.p0))
@@ -1358,6 +1371,819 @@ class AllKindsTests(unittest.TestCase):
                          + 17 * 10 + 8)
 
 
+# ---------------------------------------------------------------- core v2 catalog (01 section 3.1)
+
+RISING, FALLING, BOTH = oracle.EdgeMode.RISING, oracle.EdgeMode.FALLING, oracle.EdgeMode.BOTH
+CLAMP, WRAP = oracle.CounterMode.CLAMP, oracle.CounterMode.WRAP
+TRUTHY_SAMPLES = (0, 1, 9, 15)
+
+
+def drive(spec, seed, frames):
+    """Component 1 fed by one sensor per input pin (ids 2, 3, ...); its state in rows 0..len(frames)."""
+    sim = oracle.Simulator()
+    batch = sim.new_batch()
+    batch.add_with_id(1, spec, seed)
+    for j in range(oracle.input_count(spec)):
+        batch.add_with_id(2 + j, oracle.make_sensor(), 0)
+        batch.connect((2 + j, oracle.OUT), (1, j))
+    assert sim.apply(batch) == Status.Ok
+    states = [sim.world.states[1]]
+    for frame in frames:
+        assert sim.step(list(frame)) == Status.Ok
+        states.append(sim.world.states[1])
+    return states
+
+
+def outputs(spec, states):
+    return [oracle.output_of(spec, s, 0) for s in states]
+
+
+def high_rows(values):
+    return [tau for tau, v in enumerate(values) if v == 15]
+
+
+def splitmix_reference(z):
+    """SplitMix64 finalizer written out again for the tests, straight from the 01 section 3.1 text."""
+    m = 2 ** 64
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9 % m
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB % m
+    return z ^ (z >> 31)
+
+
+class EdgeTests(unittest.TestCase):
+    # (mode, previous truth p, current truth v) that fire; p = 2 ("no previous sample") never fires.
+    FIRES = {(RISING, 0, 1), (FALLING, 1, 0), (BOTH, 0, 1), (BOTH, 1, 0)}
+
+    def test_transition_table_for_every_state_input_and_mode(self):
+        for mode, q, p, u in itertools.product(oracle.EdgeMode, (0, 15), (0, 1, 2), TRUTHY_SAMPLES):
+            spec = oracle.make_edge(mode)
+            v = 1 if u else 0
+            want = (15 if (mode, p, v) in self.FIRES else 0, v)
+            self.assertEqual(oracle.next_state(spec, (q, p), (u,)), want, (mode, q, p, u))
+            self.assertEqual(oracle.output_of(spec, (q, p), 0), q)
+
+    def test_worked_example_of_01_section_3_1(self):
+        text = spec_text("01-semantica.md")
+        m = re.search(r"Ejemplo con un sensor y `e = ([0-9,]+)` en las filas 0 a 5: `Rising` da 15 en la fila "
+                      r"(\d+), `Falling` en la (\d+) y `Both` en la (\d+) y en la (\d+)", text)
+        self.assertIsNotNone(m)
+        samples = [int(v) for v in m.group(1).split(",")]
+        frames = [(e,) for e in samples[:-1]]
+        got = {mode: high_rows(outputs(oracle.make_edge(mode), drive(oracle.make_edge(mode), 0, frames)))
+               for mode in oracle.EdgeMode}
+        self.assertEqual(got[RISING], [int(m.group(2))])
+        self.assertEqual(got[FALLING], [int(m.group(3))])
+        self.assertEqual(got[BOTH], [int(m.group(4)), int(m.group(5))])
+
+    def test_one_row_per_edge_and_both_stays_high_on_an_alternating_input(self):
+        frames = [(0,), (15,), (15,), (15,)]
+        self.assertEqual(outputs(oracle.make_edge(RISING), drive(oracle.make_edge(RISING), 0, frames)),
+                         [0, 0, 15, 0, 0])
+        alternating = [((15 if tau % 2 else 0),) for tau in range(10)]
+        both = outputs(oracle.make_edge(BOTH), drive(oracle.make_edge(BOTH), 0, alternating))
+        self.assertEqual(both, [0, 0] + [15] * 9)
+
+    def test_first_step_never_sees_an_edge_in_any_mode(self):
+        for mode, level, seed in itertools.product(oracle.EdgeMode, TRUTHY_SAMPLES, (0, 15)):
+            states = drive(oracle.make_edge(mode), seed, [(level,), (level,)])
+            self.assertEqual(states[0], (seed, 2), (mode, level, seed))
+            self.assertEqual(states[1], (0, 1 if level else 0), (mode, level, seed))
+            self.assertEqual(states[2][0], 0)
+
+    def test_wiring_later_to_a_high_net_is_an_edge_for_rising_and_both_only(self):
+        for mode, fires in ((RISING, True), (FALLING, False), (BOTH, True)):
+            sim = sim_of("lnet 1\nc 1 const v=15\nc 2 edge m=%s\n" % mode.name.lower())
+            sim.step([])
+            self.assertEqual(sim.world.states[2], (0, 0))
+            batch = sim.new_batch()
+            batch.connect((1, oracle.OUT), (2, 0))
+            self.assertEqual(sim.apply(batch), Status.Ok)
+            sim.step([])
+            self.assertEqual(sim.world.states[2], (15 if fires else 0, 1), mode)
+
+    def test_replace_returns_p_to_two(self):
+        sim = sim_of("lnet 1\nc 1 const v=15\nc 2 edge m=falling\nw 1.o 2.0\n")
+        sim.step([])
+        self.assertEqual(sim.world.states[2], (0, 1))
+        batch = sim.new_batch()
+        batch.replace(2, oracle.make_edge(FALLING), 15)
+        self.assertEqual(sim.apply(batch), Status.Ok)
+        self.assertEqual(sim.world.states[2], (15, 2))
+
+
+class PulseTests(unittest.TestCase):
+    def test_worked_example_of_01_section_3_1(self):
+        text = spec_text("01-semantica.md")
+        m = re.search(r"Con `n = (\d+)` y `e = ([0-9,]+)` en las filas 0 a 5, la salida vale `([0-9,]+)`", text)
+        self.assertIsNotNone(m)
+        n = int(m.group(1))
+        samples = [int(v) for v in m.group(2).split(",")]
+        want = [int(v) for v in m.group(3).split(",")]
+        spec = oracle.make_pulse(n)
+        self.assertEqual(outputs(spec, drive(spec, 0, [(e,) for e in samples[:-1]])), want)
+
+    def test_exactly_n_rows_for_a_short_pulse_and_for_a_sustained_input(self):
+        for n in range(1, 7):
+            spec = oracle.make_pulse(n)
+            short = outputs(spec, drive(spec, 0, [(0,), (9,)] + [(0,)] * (n + 3)))
+            self.assertEqual(high_rows(short), list(range(2, 2 + n)), n)
+            held = outputs(spec, drive(spec, 0, [(0,)] + [(15,)] * (n + 4)))
+            self.assertEqual(high_rows(held), list(range(2, 2 + n)), n)
+
+    def test_retrigger_restarts_the_count(self):
+        spec = oracle.make_pulse(3)
+        states = drive(spec, 0, [(0,), (15,), (0,), (15,), (0,), (0,), (0,), (0,)])
+        self.assertEqual([c for c, _ in states], [0, 0, 3, 2, 3, 2, 1, 0, 0])
+        self.assertEqual(high_rows(outputs(spec, states)), [2, 3, 4, 5, 6])
+
+    def test_independent_interval_model_on_random_inputs(self):
+        # Output row r is high iff some edge seen in step tau (e_tau > 0, e_{tau-1} = 0, created with p = 1)
+        # has tau + 1 <= r <= tau + n.
+        rng = random.Random(2026120701)
+        for _ in range(200):
+            n = rng.randrange(1, 7)
+            samples = [rng.choice((0, 0, 0, 1, 9, 15)) for _ in range(25)]
+            spec = oracle.make_pulse(n)
+            got = outputs(spec, drive(spec, 0, [(e,) for e in samples]))
+            want = [0] * (len(samples) + 1)
+            for tau, e in enumerate(samples):
+                before = samples[tau - 1] if tau > 0 else 15
+                if e > 0 and before == 0:
+                    for r in range(tau + 1, min(tau + n, len(samples)) + 1):
+                        want[r] = 15
+            self.assertEqual(got, want, (n, samples))
+
+    def test_seed_is_the_rows_left_high_and_creation_on_a_high_net_does_not_trigger(self):
+        spec = oracle.make_pulse(5)
+        self.assertEqual(high_rows(outputs(spec, drive(spec, 3, [(0,)] * 5))), [0, 1, 2])
+        self.assertEqual(drive(spec, 0, [(15,)] * 3), [(0, 1), (0, 1), (0, 1), (0, 1)])
+        self.assertEqual(drive(oracle.make_pulse(4096), 4096, [(0,)])[1], (4095, 0))
+
+
+class CounterTests(unittest.TestCase):
+    def expected(self, top, mode, state, u):
+        c, a, b = state
+        up = u[0] > 0 and a == 0
+        down = u[1] > 0 and b == 0
+        if u[2] > 0:
+            count = 0
+        elif up and not down:
+            count = (0 if c == top else c + 1) if mode == WRAP else min(c + 1, top)
+        elif down and not up:
+            count = (top if c == 0 else c - 1) if mode == WRAP else max(c - 1, 0)
+        else:
+            count = c
+        return (count, 1 if u[0] > 0 else 0, 1 if u[1] > 0 else 0)
+
+    def test_full_table_for_small_m_both_modes_every_state_and_input(self):
+        for top, mode in itertools.product(range(1, 5), oracle.CounterMode):
+            spec = oracle.make_counter(top, mode)
+            for state in itertools.product(range(top + 1), (0, 1), (0, 1)):
+                self.assertEqual(oracle.output_of(spec, state, 0), state[0])
+                for u in itertools.product(TRUTHY_SAMPLES, repeat=3):
+                    self.assertEqual(oracle.next_state(spec, state, u), self.expected(top, mode, state, u),
+                                     (top, mode, state, u))
+
+    def test_m_15_wraps_through_the_whole_nibble(self):
+        spec = oracle.make_counter(15, WRAP)
+        frames = [(0, 0, 0), (15, 0, 0)] * 16
+        counts = [c for c, _, _ in drive(spec, 0, frames)]
+        self.assertEqual(counts[2::2], list(range(1, 16)) + [0])
+        down = [c for c, _, _ in drive(spec, 0, [(0, 0, 0), (0, 15, 0)])]
+        self.assertEqual(down, [0, 0, 15])
+
+    def test_reset_is_level_and_dominant_and_a_b_keep_tracking(self):
+        spec = oracle.make_counter(3, CLAMP)
+        states = drive(spec, 2, [(0, 0, 15), (15, 15, 15), (15, 0, 0), (0, 0, 0), (9, 0, 0)])
+        self.assertEqual(states, [(2, 1, 1), (0, 0, 0), (0, 1, 1), (0, 1, 0), (0, 0, 0), (1, 1, 0)])
+
+
+def pinned_random_vector():
+    """(s of id 1 in hex, the same in decimal, rows 0..15 of id 1, first rows of id 2), from 01 section 3.1."""
+    text = spec_text("01-semantica.md")
+    m = re.search(r"id 1 y seed 0 dan `s = 0x([0-9A-F]{16})` \((\d+)\) y, con `u0` veraz desde `τ = 0`, "
+                  r"la salida de las filas 0 a 15 es `([0-9, ]+)`; id 2 y seed 0 empiezan `([0-9, ]+)`", text)
+    if m is None:
+        raise AssertionError("the pinned Random vector is not in 01-semantica.md")
+    return (int(m.group(1), 16), int(m.group(2)), [int(v) for v in m.group(3).split(", ")],
+            [int(v) for v in m.group(4).split(", ")])
+
+
+class RandomTests(unittest.TestCase):
+    def advancing(self, cid, seed=0):
+        sim = oracle.Simulator()
+        batch = sim.new_batch()
+        batch.add_with_id(cid, oracle.make_random(), seed)
+        batch.add_with_id(cid + 1, oracle.make_const(15), 0)
+        batch.connect((cid + 1, oracle.OUT), (cid, 0))
+        self.assertEqual(sim.apply(batch), Status.Ok)
+        return sim
+
+    def test_splitmix64_public_reference_vector(self):
+        # SplitMix64 seeded with 0: next() = mix(state += gamma); published first outputs.
+        state, seen = 0, []
+        for _ in range(3):
+            state = (state + 0x9E3779B97F4A7C15) % 2 ** 64
+            seen.append(oracle.mix64(state))
+        self.assertEqual(seen, [0xE220A8397B1DCDAF, 0x6E789E6AA1B965F4, 0x06C45D188009454F])
+        for z in (0, 1, 65536, 2 ** 64 - 1, 0x0123456789ABCDEF):
+            self.assertEqual(oracle.mix64(z), splitmix_reference(z))
+
+    def test_pinned_vector_of_01_section_3_1(self):
+        s_hex, s_dec, rows, id2 = pinned_random_vector()
+        self.assertEqual((len(rows), len(id2)), (16, 8))
+        self.assertEqual(s_hex, s_dec)
+        self.assertEqual(splitmix_reference(1 * 65536 + 0), s_hex)
+        for cid, want in ((1, rows), (2, id2)):
+            sim = self.advancing(cid)
+            if cid == 1:
+                self.assertEqual(sim.world.states[1], s_hex)
+            got = []
+            for _ in want:
+                got.append(oracle.output_of(sim.world.specs[cid], sim.world.states[cid], 0))
+                sim.step([])
+            self.assertEqual(got, want, cid)
+
+    def test_output_is_the_high_nibble_of_the_mixed_state(self):
+        for s in (0, 1, 0xCEB5A1E15FDB5CF5, 2 ** 64 - 1):
+            self.assertEqual(oracle.output_of(oracle.make_random(), s, 0), splitmix_reference(s) // 2 ** 60)
+
+    def test_holds_without_a_truthy_u0_and_advances_with_any_truthy_value(self):
+        spec = oracle.make_random()
+        start = splitmix_reference(65536 + 40)
+        self.assertEqual(drive(spec, 40, [(0,)] * 30), [start] * 31)
+        unwired = sim_with((spec, 40))
+        for _ in range(20):
+            unwired.step([])
+        self.assertEqual(unwired.world.states[1], start)
+        states = drive(spec, 40, [(1,), (0,), (9,), (0,), (0,), (15,)])
+        gamma = 0x9E3779B97F4A7C15
+        self.assertEqual(states, [start, (start + gamma) % 2 ** 64, (start + gamma) % 2 ** 64,
+                                  (start + 2 * gamma) % 2 ** 64, (start + 2 * gamma) % 2 ** 64,
+                                  (start + 2 * gamma) % 2 ** 64, (start + 3 * gamma) % 2 ** 64])
+
+    def test_creation_reads_the_id_and_replace_restarts_the_sequence(self):
+        sim = sim_with((oracle.make_random(), 0), (oracle.make_random(), 0), (oracle.make_random(), 65535))
+        self.assertEqual([sim.world.states[c] for c in (1, 2, 3)],
+                         [splitmix_reference(65536), splitmix_reference(2 * 65536),
+                          splitmix_reference(3 * 65536 + 65535)])
+        self.assertNotEqual(sim.world.states[1], sim.world.states[2])
+        live = self.advancing(5, seed=11)
+        initial = live.world.states[5]
+        self.assertEqual(initial, splitmix_reference(5 * 65536 + 11))
+        for _ in range(4):
+            live.step([])
+        self.assertNotEqual(live.world.states[5], initial)
+        batch = live.new_batch()
+        batch.replace(5, oracle.make_random(), 11)
+        self.assertEqual(live.apply(batch), Status.Ok)
+        self.assertEqual(live.world.states[5], initial)
+        batch = live.new_batch()
+        batch.replace(5, oracle.make_random(), 12)
+        self.assertEqual(live.apply(batch), Status.Ok)
+        self.assertEqual(live.world.states[5], splitmix_reference(5 * 65536 + 12))
+
+    def test_decode_restores_the_state_verbatim_instead_of_rederiving_it(self):
+        live = self.advancing(1)
+        for _ in range(3):
+            live.step([])
+        status, copy = oracle.decode(live.encode())
+        self.assertEqual(status, Status.Ok)
+        self.assertEqual(copy.world.states[1], live.world.states[1])
+        self.assertNotEqual(copy.world.states[1], splitmix_reference(65536))
+
+
+class DLatchAndBitTests(unittest.TestCase):
+    def test_dlatch_copies_the_nibble_intact_while_enabled(self):
+        spec = oracle.make_dlatch()
+        for d, e in itertools.product(range(16), repeat=2):
+            for q in (0, 6, 15):
+                self.assertEqual(oracle.next_state(spec, q, (d, e)), q if e == 0 else d, (d, e, q))
+                self.assertEqual(oracle.output_of(spec, q, 0), q)
+
+    def test_dlatch_reads_d_and_e_of_the_same_snapshot(self):
+        spec = oracle.make_dlatch()
+        states = drive(spec, 2, [(7, 0), (9, 15), (4, 15), (11, 0), (13, 0), (5, 1)])
+        self.assertEqual(states, [2, 2, 9, 4, 4, 4, 5])
+
+    def test_bit_for_every_nibble_and_index(self):
+        for n, u in itertools.product(range(4), range(16)):
+            spec = oracle.make_bit(n)
+            want = 15 if format(u, "04b")[3 - n] == "1" else 0
+            for old in (0, 15):
+                self.assertEqual(oracle.next_state(spec, old, (u,)), want, (n, u))
+        self.assertIn("`Bit(3)` es veraz si y solo si `u0 ≥ 8`", spec_text("01-semantica.md"))
+        for u in range(16):
+            self.assertEqual(oracle.next_state(oracle.make_bit(3), 0, (u,)) > 0, u >= 8)
+
+    def test_input_counts_and_outputs_of_the_new_kinds(self):
+        counts = {oracle.make_edge(RISING): 1, oracle.make_pulse(2): 1, oracle.make_counter(3, CLAMP): 3,
+                  oracle.make_random(): 1, oracle.make_dlatch(): 2, oracle.make_bit(0): 1}
+        for spec, count in counts.items():
+            self.assertEqual(oracle.input_count(spec), count, spec)
+            self.assertTrue(oracle.has_output(spec), spec)
+
+
+class ValidateV2Tests(unittest.TestCase):
+    def check(self, cases, limits=None):
+        limits = limits or oracle.Limits()
+        for spec, seed, want in cases:
+            self.assertEqual(oracle.validate(spec, seed, limits), want, (spec, seed))
+
+    def test_edge(self):
+        self.check([(oracle.make_edge(BOTH), 15, Status.Ok), (oracle.make_edge(RISING), 0, Status.Ok),
+                    (oracle.Spec(Kind.EDGE, 3, 0, 0), 0, Status.BadSpec),
+                    (oracle.Spec(Kind.EDGE, 0, 1, 0), 0, Status.BadSpec),
+                    (oracle.Spec(Kind.EDGE, 0, 0, 1), 0, Status.BadSpec),
+                    (oracle.make_edge(RISING), 1, Status.BadSpec), (oracle.make_edge(RISING), 14, Status.BadSpec)])
+
+    def test_pulse_and_the_order_badspec_limit_seed(self):
+        self.check([(oracle.make_pulse(1), 1, Status.Ok), (oracle.make_pulse(4096), 4096, Status.Ok),
+                    (oracle.make_pulse(0), 0, Status.BadSpec),
+                    (oracle.make_pulse(4097), 0, Status.LimitExceeded),
+                    (oracle.make_pulse(65535), 0, Status.LimitExceeded),
+                    (oracle.make_pulse(5), 6, Status.BadSpec),
+                    (oracle.Spec(Kind.PULSE, 3, 1, 0), 0, Status.BadSpec),
+                    (oracle.Spec(Kind.PULSE, 3, 0, 2), 0, Status.BadSpec),
+                    # BadSpec of the parameters before the cap, the cap before the seed (01 section 7).
+                    (oracle.make_pulse(0), 9, Status.BadSpec),
+                    (oracle.Spec(Kind.PULSE, 5000, 1, 0), 0, Status.BadSpec),
+                    (oracle.make_pulse(5000), 6000, Status.LimitExceeded)])
+        small = oracle.Limits(max_pulse=10)
+        self.check([(oracle.make_pulse(10), 10, Status.Ok), (oracle.make_pulse(11), 0, Status.LimitExceeded),
+                    (oracle.make_pulse(11), 12, Status.LimitExceeded)], small)
+
+    def test_counter(self):
+        self.check([(oracle.make_counter(1, CLAMP), 1, Status.Ok), (oracle.make_counter(15, WRAP), 15, Status.Ok),
+                    (oracle.make_counter(0, CLAMP), 0, Status.BadSpec),
+                    (oracle.make_counter(16, CLAMP), 0, Status.BadSpec),
+                    (oracle.make_counter(4096, CLAMP), 0, Status.BadSpec),
+                    (oracle.Spec(Kind.COUNTER, 3, 2, 0), 0, Status.BadSpec),
+                    (oracle.Spec(Kind.COUNTER, 3, 0, 1), 0, Status.BadSpec),
+                    (oracle.make_counter(3, WRAP), 4, Status.BadSpec)])
+
+    def test_random_dlatch_and_bit(self):
+        self.check([(oracle.make_random(), 0, Status.Ok), (oracle.make_random(), 65535, Status.Ok),
+                    (oracle.make_random(), 65536, Status.BadSpec),
+                    (oracle.Spec(Kind.RANDOM, 1, 0, 0), 0, Status.BadSpec),
+                    (oracle.Spec(Kind.RANDOM, 0, 0, 1), 0, Status.BadSpec),
+                    (oracle.make_dlatch(), 15, Status.Ok), (oracle.make_dlatch(), 16, Status.BadSpec),
+                    (oracle.Spec(Kind.DLATCH, 0, 1, 0), 0, Status.BadSpec),
+                    (oracle.make_bit(3), 15, Status.Ok), (oracle.make_bit(4), 0, Status.BadSpec),
+                    (oracle.make_bit(0), 7, Status.BadSpec), (oracle.Spec(Kind.BIT, 1, 1, 0), 0, Status.BadSpec)])
+
+    def test_edits_apply_validate_to_the_new_kinds(self):
+        sim = oracle.Simulator()
+        for spec, seed, want in ((oracle.make_pulse(4097), 0, Status.LimitExceeded),
+                                 (oracle.make_counter(0, WRAP), 0, Status.BadSpec),
+                                 (oracle.make_edge(RISING), 7, Status.BadSpec)):
+            batch = sim.new_batch()
+            batch.add(spec, seed)
+            self.assertEqual(sim.apply(batch), want)
+            self.assertEqual(sim.next_id, 1)
+        sim = sim_with((oracle.make_edge(BOTH), 0))
+        batch = sim.new_batch()
+        batch.replace(1, oracle.make_bit(5), 0)
+        self.assertEqual(sim.apply(batch), Status.BadSpec)
+
+
+# ---------------------------------------------------------------- formatVersion 2 (02 sections 6.3, 6.5)
+
+V2_STATE_SIZES = (2, 3, 3, 8, 1, 1)  # Edge, Pulse, Counter, Random, DLatch, Bit (02 section 6.1)
+
+
+def small_v2_sim():
+    """Every new kind once and no wires: ids 1..6 in V2_STATE_SIZES order."""
+    sim = sim_with((oracle.make_edge(BOTH), 15), (oracle.make_pulse(300), 280),
+                   (oracle.make_counter(5, WRAP), 4), (oracle.make_random(), 9),
+                   (oracle.make_dlatch(), 9), (oracle.make_bit(2), 15))
+    sim.host_step_micros = 100000
+    sim.step([])
+    return sim
+
+
+def small_v2_offsets():
+    """Offset of each component record in the small v2 blob."""
+    offsets, at = [], 32
+    for size in V2_STATE_SIZES:
+        offsets.append(at)
+        at += 11 + size
+    return offsets
+
+
+def with_version(body, fmt):
+    return body[:4] + oracle.u16(fmt) + body[6:]
+
+
+class FormatV2Tests(unittest.TestCase):
+    def test_v1_fixtures_still_decode_and_reencode_byte_identical(self):
+        for name in ("lat_not.slgc", "all_kinds.slgc"):
+            blob = golden_bytes(name)
+            self.assertEqual(blob[4:8], oracle.u16(1) + oracle.u16(1), name)
+            status, sim = oracle.decode(blob)
+            self.assertEqual(status, Status.Ok, name)
+            self.assertEqual(sim.encode(), blob, name)
+
+    def test_encode_writes_the_lowest_version_that_represents_the_netlist(self):
+        sim = sim_of(golden_text("lat_not.lnet"), step_micros=100000)
+        v1 = sim.encode()
+        batch = sim.new_batch()
+        batch.add_with_id(4, oracle.make_pulse(2), 0)
+        batch.connect((1, oracle.OUT), (4, 0))
+        self.assertEqual(sim.apply(batch), Status.Ok)
+        v2 = sim.encode()
+        self.assertEqual(v2[4:8], oracle.u16(2) + oracle.u16(1))
+        status, again = oracle.decode(v2)
+        self.assertEqual(status, Status.Ok)
+        self.assertEqual(again.encode(), v2)
+        batch = sim.new_batch()
+        batch.remove(4)
+        self.assertEqual(sim.apply(batch), Status.Ok)
+        back = sim.encode()
+        self.assertEqual(back[4:8], oracle.u16(1) + oracle.u16(1))
+        self.assertEqual(back[:20], v1[:20])
+        self.assertEqual(int.from_bytes(back[20:24], "little"), 5)
+
+    def test_state_bytes_of_each_new_kind(self):
+        blob = small_v2_sim().encode()
+        self.assertEqual(blob[4:8], bytes([2, 0, 1, 0]))
+        self.assertEqual(len(blob), 32 + sum(11 + n for n in V2_STATE_SIZES) + 8)
+        offsets = small_v2_offsets()
+        records = [blob[at:at + 11 + size] for at, size in zip(offsets, V2_STATE_SIZES)]
+        self.assertEqual(records[0], bytes.fromhex("01000000 0A 0200 0000 0000 00 00"))
+        self.assertEqual(records[1], bytes.fromhex("02000000 0B 2C01 0000 0000 1701 00"))
+        self.assertEqual(records[2], bytes.fromhex("03000000 0C 0500 0100 0000 04 00 00"))
+        self.assertEqual(records[3][:11], bytes.fromhex("04000000 0D 0000 0000 0000"))
+        self.assertEqual(records[3][11:], oracle.u64(splitmix_reference(4 * 65536 + 9)))
+        self.assertEqual(records[4], bytes.fromhex("05000000 0E 0000 0000 0000 09"))
+        self.assertEqual(records[5], bytes.fromhex("06000000 0F 0200 0000 0000 00"))
+
+    def test_v1_blob_with_a_new_kind_is_corrupt(self):
+        body = small_v2_sim().encode()[:-8]
+        self.assertEqual(oracle.decode(tail_fixed(body))[0], Status.Ok)
+        self.assertEqual(oracle.decode(tail_fixed(with_version(body, 1)))[0], Status.FormatCorrupt)
+        base = golden_bytes("lat_not.slgc")[:-8]
+        for kind in range(10, 16):
+            self.assertEqual(oracle.decode(tail_fixed(base[:36] + bytes([kind]) + base[37:]))[0],
+                             Status.FormatCorrupt, kind)
+        # The kind check comes before the parameters: a v1 Pulse over maxPulse is corrupt, a v2 one over its cap.
+        pulse = sim_with((oracle.make_pulse(3), 0)).encode()[:-8]
+        over = pulse[:32 + 5] + oracle.u16(5000) + pulse[32 + 7:]
+        self.assertEqual(oracle.decode(tail_fixed(over))[0], Status.LimitExceeded)
+        self.assertEqual(oracle.decode(tail_fixed(with_version(over, 1)))[0], Status.FormatCorrupt)
+
+    def test_v2_blob_without_a_new_kind_is_corrupt(self):
+        base = golden_bytes("lat_not.slgc")[:-8]
+        self.assertEqual(oracle.decode(tail_fixed(with_version(base, 2)))[0], Status.FormatCorrupt)
+        empty = oracle.Simulator().encode()[:-8]
+        self.assertEqual(oracle.decode(tail_fixed(empty))[0], Status.Ok)
+        self.assertEqual(oracle.decode(tail_fixed(with_version(empty, 2)))[0], Status.FormatCorrupt)
+        all_kinds = golden_bytes("all_kinds.slgc")[:-8]
+        self.assertEqual(oracle.decode(tail_fixed(with_version(all_kinds, 2)))[0], Status.FormatCorrupt)
+        # A parameter over its cap is judged when its record is read, before the "no v2 kind" check ...
+        big = with_version(base_with_delay(256), 2)
+        self.assertEqual(oracle.decode(tail_fixed(big))[0], Status.LimitExceeded)
+        # ... and the whole-netlist limits only at the end, after it.
+        delay = sim_with((oracle.make_delay(3), 0)).encode()[:-8]
+        tight = oracle.Limits(max_delay_cells=2)
+        self.assertEqual(oracle.decode(tail_fixed(delay), tight)[0], Status.LimitExceeded)
+        self.assertEqual(oracle.decode(tail_fixed(with_version(delay, 2)), tight)[0], Status.FormatCorrupt)
+
+    def test_unknown_kind_16_in_v2_and_versions_out_of_range(self):
+        body = small_v2_sim().encode()[:-8]
+        at = small_v2_offsets()[5] + 4
+        self.assertEqual(body[at], 15)
+        self.assertEqual(oracle.decode(tail_fixed(body[:at] + b"\x10" + body[at + 1:]))[0], Status.FormatCorrupt)
+        self.assertEqual(oracle.decode(tail_fixed(with_version(body, 3)))[0], Status.FormatTooNew)
+        self.assertEqual(oracle.decode(tail_fixed(body[:6] + oracle.u16(2) + body[8:]))[0], Status.FormatTooNew)
+        self.assertEqual(oracle.decode(tail_fixed(with_version(body, 0)))[0], Status.FormatCorrupt)
+
+    def test_state_domain_violations_with_recomputed_tail(self):
+        body = small_v2_sim().encode()[:-8]
+        self.assertEqual(oracle.decode(tail_fixed(body))[0], Status.Ok)
+        edge, pulse, counter, rand, dlatch, bit = (at + 11 for at in small_v2_offsets())
+
+        def patch(at, data):
+            return body[:at] + data + body[at + len(data):]
+
+        corrupt = {
+            "Edge p 3": patch(edge + 1, b"\x03"),
+            "Edge q 7": patch(edge, b"\x07"),
+            "Pulse c = n + 1": patch(pulse, oracle.u16(301)),
+            "Pulse c 0xFFFF": patch(pulse, oracle.u16(0xFFFF)),
+            "Pulse p 2": patch(pulse + 2, b"\x02"),
+            "Counter c > M": patch(counter, b"\x06"),
+            "Counter a 2": patch(counter + 1, b"\x02"),
+            "Counter b 2": patch(counter + 2, b"\x02"),
+            "DLatch 16": patch(dlatch, b"\x10"),
+            "Bit 7": patch(bit, b"\x07"),
+            "Bit 1": patch(bit, b"\x01"),
+        }
+        for name, mutated in corrupt.items():
+            self.assertEqual(oracle.decode(tail_fixed(mutated))[0], Status.FormatCorrupt, name)
+        legal = {
+            "Edge p 2 q 15": patch(edge, b"\x0f\x02"),
+            "Pulse c = n": patch(pulse, oracle.u16(300)),
+            "Counter c = M a 0 b 1": patch(counter, b"\x05\x00\x01"),
+            "Random all ones": patch(rand, b"\xff" * 8),
+            "Random zero": patch(rand, bytes(8)),
+            "DLatch 15": patch(dlatch, b"\x0f"),
+        }
+        for name, mutated in legal.items():
+            status, sim = oracle.decode(tail_fixed(mutated))
+            self.assertEqual(status, Status.Ok, name)
+            self.assertEqual(sim.encode(), tail_fixed(mutated), name)
+
+    def test_parameter_violations_in_the_blob(self):
+        body = small_v2_sim().encode()[:-8]
+        offsets = small_v2_offsets()
+
+        def param(index, slot, value):
+            at = offsets[index] + 5 + 2 * slot
+            return body[:at] + oracle.u16(value) + body[at + 2:]
+
+        corrupt = {"Edge m 3": param(0, 0, 3), "Edge p1": param(0, 1, 1), "Pulse n 0": param(1, 0, 0),
+                   "Pulse p2": param(1, 2, 1), "Counter M 0": param(2, 0, 0), "Counter M 16": param(2, 0, 16),
+                   "Counter w 2": param(2, 1, 2), "Random p0": param(3, 0, 1), "DLatch p1": param(4, 1, 1),
+                   "Bit n 4": param(5, 0, 4)}
+        for name, mutated in corrupt.items():
+            self.assertEqual(oracle.decode(tail_fixed(mutated))[0], Status.FormatCorrupt, name)
+        self.assertEqual(oracle.decode(tail_fixed(param(1, 0, 4097)))[0], Status.LimitExceeded)
+        self.assertEqual(oracle.decode(tail_fixed(body), oracle.Limits(max_pulse=299))[0], Status.LimitExceeded)
+        self.assertEqual(oracle.decode(tail_fixed(body), oracle.Limits(max_pulse=300))[0], Status.Ok)
+
+    def test_every_single_byte_substitution_and_truncation_of_a_v2_blob_is_rejected(self):
+        blob = small_v2_sim().encode()
+        self.assertEqual(len(blob), 124)
+        for pos in range(len(blob)):
+            for value in range(256):
+                if value != blob[pos]:
+                    mutated = blob[:pos] + bytes([value]) + blob[pos + 1:]
+                    self.assertNotEqual(oracle.decode(mutated)[0], Status.Ok, "byte %d -> %d" % (pos, value))
+        for length in range(len(blob)):
+            self.assertNotEqual(oracle.decode(blob[:length])[0], Status.Ok, "truncated to %d" % length)
+
+    def test_save_load_at_tick_k_replays_the_uninterrupted_run(self):
+        net = """lnet 1
+c 1 sensor
+c 2 sensor
+c 3 const v=15
+c 4 edge m=both
+c 5 pulse n=4
+c 6 counter n=6 m=wrap seed=2
+c 7 random seed=3
+c 8 random seed=3
+c 9 dlatch seed=5
+c 10 bit n=1
+c 11 actuator
+w 1.o 4.0
+w 4.o 5.0
+w 1.o 6.0
+w 2.o 6.1
+w 4.o 6.2
+w 3.o 7.0
+w 1.o 8.0
+w 1.o 9.0
+w 2.o 9.1
+w 8.o 10.0
+w 7.o 11.0
+w 6.o 11.0
+"""
+        rng = random.Random(2026120702)
+        frames = [[rng.choice((0, 0, 1, 9, 15)), rng.choice((0, 15, 4))] for _ in range(40)]
+        for k in (0, 1, 5, 13):
+            straight = sim_of(net, step_micros=100000)
+            for frame in frames[:k]:
+                straight.step(frame)
+            blob = straight.encode()
+            self.assertEqual(blob[4:6], oracle.u16(2))
+            status, loaded = oracle.decode(blob)
+            self.assertEqual(status, Status.Ok)
+            self.assertEqual(loaded.encode(), blob)
+            for frame in frames[k:]:
+                straight.step(frame)
+                loaded.step(frame)
+                self.assertEqual(loaded.state_hash(), straight.state_hash(), k)
+                self.assertEqual(loaded.commands(), straight.commands(), k)
+            self.assertEqual(loaded.encode(), straight.encode())
+
+    def test_every_state_field_of_the_new_kinds_changes_the_state_hash(self):
+        sim = small_v2_sim()
+        base = sim.state_hash()
+        self.assertEqual([sim.world.states[c] for c in (1, 2, 3, 5, 6)], [(0, 0), (279, 0), (4, 0, 0), 9, 0])
+        changes = {1: [(15, 0), (0, 1), (0, 2)], 2: [(278, 0), (279, 1), (279 + 256, 0)],
+                   3: [(3, 0, 0), (4, 1, 0), (4, 0, 1)],
+                   4: [sim.world.states[4] ^ 1, sim.world.states[4] ^ (1 << 63)], 5: [8], 6: [15]}
+        for cid, variants in changes.items():
+            for variant in variants:
+                original = sim.world.states[cid]
+                sim.world.states[cid] = variant
+                self.assertNotEqual(sim.state_hash(), base, (cid, variant))
+                sim.world.states[cid] = original
+        self.assertEqual(sim.state_hash(), base)
+
+
+class TextFormatV2Tests(unittest.TestCase):
+    def test_kind_tokens_keys_and_mode_names(self):
+        net = oracle.parse_lnet("lnet 1\nc 1 edge m=falling\nc 2 edge m=2\nc 3 edge\nc 4 pulse n=4 seed=2\n"
+                                "c 5 counter n=3 m=wrap seed=1\nc 6 counter n=7\nc 7 counter n=2 m=CLAMP\n"
+                                "c 8 random seed=65535\nc 9 random\nc 10 dlatch seed=9\nc 11 bit n=3 seed=15\n"
+                                "c 12 edge m=Both seed=15\n")
+        specs = {cid: (spec, seed) for cid, spec, seed in net.components}
+        self.assertEqual(specs[1], (oracle.make_edge(FALLING), 0))
+        self.assertEqual(specs[2], (oracle.make_edge(BOTH), 0))
+        self.assertEqual(specs[3], (oracle.make_edge(RISING), 0))
+        self.assertEqual(specs[4], (oracle.make_pulse(4), 2))
+        self.assertEqual(specs[5], (oracle.make_counter(3, WRAP), 1))
+        self.assertEqual(specs[6], (oracle.make_counter(7, CLAMP), 0))
+        self.assertEqual(specs[7], (oracle.make_counter(2, CLAMP), 0))
+        self.assertEqual(specs[8], (oracle.make_random(), 65535))
+        self.assertEqual(specs[9], (oracle.make_random(), 0))
+        self.assertEqual(specs[10], (oracle.make_dlatch(), 9))
+        self.assertEqual(specs[11], (oracle.make_bit(3), 15))
+        self.assertEqual(specs[12], (oracle.make_edge(BOTH), 15))
+
+    def test_keys_that_do_not_exist_in_the_kind_and_bad_values_are_rejected(self):
+        for line in ("c 1 edge n=1", "c 1 random m=1", "c 1 random n=1", "c 1 dlatch n=1", "c 1 dlatch m=1",
+                     "c 1 bit m=1", "c 1 pulse m=1", "c 1 counter v=1", "c 1 edge m=up",
+                     "c 1 counter n=3 m=sideways", "c 1 pulse n=x", "c 1 edge m=rising m=both",
+                     "c 1 random seed=65536", "c 1 pulse n=0", "c 1 counter", "c 1 bit n=4",
+                     "c 1 edge seed=1", "c 1 dlatch seed=16"):
+            with self.assertRaises(oracle.OracleError, msg=line):
+                sim_of("lnet 1\n" + line + "\n")
+
+    def test_state_notation_of_03_section_4(self):
+        text = spec_text("03-pruebas.md")
+        for quote in ("`Toggle` y `Edge` como `q/p`", "el `Edge` recién creado, `0/2`", "`Pulse` como `c/p` (`3/1`)",
+                      "`Counter` como `c/a/b` (`2/1/0`)", "`Random` como su `s` de 64 bits en decimal"):
+            self.assertIn(quote, text)
+        st = oracle.state_text
+        self.assertEqual(st(oracle.make_edge(RISING), (0, 2)), "0/2")
+        self.assertEqual(st(oracle.make_pulse(3), (3, 1)), "3/1")
+        self.assertEqual(st(oracle.make_pulse(300), (295, 0)), "295/0")
+        self.assertEqual(st(oracle.make_counter(3, CLAMP), (2, 1, 0)), "2/1/0")
+        self.assertEqual(st(oracle.make_random(), 0), "0")
+        self.assertEqual(st(oracle.make_random(), 7), "7")
+        self.assertEqual(st(oracle.make_random(), 2 ** 64 - 1), "18446744073709551615")
+        self.assertEqual(st(oracle.make_dlatch(), 9), "9")
+        self.assertEqual(st(oracle.make_bit(1), 15), "15")
+        rows = trace_of("lnet 1\nc 1 edge\nc 2 pulse n=3 seed=3\nc 3 counter n=3 seed=2\nc 4 random\n"
+                        "c 5 dlatch seed=9\nc 6 bit n=0 seed=15\n", "lscn 1\nticks 1\n")
+        self.assertEqual(rows[0]["st"], [(1, "0/2"), (2, "3/1"), (3, "2/1/1"), (4, str(splitmix_reference(4 * 65536))),
+                                         (5, "9"), (6, "15")])
+        self.assertEqual(rows[1]["st"][:3], [(1, "0/0"), (2, "2/0"), (3, "2/0/0")])
+
+    def test_edits_on_the_new_kinds_in_a_scenario(self):
+        rows = trace_of("lnet 1\nc 1 const v=15\nc 2 random seed=4\nw 1.o 2.0\n",
+                        "lscn 1\nticks 4\ne 2 rep c 2 random seed=4\ne 3 add c 3 edge m=both\n"
+                        "e 3 add w 1.o 3.0\ne 4 del c 2\n")
+        first = str(splitmix_reference(2 * 65536 + 4))
+        self.assertEqual([dict(r["st"]).get(2) for r in rows][:3], [first, str((int(first) + 0x9E3779B97F4A7C15)
+                                                                              % 2 ** 64), first])
+        self.assertEqual(dict(rows[3]["st"])[3], "0/2")
+        self.assertEqual(rows[4]["st"], [(3, "0/1")])
+
+
+class V2GoldenTests(unittest.TestCase):
+    """G15..G21 and the extra v2_kinds, against the 03 section 4 table and hand derivations from 01."""
+
+    def golden_row_text(self, label):
+        for line in spec_text("03-pruebas.md").split("\n"):
+            if line.startswith("| " + label + " "):
+                return line
+        raise AssertionError("no row " + label)
+
+    def q_rows(self, rows, cid):
+        return [r["tau"] for r in rows if state_of(r, cid).split("/")[0] == "15"]
+
+    def test_g15_edge_modes(self):
+        row = self.golden_row_text("G15")
+        samples = [int(v) for v in re.search(r"`e = ([0-9,]+)` en las filas 0 a 12 \(`ticks 12`\)", row)
+                   .group(1).split(",")]
+        m = re.search(r"`Rising` en (\d+), (\d+) y (\d+); `Falling` en (\d+), (\d+) y (\d+); `Both` en todas esas",
+                      row)
+        rising = [int(m.group(i)) for i in (1, 2, 3)]
+        falling = [int(m.group(i)) for i in (4, 5, 6)]
+        rows = golden_trace("edge_modes")
+        self.assertEqual(len(rows), 13)
+        self.assertEqual([r["in"] for r in rows], [[(1, e)] for e in samples])
+        self.assertEqual(self.q_rows(rows, 2), rising)
+        self.assertEqual(self.q_rows(rows, 3), falling)
+        both = sorted(rising + falling)
+        self.assertEqual(self.q_rows(rows, 4), both)
+        # The echo of the Both pulse of row 12 would be row 13, past `ticks 12`.
+        self.assertEqual([r["tau"] for r in rows if dict(r["cmd"])[5] == 15], [t + 1 for t in both if t < 12])
+        self.assertIn(9, samples)
+
+    def test_g16_edge_first_tick(self):
+        self.assertIn("`Rising` y `Both` dan 15 en la fila 4 y `Falling` no", self.golden_row_text("G16"))
+        rows = golden_trace("edge_first_tick")
+        self.assertEqual(golden_text("edge_first_tick.lnet"), "lnet 1\nc 1 const v=15\nc 2 const v=0\n")
+        self.assertEqual(rows[1]["st"], [(cid, "0/2") for cid in range(3, 12)])
+        fired = {(r["tau"], cid) for r in rows for cid, v in r["st"] if v.startswith("15/")}
+        self.assertEqual(fired, {(4, 9), (4, 11)})
+        self.assertEqual([state_of(rows[4], c) for c in (9, 10, 11)], ["15/1", "0/1", "15/1"])
+        self.assertEqual([state_of(rows[5], c) for c in (9, 10, 11)], ["0/1", "0/1", "0/1"])
+        self.assertEqual([state_of(rows[2], c) for c in range(3, 12)], ["0/1"] * 3 + ["0/0"] * 6)
+        edits = [line for line in golden_text("edge_first_tick.lscn").split("\n") if line.startswith("e ")]
+        self.assertEqual([line.split()[1] for line in edits], ["1"] * 15 + ["3"] * 3)
+
+    def test_g17_pulse3(self):
+        rows = golden_trace("pulse3")
+        counts = [int(state_of(r, 2).split("/")[0]) for r in rows]
+        self.assertEqual(counts, [0, 0, 3, 2, 1, 0, 0, 0, 3, 2, 1, 0, 0, 0, 0, 0, 3, 2, 3, 2, 1, 0, 0])
+        inputs = [r["in"][0][1] for r in rows]
+        self.assertEqual(high_rows(inputs), [1, 7, 8, 9, 10, 11, 12, 15, 17])
+        high = [2, 3, 4, 8, 9, 10, 16, 17, 18, 19, 20]
+        self.assertEqual([r["tau"] for r in rows if dict(r["cmd"])[3] == 15], [t + 1 for t in high])
+
+    def test_g18_counter_modes(self):
+        rows = golden_trace("counter_modes")
+        clamp = [0, 0, 0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 1, 1]
+        wrap = [0, 0, 3, 3, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1]
+        self.assertEqual([int(state_of(r, 4).split("/")[0]) for r in rows], clamp)
+        self.assertEqual([int(state_of(r, 5).split("/")[0]) for r in rows], wrap)
+        self.assertEqual(state_of(rows[0], 4), "0/1/1")
+        self.assertEqual(state_of(rows[8], 4), "2/1/1")      # both pins rose together: cancelled
+        self.assertEqual(state_of(rows[19], 5), "0/1/0")     # up rose while reset was high: lost
+        self.assertEqual(state_of(rows[21], 5), "0/1/0")     # reset released with up high: no count
+        self.assertEqual(rows[20]["in"], [(1, 15), (2, 0), (3, 0)])
+
+    def test_g19_random_seq(self):
+        _, _, vector, _ = pinned_random_vector()
+        rows = golden_trace("random_seq")
+        self.assertEqual(len(rows), 17)
+        self.assertEqual([dict(r["cmd"])[4] for r in rows[1:17]], vector)
+        self.assertEqual({state_of(r, 3) for r in rows}, {str(splitmix_reference(3 * 65536))})
+        sixes = [int(state_of(r, 6)) for r in rows]
+        self.assertEqual(sixes[0], splitmix_reference(6 * 65536))
+        moved = [tau for tau in range(1, len(rows)) if sixes[tau] != sixes[tau - 1]]
+        truthy_rows = [r["tau"] for r in rows if r["in"][0][1] > 0]
+        self.assertEqual(moved, [t + 1 for t in truthy_rows if t < 16])
+        self.assertEqual(truthy_rows, [3, 4, 8, 9, 13])
+        self.assertEqual(sixes[16], (sixes[0] + 5 * 0x9E3779B97F4A7C15) % 2 ** 64)
+
+    def test_g20_dlatch_reg(self):
+        rows = golden_trace("dlatch_reg")
+        q = [0, 0, 5, 9, 4, 4, 4, 4, 3, 3, 3, 3]
+        self.assertEqual([int(state_of(r, 3)) for r in rows], q)
+        self.assertEqual([dict(r["cmd"])[4] for r in rows], [0] + q[:-1])
+        self.assertEqual(rows[7]["in"], [(1, 3), (2, 15)])
+        self.assertEqual(rows[8]["in"], [(1, 11), (2, 0)])
+
+    def test_g21_bit_split(self):
+        rows = golden_trace("bit_split")
+        self.assertEqual(len(rows), 17)
+        for tau in range(16):
+            self.assertEqual(rows[tau]["in"], [(1, tau)])
+            for n in range(4):
+                bit = format(tau, "04b")[3 - n]
+                self.assertEqual(state_of(rows[tau + 1], 2 + n), "15" if bit == "1" else "0", (tau, n))
+
+    def test_v2_kinds_trace(self):
+        rows = golden_trace("v2_kinds")
+        kinds = {spec.kind for _, spec, _ in oracle.parse_lnet(golden_text("v2_kinds.lnet")).components}
+        self.assertEqual(kinds, set(Kind))
+        scn = golden_text("v2_kinds.lscn")
+        for edit in ("e 3 rep c 13 random", "e 4 rep c 10 edge", "e 5 add c 19 bit", "e 5 add w 12.o 19.0",
+                     "e 6 del w 1.o 14.0", "e 7 del c 18", "e 10 add c 20 edge"):
+            self.assertIn(edit, scn)
+        initial = str(splitmix_reference(13 * 65536 + 7))
+        self.assertEqual(state_of(rows[0], 13), initial)
+        self.assertNotEqual(state_of(rows[2], 13), initial)
+        self.assertEqual(state_of(rows[3], 13), initial)                # rep c restarts the sequence
+        self.assertEqual([state_of(rows[t], 10) for t in (0, 1, 2, 3, 4, 5)],
+                         ["0/2", "0/0", "15/1", "0/1", "0/2", "0/1"])   # rep c returns p to 2
+        self.assertEqual(state_of(rows[12], 10), "15/0")                # now Both: the fall at tau 11
+        self.assertEqual([state_of(rows[t], 11) for t in (1, 2, 3, 5, 10, 14)],
+                         ["0/0", "300/1", "299/1", "300/1", "295/1", "300/1"])
+        self.assertEqual([state_of(rows[t], 12) for t in (0, 2, 3, 5, 7, 12)],
+                         ["3/1/1", "4/1/0", "3/1/1", "4/1/0", "3/1/1", "2/0/1"])
+        self.assertEqual(state_of(rows[3], 18), "2/1/0")
+        self.assertNotIn(18, dict(rows[7]["st"]))
+        self.assertEqual([state_of(rows[t], 14) for t in (2, 3, 4, 7)], ["0", "9", "0", "15"])
+        self.assertEqual([state_of(rows[t], 20) for t in (10, 11, 12, 13)], ["0/2", "0/0", "0/1", "15/0"])
+
+    def test_v2_kinds_blob(self):
+        blob = golden_bytes("v2_kinds.slgc")
+        self.assertEqual(blob[4:8], oracle.u16(2) + oracle.u16(1))
+        self.assertEqual(blob[8:12], oracle.u32(100000))
+        status, sim = oracle.decode(blob)
+        self.assertEqual(status, Status.Ok)
+        self.assertEqual(sim.encode(), blob)
+        self.assertEqual((sim.tick, sim.next_id, len(sim.world.specs)), (10, 21, 19))
+        self.assertEqual({s.kind for s in sim.world.specs.values()}, set(Kind))
+        states = sim.world.states
+        self.assertEqual(states[20], (0, 2))
+        self.assertEqual(states[11], (295, 1))
+        self.assertGreaterEqual(states[11][0], 256)
+        self.assertIn(bytes.fromhex("0B000000 0B 2C01 0000 0000 2701 01"), blob)
+        c, a, b = states[12]
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(states[13], splitmix_reference(13 * 65536 + 7))
+        self.assertEqual(oracle.hex16(sim.state_hash()), golden_trace("v2_kinds")[10]["h"])
+
+
 
 # ---------------------------------------------------------------- ficheros dorados
 
@@ -1368,8 +2194,11 @@ class GoldenFileTests(unittest.TestCase):
         expected = set()
         for name in self.NAMES:
             expected |= {name + ".lnet", name + ".lscn", name + ".ltrace"}
-        expected |= {"lat_not.slgc", "all_kinds.slgc", "burst3.lburst", "burst3_single.lburst",
-                     "pacer.lpacer", "README.md"}
+        expected |= {"lat_not.slgc", "all_kinds.slgc", "v2_kinds.slgc", "burst3.lburst",
+                     "burst3_single.lburst", "pacer.lpacer", "README.md"}
+        for name in ("edge_modes", "edge_first_tick", "pulse3", "counter_modes", "random_seq",
+                     "dlatch_reg", "bit_split", "v2_kinds"):
+            self.assertIn(name, self.NAMES)
         self.assertEqual(set(golden_files()), expected)
 
     def test_files_on_disk_equal_a_fresh_generation(self):
@@ -1455,6 +2284,16 @@ class CliTests(unittest.TestCase):
         oracle.run_scenario(sim, oracle.parse_lscn(golden_text("lat_not.lscn")), until=3)
         self.assertEqual(done.stdout, sim.encode())
         self.assertEqual(oracle.decode(done.stdout)[1].tick, 3)
+
+    def test_encode_and_decode_the_v2_blob(self):
+        done = self.run_cli("encode", self.golden_path("v2_kinds.lnet"), "--scn", self.golden_path("v2_kinds.lscn"),
+                            "--tick", "10", "--step-micros", "100000")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, golden_bytes("v2_kinds.slgc"))
+        info = self.run_cli("decode", self.golden_path("v2_kinds.slgc"))
+        self.assertEqual(info.returncode, 0)
+        self.assertIn("tick 10 nextId 21 hostStepMicros 100000 components 19", info.stdout.decode())
+        self.assertIn("reencode identical", info.stdout.decode())
 
     def test_selftest_and_errors(self):
         done = self.run_cli("selftest")

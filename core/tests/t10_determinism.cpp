@@ -121,8 +121,21 @@ SLG_PROPERTY(T10_determinism_and_hashes, 10, "same inputs same hashes; save/rest
         BlobComp& c = d.comps[ci];
         std::uint8_t& v = c.state[bj];
         switch (c.spec.kind) {
-          case Kind::Gate: case Kind::Latch: v = v == 0 ? 15 : 0; break;
+          case Kind::Gate: case Kind::Latch: case Kind::Bit: v = v == 0 ? 15 : 0; break;
           case Kind::Toggle: v = bj == 0 ? (v == 0 ? 15 : 0) : (v == 0 ? 1 : 0); break;
+          case Kind::Edge: v = bj == 0 ? (v == 0 ? 15 : 0) : u8((v + 1U) % 3U); break;
+          case Kind::Counter: v = bj == 0 ? u8((v + 1U) % (c.spec.p0 + 1U)) : (v == 0 ? 1 : 0); break;
+          case Kind::Pulse: {
+            if (bj == 2) {
+              v = v == 0 ? 1 : 0;
+            } else {
+              const unsigned left = (c.state[0] + 256U * c.state[1] + 1U) % (c.spec.p0 + 1U);
+              c.state[0] = u8(left & 0xFFU);
+              c.state[1] = u8(left >> 8);
+            }
+            break;
+          }
+          case Kind::Random: v = u8(v ^ (1U + rng.pick(255))); break;
           case Kind::Clock: {
             const unsigned phase = c.state[0] + 256U * c.state[1];
             const unsigned next = (phase + 1) % c.spec.p0;
@@ -169,6 +182,15 @@ SLG_PROPERTY(T10_determinism_and_hashes, 10, "same inputs same hashes; save/rest
     const Status s = e->loadBlob(bytesOf(all));
     SLG_CHECK_MSG(ctx, s == Status::Ok, cat("decode of all_kinds.slgc: ", statusName(s)));
     if (s == Status::Ok) SLG_CHECK_MSG(ctx, e->encode() == bytesOf(all), "encode(decode(all_kinds.slgc)) != the file");
+  }
+  // core v2: v2_kinds.slgc is a formatVersion 2 blob (02 section 6.5) and must round-trip as well, Random state included
+  const std::string v2 = goldenFile("v2_kinds.slgc");
+  if (!v2.empty()) {
+    auto e = factory.make(Limits{}, 0);
+    const Status s = e->loadBlob(bytesOf(v2));
+    SLG_CHECK_MSG(ctx, s == Status::Ok, cat("decode of v2_kinds.slgc: ", statusName(s)));
+    SLG_CHECK_MSG(ctx, v2.size() > 6 && v2[4] == 2 && v2[5] == 0, "v2_kinds.slgc must carry formatVersion 2");
+    if (s == Status::Ok) SLG_CHECK_MSG(ctx, e->encode() == bytesOf(v2), "encode(decode(v2_kinds.slgc)) != the file");
   }
 }
 

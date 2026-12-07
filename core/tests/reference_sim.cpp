@@ -13,8 +13,25 @@ const char* describe(const ApplyResult& r) noexcept { return statusName(r.status
 ReferenceSim::ReferenceSim(const Limits& lim, std::uint32_t hostStepMicros)
     : limits_(lim), hostStep_(hostStepMicros) {}
 
-std::vector<std::uint16_t> ReferenceSim::seedState(const Spec& s, unsigned seed) const {
+namespace {
+
+std::vector<std::uint16_t> wordsOf(std::uint64_t v) {
+  return {u16(v & 0xFFFFU), u16((v >> 16U) & 0xFFFFU), u16((v >> 32U) & 0xFFFFU), u16(v >> 48U)};
+}
+
+std::uint64_t valueOf(const std::vector<std::uint16_t>& w) {
+  return std::uint64_t{w[0]} | (std::uint64_t{w[1]} << 16U) | (std::uint64_t{w[2]} << 32U) | (std::uint64_t{w[3]} << 48U);
+}
+
+}  // namespace
+
+std::vector<std::uint16_t> ReferenceSim::seedState(const Spec& s, unsigned seed, ComponentId id) const {
   switch (s.kind) {
+    case Kind::Edge: return {u16(seed), 2};    // p = 2: no previous sample
+    case Kind::Pulse: return {u16(seed), 1};   // p = 1 as in the Toggle
+    case Kind::Counter: return {u16(seed), 1, 1};
+    case Kind::Random: return wordsOf(randomStart(id, seed));
+    case Kind::DLatch: case Kind::Bit: return {u16(seed)};
     case Kind::Const: case Kind::Sensor: return {};
     case Kind::Actuator: case Kind::Gate: case Kind::Compare: case Kind::Latch: return {u16(seed)};
     case Kind::Toggle: return {u16(seed), static_cast<std::uint16_t>(quirk_ == Quirk::ToggleStartsLow ? 0 : 1)};
@@ -104,6 +121,9 @@ unsigned ReferenceSim::outputOf(ComponentId id, const Comp& c, const SampleMap& 
     case Kind::Delay: return quirk_ == Quirk::DelayShort && c.st.size() > 1 ? c.st[1] : c.st[0];
     case Kind::Gate: case Kind::Compare: case Kind::Latch: case Kind::Toggle: return c.st[0];
     case Kind::Clock: return c.st[0] >= c.spec.p0 - c.spec.p1 ? 15U : 0U;
+    case Kind::Edge: case Kind::Counter: case Kind::DLatch: case Kind::Bit: return c.st[0];
+    case Kind::Pulse: return c.st[0] > 0 ? 15U : 0U;
+    case Kind::Random: return randomNibble(valueOf(c.st));
     case Kind::Actuator: return 0;
   }
   return 0;
@@ -182,6 +202,36 @@ std::vector<std::uint16_t> ReferenceSim::nextState(ComponentId id, const Comp& c
       return {static_cast<std::uint16_t>(r ? 15 - c.st[0] : c.st[0]), static_cast<std::uint16_t>(t ? 1 : 0)};
     }
     case Kind::Clock: return {u16((c.st[0] + 1U) % c.spec.p0)};
+    case Kind::Edge: {
+      const unsigned v = truthy(u[0]) ? 1U : 0U;
+      bool r = false;
+      if (c.st[1] != 2) {
+        if (c.spec.p0 == 0) r = v == 1 && c.st[1] == 0;
+        else if (c.spec.p0 == 1) r = v == 0 && c.st[1] == 1;
+        else r = v != c.st[1];
+      }
+      return {static_cast<std::uint16_t>(r ? 15 : 0), u16(v)};
+    }
+    case Kind::Pulse: {
+      const bool t = truthy(u[0]);
+      const bool r = t && c.st[1] == 0;
+      return {u16(r ? c.spec.p0 : (c.st[0] > 0 ? c.st[0] - 1U : 0U)), static_cast<std::uint16_t>(t ? 1 : 0)};
+    }
+    case Kind::Counter: {
+      const bool up = truthy(u[0]);
+      const bool down = truthy(u[1]);
+      const bool su = up && c.st[1] == 0;
+      const bool ba = down && c.st[2] == 0;
+      const int m = c.spec.p0;
+      int x = static_cast<int>(c.st[0]) + (su ? 1 : 0) - (ba ? 1 : 0);
+      if (c.spec.p1 == 0) x = std::min(m, std::max(0, x));
+      else x = (x + m + 1) % (m + 1);
+      if (truthy(u[2])) x = 0;
+      return {u16(static_cast<unsigned>(x)), static_cast<std::uint16_t>(up ? 1 : 0), static_cast<std::uint16_t>(down ? 1 : 0)};
+    }
+    case Kind::Random: return truthy(u[0]) ? wordsOf(valueOf(c.st) + kRandomGamma) : c.st;
+    case Kind::DLatch: return {truthy(u[1]) ? u16(u[0]) : c.st[0]};
+    case Kind::Bit: return {static_cast<std::uint16_t>(((u[0] >> c.spec.p0) & 1U) != 0 ? 15 : 0)};
   }
   return {};
 }
@@ -263,6 +313,11 @@ BlobData ReferenceSim::toBlobData() const {
     b.spec = c.spec;
     if (c.spec.kind == Kind::Clock) {
       b.state = {u8(c.st[0] & 0xFFU), u8(c.st[0] >> 8)};
+    } else if (c.spec.kind == Kind::Pulse) {
+      b.state = {u8(c.st[0] & 0xFFU), u8(c.st[0] >> 8), u8(c.st[1])};
+    } else if (c.spec.kind == Kind::Random) {
+      const std::uint64_t v = valueOf(c.st);
+      for (unsigned k = 0; k < 8; ++k) b.state.push_back(u8(v >> (8U * k)));
     } else {
       for (std::uint16_t v : c.st) b.state.push_back(u8(v));
     }
@@ -286,8 +341,17 @@ bool ReferenceSim::load(const BlobData& d) {
     if (!kindInRange(b.spec.kind) || b.state.size() != stateSize(b.spec)) return false;
     Comp c;
     c.spec = b.spec;
-    if (b.spec.kind == Kind::Clock) c.st = {u16(b.state[0] | (static_cast<unsigned>(b.state[1]) << 8))};
-    else for (std::uint8_t v : b.state) c.st.push_back(v);
+    if (b.spec.kind == Kind::Clock) {
+      c.st = {u16(b.state[0] | (static_cast<unsigned>(b.state[1]) << 8))};
+    } else if (b.spec.kind == Kind::Pulse) {
+      c.st = {u16(b.state[0] | (static_cast<unsigned>(b.state[1]) << 8)), b.state[2]};
+    } else if (b.spec.kind == Kind::Random) {
+      std::uint64_t v = 0;
+      for (unsigned k = 0; k < 8; ++k) v |= std::uint64_t{b.state[k]} << (8U * k);
+      c.st = wordsOf(v);
+    } else {
+      for (std::uint8_t v : b.state) c.st.push_back(v);
+    }
     comps[b.id] = std::move(c);
   }
   comps_ = std::move(comps);
@@ -399,7 +463,7 @@ ApplyResult ReferenceSim::applyWithBase(const std::vector<EditOp>& ops, std::uin
         if (sc != Status::Ok) return fail(sc);
         Comp c;
         c.spec = op.spec;
-        c.st = seedState(op.spec, op.seed);
+        c.st = seedState(op.spec, op.seed, id);
         w.comps[id] = std::move(c);
         w.nextId = std::max(w.nextId, id + 1U);
         break;
@@ -424,7 +488,7 @@ ApplyResult ReferenceSim::applyWithBase(const std::vector<EditOp>& ops, std::uin
           if (x.b.component == op.id && !pinValid(op.spec, x.b.index)) return fail(Status::BadPin);
         }
         it->second.spec = op.spec;
-        it->second.st = seedState(op.spec, op.seed);
+        it->second.st = seedState(op.spec, op.seed, op.id);
         break;
       }
       case EditKind::Connect: {
@@ -493,6 +557,12 @@ bool stateValid(const Spec& s, const std::vector<std::uint8_t>& st) {
       }
       return true;
     }
+    case Kind::Edge: return st.size() == 2 && (st[0] == 0 || st[0] == 15) && st[1] <= 2;
+    case Kind::Pulse: return st.size() == 3 && static_cast<unsigned>(st[0] | (st[1] << 8)) <= s.p0 && st[2] <= 1;
+    case Kind::Counter: return st.size() == 3 && st[0] <= s.p0 && st[1] <= 1 && st[2] <= 1;
+    case Kind::Random: return st.size() == 8;   // every 64-bit s is a state
+    case Kind::DLatch: return st.size() == 1 && st[0] <= 15;
+    case Kind::Bit: return st.size() == 1 && (st[0] == 0 || st[0] == 15);
   }
   return false;
 }
@@ -509,7 +579,7 @@ DecodeResult refDecode(const std::uint8_t* data, std::size_t n, const Limits& li
   if (n < 8) return dfail(Status::FormatCorrupt);
   const std::uint16_t fmt = readU16(data + 4);
   const std::uint16_t sem = readU16(data + 6);
-  if (fmt > 1 || sem > 1) return dfail(Status::FormatTooNew);
+  if (fmt > 2 || sem > 1) return dfail(Status::FormatTooNew);
   if (fmt == 0 || sem == 0) return dfail(Status::FormatCorrupt);
   if (n < kBlobHeaderBytes + kBlobTailBytes) return dfail(Status::FormatCorrupt);
   if (readU64(data + n - kBlobTailBytes) != fnv1a64(data, n - kBlobTailBytes)) return dfail(Status::FormatCorrupt);
@@ -544,7 +614,8 @@ DecodeResult refDecode(const std::uint8_t* data, std::size_t n, const Limits& li
     pos += kBlobRecordBytes;
     if (c.id <= prev || c.id == 0xFFFFFFFFU) return dfail(Status::FormatCorrupt);
     prev = c.id;
-    if (!kindInRange(c.spec.kind)) return dfail(Status::FormatCorrupt);
+    // A kind the version lacks is as unknown as a code out of the catalog (v1: 1..9; v2: 1..15).
+    if (!kindInRange(c.spec.kind) || (fmt == 1 && isCoreV2(c.spec.kind))) return dfail(Status::FormatCorrupt);
     const Status params = checkParams(c.spec, lim);
     if (params == Status::LimitExceeded) return dfail(Status::LimitExceeded);
     if (params != Status::Ok) return dfail(Status::FormatCorrupt);
@@ -555,6 +626,10 @@ DecodeResult refDecode(const std::uint8_t* data, std::size_t n, const Limits& li
     if (!stateValid(c.spec, c.state)) return dfail(Status::FormatCorrupt);
     if (c.spec.kind == Kind::Delay) cells += c.spec.p0;
     d.comps.push_back(std::move(c));
+  }
+  // v2 is only written for a netlist that needs it (02 section 6.5): a v2 blob without a core v2 kind is corrupt.
+  if (fmt == 2 && std::none_of(d.comps.begin(), d.comps.end(), [](const BlobComp& c) { return isCoreV2(c.spec.kind); })) {
+    return dfail(Status::FormatCorrupt);
   }
   if (d.nextId == 0 || d.nextId <= prev) return dfail(Status::FormatCorrupt);
 

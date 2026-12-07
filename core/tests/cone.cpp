@@ -15,7 +15,7 @@ unsigned weightOf(const Spec& s) noexcept {
 bool analyzeCone(const Model& m, ConeInfo& out) {
   ConeInfo ci;
   for (const CompDef& c : m.comps) {
-    if (c.spec.kind == Kind::Latch || c.spec.kind == Kind::Toggle || c.spec.kind == Kind::Clock) return false;
+    if (holdsMemory(c.spec.kind)) return false;
   }
   ci.nets = analyzeNets(m);
   std::map<ComponentId, std::vector<ComponentId>> readersOf;
@@ -85,6 +85,7 @@ std::map<ComponentId, std::vector<std::uint8_t>> fixedPoint(const Model& m, cons
       }
       case Kind::Compare: st = {u8(s.p0 == 0 ? (u[1] <= u[0] ? u[0] : 0U) : (u[0] > u[1] ? u[0] - u[1] : 0U))}; break;
       case Kind::Delay: st.assign(s.p0, u8(u[0])); break;
+      case Kind::Bit: st = {static_cast<std::uint8_t>(((u[0] >> s.p0) & 1U) != 0 ? 15 : 0)}; break;
       default: break;
     }
     out[id] = st.empty() ? 0U : st[0];

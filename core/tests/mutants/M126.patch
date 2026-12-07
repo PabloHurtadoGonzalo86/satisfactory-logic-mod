@@ -1,0 +1,13 @@
+# kills: T10, T12
+# M126: encode escribe formatVersion 1 aunque la netlist tenga kinds de 10 a 15
+--- a/core/src/simulator_codec.cpp
++++ b/core/src/simulator_codec.cpp
+@@ -22,7 +22,7 @@
+ 
+ std::uint16_t lowestFormatVersion(std::span<const std::pair<ComponentId, Spec>> comps) noexcept {
+   for (const auto& entry : comps) {
+-    if (internal::isCoreV2Kind(entry.second.kind)) return kFormatVersion;
++    if (internal::isCoreV2Kind(entry.second.kind)) return kOldestFormatVersion;
+   }
+   return kOldestFormatVersion;
+ }

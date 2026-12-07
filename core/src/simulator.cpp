@@ -13,6 +13,16 @@ inline unsigned loadU16(const std::uint8_t* p) noexcept {
   return static_cast<unsigned>(p[0]) | (static_cast<unsigned>(p[1]) << 8);
 }
 
+inline std::uint64_t loadU64(const std::uint8_t* p) noexcept {
+  std::uint64_t v = 0;
+  for (unsigned k = 0; k < 8; ++k) v |= static_cast<std::uint64_t>(p[k]) << (8 * k);
+  return v;
+}
+
+inline void storeU64(std::uint8_t* p, std::uint64_t v) noexcept {
+  for (unsigned k = 0; k < 8; ++k) p[k] = static_cast<std::uint8_t>((v >> (8 * k)) & 0xFFu);
+}
+
 inline void storeU16(std::uint8_t* p, unsigned v) noexcept {
   p[0] = static_cast<std::uint8_t>(v & 0xFFu);
   p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
@@ -50,11 +60,18 @@ void Simulator::rebuildPlan() {
         slot.invert = static_cast<std::uint8_t>(spec.p1);
         break;
       case Kind::Compare:
+      case Kind::Edge:
         slot.mode = static_cast<std::uint8_t>(spec.p0);
         break;
       case Kind::Const:
       case Kind::Delay:
+      case Kind::Pulse:
+      case Kind::Bit:
         slot.p0 = spec.p0;
+        break;
+      case Kind::Counter:
+        slot.p0 = spec.p0;
+        slot.mode = static_cast<std::uint8_t>(spec.p1);
         break;
       case Kind::Clock:
         slot.p0 = spec.p0;
@@ -70,6 +87,8 @@ void Simulator::rebuildPlan() {
         break;
       case Kind::Latch:
       case Kind::Toggle:
+      case Kind::Random:
+      case Kind::DLatch:
         break;
     }
     slot.stateOffset = offset;
@@ -118,7 +137,7 @@ Status Simulator::apply(const EditBatch& batch) {
                 newState.begin() + static_cast<std::ptrdiff_t>(at));
     } else {
       const std::uint16_t seed = isFresh ? fresh[freshAt].seed : restSeed(spec);
-      internal::writeInitialState(spec, seed, std::span<std::uint8_t>(newState).subspan(at, size));
+      internal::writeInitialState(spec, id, seed, std::span<std::uint8_t>(newState).subspan(at, size));
     }
   }
 
@@ -166,12 +185,22 @@ Status Simulator::step(std::span<const Signal> samples) {
       case Kind::Compare:
       case Kind::Latch:
       case Kind::Toggle:
+      case Kind::Edge:
+      case Kind::Counter:
+      case Kind::DLatch:
+      case Kind::Bit:
         out = cur[slot.stateOffset];
         break;
       case Kind::Clock:
         out = static_cast<int>(loadU16(cur + slot.stateOffset)) >= static_cast<int>(slot.p0) - static_cast<int>(slot.p1)
                   ? Signal{15}
                   : Signal{0};
+        break;
+      case Kind::Pulse:
+        out = loadU16(cur + slot.stateOffset) > 0 ? Signal{15} : Signal{0};
+        break;
+      case Kind::Random:
+        out = internal::randomOutput(loadU64(cur + slot.stateOffset));
         break;
     }
     Signal& net = nets[pinNet[slot.pinFirst + slot.inputs]];
@@ -226,6 +255,70 @@ Status Simulator::step(std::span<const Signal> samples) {
           result = a > b ? a - b : 0;
         }
         nxt[at] = static_cast<std::uint8_t>(result);
+        break;
+      }
+      // Core v2 (01 section 3.1). The p bytes of Edge, Pulse and Counter record the input truth of the step before.
+      case Kind::Edge: {
+        const unsigned high = nets[pinNet[pins]] > 0 ? 1u : 0u;
+        const unsigned prev = cur[at + 1];
+        bool edge = false;
+        if (prev != 2) {  // 2: no previous sample yet, so no edge in any mode
+          switch (static_cast<EdgeMode>(slot.mode)) {
+            case EdgeMode::Rising:
+              edge = high == 1 && prev == 0;
+              break;
+            case EdgeMode::Falling:
+              edge = high == 0 && prev == 1;
+              break;
+            case EdgeMode::Both:
+              edge = high != prev;
+              break;
+          }
+        }
+        nxt[at] = edge ? std::uint8_t{15} : std::uint8_t{0};
+        nxt[at + 1] = static_cast<std::uint8_t>(high);
+        break;
+      }
+      case Kind::Pulse: {
+        const bool high = nets[pinNet[pins]] > 0;
+        const bool rising = high && cur[at + 2] == 0;
+        const unsigned left = loadU16(cur + at);
+        storeU16(nxt + at, rising ? static_cast<unsigned>(slot.p0) : (left > 0 ? left - 1 : 0u));
+        nxt[at + 2] = high ? std::uint8_t{1} : std::uint8_t{0};
+        break;
+      }
+      case Kind::Counter: {
+        const bool upHigh = nets[pinNet[pins]] > 0;
+        const bool downHigh = nets[pinNet[pins + 1]] > 0;
+        const bool reset = nets[pinNet[pins + 2]] > 0;
+        const int tally = cur[at];
+        const int top = slot.p0;
+        int moved = tally + ((upHigh && cur[at + 1] == 0) ? 1 : 0) - ((downHigh && cur[at + 2] == 0) ? 1 : 0);
+        if (static_cast<CounterMode>(slot.mode) == CounterMode::Clamp) {
+          moved = std::min(top, std::max(0, moved));
+        } else if (moved > top) {
+          moved = 0;
+        } else if (moved < 0) {
+          moved = top;
+        }
+        nxt[at] = reset ? std::uint8_t{0} : static_cast<std::uint8_t>(moved);
+        nxt[at + 1] = upHigh ? std::uint8_t{1} : std::uint8_t{0};
+        nxt[at + 2] = downHigh ? std::uint8_t{1} : std::uint8_t{0};
+        break;
+      }
+      case Kind::Random: {
+        const std::uint64_t seq = loadU64(cur + at);
+        storeU64(nxt + at, nets[pinNet[pins]] > 0 ? seq + internal::kRandomGamma : seq);
+        break;
+      }
+      case Kind::DLatch: {
+        const std::uint8_t data = nets[pinNet[pins]];  // the nibble intact, like the Delay
+        nxt[at] = nets[pinNet[pins + 1]] > 0 ? data : cur[at];
+        break;
+      }
+      case Kind::Bit: {
+        const unsigned sample = nets[pinNet[pins]];
+        nxt[at] = ((sample >> slot.p0) & 1u) != 0 ? std::uint8_t{15} : std::uint8_t{0};
         break;
       }
       case Kind::Latch: {

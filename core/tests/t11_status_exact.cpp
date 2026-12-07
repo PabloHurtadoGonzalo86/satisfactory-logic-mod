@@ -114,6 +114,29 @@ SLG_PROPERTY(T11_param_caps_are_limit_exceeded, 11,
   specProbes(probes, "Clock(5000,5000) with maxClockPeriod 5000", raised, specClock(5000, 5000), 0, Status::BadSpec);
   specProbes(probes, "Clock(5001,6000) with maxClockPeriod 5000", raised, specClock(5001, 6000), 0, Status::LimitExceeded);
   specProbes(probes, "Clock(5001,3) with maxClockPeriod 5000", raised, specClock(5001, 3), 0, Status::LimitExceeded);
+  // core v2: the Pulse length is the one new cap (maxPulse); Counter's M is a nibble, so 16 is malformed, not over a cap
+  specProbes(probes, "Pulse(4096) at the default cap", dflt, specPulse(4096), 4096, Status::Ok);
+  specProbes(probes, "Pulse(4097) at the default cap", dflt, specPulse(4097), 0, Status::LimitExceeded);
+  specProbes(probes, "Pulse(4097) with the seed 5000", dflt, specPulse(4097), 5000, Status::LimitExceeded);
+  specProbes(probes, "Pulse(3) with the seed 4", dflt, specPulse(3), 4, Status::BadSpec);
+  specProbes(probes, "Pulse(0)", dflt, specPulse(0), 0, Status::BadSpec);
+  {
+    Limits pulse5;
+    pulse5.maxPulse = 5;
+    specProbes(probes, "Pulse(5) with maxPulse 5", pulse5, specPulse(5), 5, Status::Ok);
+    specProbes(probes, "Pulse(6) with maxPulse 5", pulse5, specPulse(6), 0, Status::LimitExceeded);
+    Spec badPulse = specPulse(6);
+    badPulse.p2 = 1;
+    specProbes(probes, "Pulse(6) with an unused parameter and maxPulse 5", pulse5, badPulse, 0, Status::BadSpec);
+  }
+  specProbes(probes, "Counter(16)", dflt, specCounter(16, CounterMode::Clamp), 0, Status::BadSpec);
+  specProbes(probes, "Counter(15) with the seed 15", dflt, specCounter(15, CounterMode::Wrap), 15, Status::Ok);
+  specProbes(probes, "Counter(3) with the seed 4", dflt, specCounter(3, CounterMode::Wrap), 4, Status::BadSpec);
+  specProbes(probes, "Edge with the seed 7", dflt, specEdge(EdgeMode::Both), 7, Status::BadSpec);
+  specProbes(probes, "Bit(3) with the seed 15", dflt, specBit(3), 15, Status::Ok);
+  specProbes(probes, "Bit(4)", dflt, specBit(4), 0, Status::BadSpec);
+  specProbes(probes, "Random with the seed 65535", dflt, specRandom(), 65535, Status::Ok);
+  specProbes(probes, "DLatch with the seed 16", dflt, specDLatch(), 16, Status::BadSpec);
   // the cap is judged before the seed: a seed outside its domain does not hide it
   specProbes(probes, "Delay(300) with a seed of 200", dflt, specDelay(300), 200, Status::LimitExceeded);
   specProbes(probes, "Gate k=9 with the seed 7", dflt, specGate(GateOp::Or, false, 9), 7, Status::LimitExceeded);

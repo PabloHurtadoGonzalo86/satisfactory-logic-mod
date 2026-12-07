@@ -1,0 +1,39 @@
+lnet 1
+c 1 sensor
+c 2 sensor
+c 3 const v=15
+c 4 gate op=and inv=0 k=2
+c 5 delay d=2
+c 6 cmp m=subtract
+c 7 latch
+c 8 toggle
+c 9 clock p=5 h=2 seed=1
+c 10 edge m=rising
+c 11 pulse n=300
+c 12 counter n=5 m=wrap seed=3
+c 13 random seed=7
+c 14 dlatch
+c 15 bit n=2
+c 16 actuator
+c 17 actuator
+c 18 counter n=2 m=clamp seed=1
+w 1.o 4.0
+w 2.o 4.1
+w 4.o 5.0
+w 1.o 6.0
+w 2.o 6.1
+w 1.o 7.0
+w 2.o 7.1
+w 2.o 8.0
+w 1.o 10.0
+w 1.o 11.0
+w 1.o 12.0
+w 2.o 12.1
+w 3.o 13.0
+w 1.o 14.0
+w 2.o 14.1
+w 1.o 15.0
+w 13.o 16.0
+w 11.o 17.0
+w 15.o 17.0
+w 10.o 18.0

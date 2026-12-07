@@ -94,10 +94,17 @@ unsigned inputCount(const Spec& spec) {
     case Kind::Actuator:
     case Kind::Delay:
     case Kind::Toggle:
+    case Kind::Edge:
+    case Kind::Pulse:
+    case Kind::Random:
+    case Kind::Bit:
       return 1;
     case Kind::Compare:
     case Kind::Latch:
+    case Kind::DLatch:
       return 2;
+    case Kind::Counter:
+      return 3;
     case Kind::Gate:
       return spec.p2;
     case Kind::Const:

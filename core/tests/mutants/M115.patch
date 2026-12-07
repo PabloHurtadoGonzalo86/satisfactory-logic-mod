@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/bit_split
+# M115: Bit(n) lee el bit n + 1
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -318,7 +318,7 @@
+       }
+       case Kind::Bit: {
+         const unsigned sample = nets[pinNet[pins]];
+-        nxt[at] = ((sample >> slot.p0) & 1u) != 0 ? std::uint8_t{15} : std::uint8_t{0};
++        nxt[at] = ((sample >> (slot.p0 + 1u)) & 1u) != 0 ? std::uint8_t{15} : std::uint8_t{0};
+         break;
+       }
+       case Kind::Latch: {

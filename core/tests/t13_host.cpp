@@ -975,11 +975,11 @@ std::set<ComponentId> coneOf(const NetAnalysis& na, ComponentId actuator) {
   return cone;
 }
 
-// L_a of 01 section 8: none when the cone has a cycle or a Latch, Toggle or Clock.
+// L_a of 01 section 8: none when the cone has a cycle or memory (Latch, Toggle, Clock, the core v2 kinds but Bit).
 std::optional<unsigned> boundOf(const Model& m, const NetAnalysis& na, const std::set<ComponentId>& cone, ComponentId actuator) {
   for (const ComponentId id : cone) {
     const Kind k = m.find(id)->spec.kind;
-    if (k == Kind::Latch || k == Kind::Toggle || k == Kind::Clock) return std::nullopt;
+    if (holdsMemory(k)) return std::nullopt;
   }
   std::map<ComponentId, std::vector<ComponentId>> succ;
   std::map<ComponentId, std::vector<ComponentId>> preds;

@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/edge_modes
+# M102: Edge Rising detecta el nivel alto en lugar del flanco de subida
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -265,7 +265,7 @@
+         if (prev != 2) {  // 2: no previous sample yet, so no edge in any mode
+           switch (static_cast<EdgeMode>(slot.mode)) {
+             case EdgeMode::Rising:
+-              edge = high == 1 && prev == 0;
++              edge = high == 1;
+               break;
+             case EdgeMode::Falling:
+               edge = high == 0 && prev == 1;

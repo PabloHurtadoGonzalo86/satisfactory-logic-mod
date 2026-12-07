@@ -58,7 +58,9 @@ class ReferenceSim {
  public:
   struct Comp {
     Spec spec;
-    std::vector<std::uint16_t> st;   // gate/compare/latch/actuator: [s]; toggle: [q,p]; clock: [c]; delay: [f1..fd]
+    // gate/compare/latch/actuator/dlatch/bit: [s]; toggle/edge: [q,p]; clock: [c]; delay: [f1..fd]; pulse: [c,p];
+    // counter: [c,a,b]; random: the 64-bit s as four 16-bit words, least significant first.
+    std::vector<std::uint16_t> st;
   };
 
   explicit ReferenceSim(const Limits& lim = {}, std::uint32_t hostStepMicros = 0);
@@ -108,7 +110,7 @@ class ReferenceSim {
   unsigned outputOf(ComponentId id, const Comp& c, const SampleMap& sm) const;
   unsigned netValueOf(const Adjacency& adj, Pin p, const SampleMap& sm) const;
   std::vector<std::uint16_t> nextState(ComponentId id, const Comp& c, const Adjacency& adj, const SampleMap& sm) const;
-  std::vector<std::uint16_t> seedState(const Spec& s, unsigned seed) const;
+  std::vector<std::uint16_t> seedState(const Spec& s, unsigned seed, ComponentId id) const;
   bool truthy(unsigned v) const noexcept { return quirk_ == Quirk::TruthyAboveOne ? v > 1 : v > 0; }
   std::vector<Signal> rawCommands() const;
 

@@ -1,0 +1,10 @@
+lnet 1
+c 1 sensor
+c 2 bit n=0
+c 3 bit n=1
+c 4 bit n=2
+c 5 bit n=3
+w 1.o 2.0
+w 1.o 3.0
+w 1.o 4.0
+w 1.o 5.0

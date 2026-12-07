@@ -1,0 +1,13 @@
+# kills: T10, T12
+# M125: encode escribe formatVersion 2 también para una netlist de kinds v1
+--- a/core/src/simulator_codec.cpp
++++ b/core/src/simulator_codec.cpp
+@@ -24,7 +24,7 @@
+   for (const auto& entry : comps) {
+     if (internal::isCoreV2Kind(entry.second.kind)) return kFormatVersion;
+   }
+-  return kOldestFormatVersion;
++  return kFormatVersion;
+ }
+ 
+ }  // namespace

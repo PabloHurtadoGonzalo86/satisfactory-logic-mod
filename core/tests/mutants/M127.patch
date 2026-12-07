@@ -1,0 +1,13 @@
+# kills: T10, T12
+# M127: decode da FormatTooNew a formatVersion 2
+--- a/core/src/simulator_codec.cpp
++++ b/core/src/simulator_codec.cpp
+@@ -83,7 +83,7 @@
+     std::uint16_t semanticsVersion = 0;
+     versions.u16(formatVersion);
+     versions.u16(semanticsVersion);
+-    if (formatVersion > kFormatVersion || semanticsVersion > kSemanticsVersion) return Status::FormatTooNew;
++    if (formatVersion >= kFormatVersion || semanticsVersion > kSemanticsVersion) return Status::FormatTooNew;
+     if (formatVersion < kOldestFormatVersion || semanticsVersion < kSemanticsVersion) return Status::FormatCorrupt;
+   }
+   if (bytes.size() < kHeaderBytes + kTailBytes) return Status::FormatCorrupt;

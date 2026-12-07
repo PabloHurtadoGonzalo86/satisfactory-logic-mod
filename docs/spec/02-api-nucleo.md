@@ -20,18 +20,23 @@ using Tick = std::uint64_t;
 inline constexpr std::uint8_t kOut = 0xFF;                // index of the output pin
 enum class Status : std::uint8_t { Ok, BadSpec, BadPin, UnknownComponent, DuplicateId, RetiredId,
   UnknownWire, DuplicateWire, StaleBatch, LimitExceeded, BadFrame, WrongPhase, FormatCorrupt, FormatTooNew };
-enum class Kind : std::uint8_t { Const = 1, Sensor, Actuator, Gate, Delay, Compare, Latch, Toggle, Clock };
+enum class Kind : std::uint8_t { Const = 1, Sensor, Actuator, Gate, Delay, Compare, Latch, Toggle, Clock,
+  Edge, Pulse, Counter, Random, DLatch, Bit };             // 10..15: core v2 (01 section 3.1)
 enum class GateOp : std::uint8_t { And, Or, Xor };
 enum class CompareMode : std::uint8_t { Compare, Subtract };
+enum class EdgeMode : std::uint8_t { Rising, Falling, Both };
+enum class CounterMode : std::uint8_t { Clamp, Wrap };
 struct Limits {                                           // provisional (01 section 7)
   std::uint32_t maxComponents = 8192, maxWires = 32768, maxNetPins = 256, maxDelayCells = 65536;
   std::uint16_t maxDelay = 255, maxClockPeriod = 4096;  std::uint8_t maxArity = 8;
+  std::uint16_t maxPulse = 4096;                          // core v2: cap of Pulse(n)
 };
 struct Spec { Kind kind = Kind::Const;                    // meaning of p0..p2: section 6.1
               std::uint16_t p0 = 0, p1 = 0, p2 = 0;       // unused ones must be 0
               friend bool operator==(const Spec&, const Spec&) = default; };
 // one factory per kind: makeConst(v), makeSensor(), makeActuator(), makeNot(), makeGate(op, invert, arity),
-// makeDelay(length), makeCompare(mode), makeLatch(), makeToggle(), makeClock(period, high)
+// makeDelay(length), makeCompare(mode), makeLatch(), makeToggle(), makeClock(period, high),
+// makeEdge(mode), makePulse(length), makeCounter(maxCount, mode), makeRandom(), makeDLatch(), makeBit(index)
 std::uint16_t restSeed(const Spec&) noexcept;             // 01 section 6.1, last column
 Status validate(const Spec&, std::uint16_t seed, const Limits&) noexcept;
 
@@ -117,8 +122,8 @@ class FrameDriver {
 
 ## 3. Invariantes
 
-- **I1** Toda señal observable está en 0..15; `q` de `Gate`, `Latch` y `Toggle` en {0,15}; `p` en {0,1}; ranuras de `Delay` ≤ 15; `c` de `Clock` < P.
-- **I2** `step` es función pura de (estado, muestras): no lee ids, orden de inserción ni reloj.
+- **I1** Toda señal observable está en 0..15; `q` de `Gate`, `Latch`, `Toggle`, `Edge` y `Bit` en {0,15}; `p` en {0,1} (en el `Edge`, {0,1,2}); ranuras de `Delay` ≤ 15; `c` de `Clock` < P; `c` de `Pulse` ≤ `n`; `c` de `Counter` ≤ `M` y sus `a`, `b` en {0,1}; `q` de `DLatch` ≤ 15; el `s` de 64 bits del `Random`, cualquiera.
+- **I2** `step` es función pura de (estado, muestras): no lee ids, orden de inserción ni reloj. La única lectura de un id fuera de las ediciones de estructura es la **creación** de un `Random` (01 §6.1): su estado inicial se deriva del id y del seed, y desde ahí `F` no vuelve a leerlo.
 - **I3** Un `Status` ≠ `Ok` deja netlist, estado, tick, `nextId`, huellas y contadores intactos.
 - **I4** Todo orden observable (componentes, sensores, actuadores, huellas, blob) es por id ascendente.
 - **I5** `nextId` es mayor que todo id que haya existido; un id retirado no se reutiliza.
@@ -144,13 +149,15 @@ Solo en el **límite de tick**, nunca dentro de `step`; un lote se registra como
 
 ### 6.1 Parámetros y estado por kind
 
-Los códigos de kind (enum de §2) no se renumeran ni reutilizan. `p0, p1, p2`: `Const` valor; `Gate` `op` (And 0, Or 1, Xor 2), `inv` 0/1 y arity; `Delay` `d`; `Compare` modo (Compare 0, Subtract 1); `Clock` `P` y `H`; el resto, 0. Bytes de estado: `Const` y `Sensor` 0; `Actuator`, `Gate`, `Compare` y `Latch` 1; `Toggle` 2 (`q`, `p`); `Clock` 2 (`c`, u16); `Delay` `d`, con `f1` (el más antiguo) primero.
+Los códigos de kind (enum de §2) no se renumeran ni reutilizan. `p0, p1, p2`: `Const` valor; `Gate` `op` (And 0, Or 1, Xor 2), `inv` 0/1 y arity; `Delay` `d`; `Compare` modo (Compare 0, Subtract 1); `Clock` `P` y `H`; `Edge` modo (Rising 0, Falling 1, Both 2); `Pulse` `n`; `Counter` `M` y modo (Clamp 0, Wrap 1); `Bit` `n`; el resto, 0. Bytes de estado: `Const` y `Sensor` 0; `Actuator`, `Gate`, `Compare`, `Latch`, `DLatch` y `Bit` 1; `Toggle` 2 (`q`, `p`); `Clock` 2 (`c`, u16); `Delay` `d`, con `f1` (el más antiguo) primero; `Edge` 2 (`q`, `p`); `Pulse` 3 (`c` u16, `p`); `Counter` 3 (`c`, `a`, `b`); `Random` 8 (`s`, u64). Los kinds 10 a 15 solo existen desde `formatVersion = 2` (§6.5).
 
-### 6.2 Formato v1 (little-endian, sin flotantes, punteros ni relleno)
+### 6.2 Formatos v1 y v2 (little-endian, sin flotantes, punteros ni relleno)
+
+Los dos tienen el mismo contenedor; v2 solo admite además los kinds 10 a 15 (§6.1, §6.5).
 
 | Campo | Bytes | Contenido |
 |---|---|---|
-| cabecera | 32 | magia `53 4C 47 43` ("SLGC"); `u16 formatVersion = 1`; `u16 semanticsVersion = 1`; `u32 hostStepMicros` (opaca para `F`, 0 = sin fijar); `u64 tick`; `u32 nextId`; `u32 componentCount`; `u32 wireCount` |
+| cabecera | 32 | magia `53 4C 47 43` ("SLGC"); `u16 formatVersion` (1, o 2 si hay algún kind de 10 a 15); `u16 semanticsVersion = 1`; `u32 hostStepMicros` (opaca para `F`, 0 = sin fijar); `u64 tick`; `u32 nextId`; `u32 componentCount`; `u32 wireCount` |
 | componentes, por id ascendente | 11 + estado | `u32 id`, `u8 kind`, `u16 p0, p1, p2`, estado de §6.1 |
 | cables, normalizados, ascendentes, sin duplicados | 10 | `u32 id`, `u8 index` del pin menor y lo mismo del mayor (`kOut` = 255) |
 | cola | 8 | FNV-1a de 64 bits de todos los bytes anteriores |
@@ -159,7 +166,7 @@ FNV-1a de 64 bits: base `0xcbf29ce484222325`, primo `0x100000001b3` (no criptogr
 
 ### 6.3 Decodificación estricta y total
 
-`decode` construye un `Simulator` nuevo y el adaptador lo adopta solo con `Ok`. Orden: magia; versiones (mayor que la soportada: `FormatTooNew` sin mirar más; menor que 1 en cualquiera de los dos campos: `FormatCorrupt`, porque no hay migración desde v0, §6.5); cola; lectura secuencial con los bytes restantes comprobados en cada campo y los conteos ≤ límites **y** ≤ bytes restantes antes de reservar memoria; ids ascendentes y ≤ `0xFFFFFFFE`; `nextId` ≥ 1 y mayor que todos los ids (el vacío válido tiene `nextId = 1`); parámetros válidos (los no usados a 0); estados en su dominio; cables normalizados, ascendentes y con ambos pines existentes; ni un byte de más. Un fallo es `FormatCorrupt` (`LimitExceeded` si un conteo excede un límite). Los conteos de la cabecera se comparan primero con los límites (`LimitExceeded`) y después con los bytes restantes (`FormatCorrupt`), cada conteo por su cuenta (`componentCount` × 11 y `wireCount` × 10 frente a los bytes restantes, no su suma) y la lectura sigue después. Los registros se juzgan en orden y el primero que falla decide: un parámetro por encima de su tope (01 §7) da `LimitExceeded` en cuanto se lee el registro, antes de su estado, y cualquier otro parámetro inválido, `FormatCorrupt`. Los dos límites de la netlist entera, el total de ranuras de `Delay` y los pines por red (en ese orden), se juzgan **al final**, tras ids, `nextId`, cables y «ni un byte de más», de modo que un blob corrupto en cualquier punto da `FormatCorrupt` aunque además rebase uno de ellos. Sustituir un solo byte siempre cambia la cola (cada paso de FNV-1a es biyectivo).
+`decode` construye un `Simulator` nuevo y el adaptador lo adopta solo con `Ok`. Orden: magia; versiones (mayor que la soportada, `formatVersion > 2` o `semanticsVersion > 1`: `FormatTooNew` sin mirar más; menor que 1 en cualquiera de los dos campos: `FormatCorrupt`, porque no hay migración desde v0, §6.5); cola; lectura secuencial con los bytes restantes comprobados en cada campo y los conteos ≤ límites **y** ≤ bytes restantes antes de reservar memoria; ids ascendentes y ≤ `0xFFFFFFFE`; `nextId` ≥ 1 y mayor que todos los ids (el vacío válido tiene `nextId = 1`); parámetros válidos (los no usados a 0); estados en su dominio; cables normalizados, ascendentes y con ambos pines existentes; ni un byte de más. Un fallo es `FormatCorrupt` (`LimitExceeded` si un conteo excede un límite). Los conteos de la cabecera se comparan primero con los límites (`LimitExceeded`) y después con los bytes restantes (`FormatCorrupt`), cada conteo por su cuenta (`componentCount` × 11 y `wireCount` × 10 frente a los bytes restantes, no su suma) y la lectura sigue después. Los registros se juzgan en orden y el primero que falla decide: un parámetro por encima de su tope (01 §7) da `LimitExceeded` en cuanto se lee el registro, antes de su estado, y cualquier otro parámetro inválido, `FormatCorrupt`. Un kind que la versión del blob no tiene es `FormatCorrupt` al leer su registro, igual que un kind desconocido (en v1 solo valen 1 a 9; en v2, 1 a 15). Tras el último componente y antes de `nextId`, un blob v2 sin ningún kind de 10 a 15 es `FormatCorrupt`: esa netlist se codifica en v1 (§6.5) y aceptarlo daría dos codificaciones de lo mismo (I6). Los dos límites de la netlist entera, el total de ranuras de `Delay` y los pines por red (en ese orden), se juzgan **al final**, tras ids, `nextId`, cables y «ni un byte de más», de modo que un blob corrupto en cualquier punto da `FormatCorrupt` aunque además rebase uno de ellos. Sustituir un solo byte siempre cambia la cola (cada paso de FNV-1a es biyectivo).
 
 ### 6.4 Ejemplo dorado G1 y G7
 
@@ -178,9 +185,10 @@ La muestra que cambia en `τ = 2` baja el actuador en la fila 4: `W = 2` (01 §2
 ### 6.5 Versionado
 
 - `formatVersion` cambia el contenedor; `semanticsVersion` cambia `F` (toda transición, fusión o desempate modificado lo incrementa aunque los bytes no cambien); las trazas doradas viven por `semanticsVersion`: con la 1 son planas en `core/golden/`; cuando aparezca la 2, pasan a `core/golden/v<semanticsVersion>/` (los de la 1 a `core/golden/v1/`) y los antiguos quedan como fixtures de migración.
+- **`formatVersion = 2` (núcleo v2, 0.4).** El mismo contenedor y los mismos registros; admite además los kinds 10 a 15 (01 §3.1) con los parámetros y bytes de estado de §6.1. `encode` escribe la versión **más baja** que representa la netlist: 1 si solo tiene kinds 1 a 9 (exactamente los bytes del núcleo v1, G7 incluido) y 2 si tiene alguno de 10 a 15; `decode` lee las dos. Así I6 sigue valiendo para todo blob aceptado, un guardado de la 0.1 a la 0.3 se lee igual y se reescribe byte a byte igual, y un mundo que no usa piezas nuevas sigue abriéndose en esas versiones; uno que las usa da allí `FormatTooNew` y modo congelado (D37). La función v1 → v2 es la identidad sobre el contenido (v2 no reinterpreta nada de v1), así que no hay migración que fijar: los blobs v1 (G7, `all_kinds.slgc`) son a la vez los fixtures de "v1 se sigue leyendo". `semanticsVersion` sigue en 1 porque ninguna transición, fusión ni desempate de los kinds 1 a 9 cambia: los kinds nuevos amplían `F` sin modificarla y los goldens siguen planos en `core/golden/`.
 - Versión más nueva: `FormatTooNew` y **modo congelado** del adaptador (conserva el blob sin tocarlo, no ejecuta lógica, avisa); guardar encima destruiría datos que no sabe leer. Versión más antigua: cadena de funciones puras `vN → vN+1`, cada una con su blob dorado; v0 no tiene ninguna ni secciones opcionales.
 - Los números de versión del guardado y del juego son del juego (runtime-api C17): el adaptador guarda enteros propios.
-- `hostStepMicros` viaja en el mundo: cambiar la configuración reinterpretaría todos los `Delay` y `Clock` construidos; si difiere, manda el guardado y se avisa.
+- `hostStepMicros` viaja en el mundo: cambiar la configuración reinterpretaría todos los `Delay`, `Clock` y `Pulse` construidos; si difiere, manda el guardado y se avisa.
 
 ## 7. La llamada del adaptador
 
@@ -238,7 +246,7 @@ El paso de un mundo es su `hostStepMicros`; **0 significa "sin fijar", no "1 µs
 - Tras cargar la diferencia es vacía salvo lo pendiente: **no se reaplica nada**, porque el estado vanilla ya persiste (C16). `resync()` lo olvida todo y reentrega, bajo petición; mientras tanto `ActuatorChange::previous` vale `kUnconfirmed` (255, fuera de 0..15): el adaptador no lo usa como índice ni lo compara como señal.
 - Un actuador creado empieza con `confirmado = o` inicial: **no se escribe al crear**.
 - **Override manual**: si el jugador cambia a mano un interruptor gobernado, el cambio dura hasta que el valor ordenado cambie o se llame `resync()`; reafirmar cada N llamadas es una opción del adaptador, desactivada.
-- **Guarda de asentamiento**: tras un `apply`, solo los actuadores cuyo **cono cambió** retienen su entrega `L_a` pasos (01 §6.3), con `L_a` donde `settlingBounds` lo define y quedándose con el mayor entre la retención que ya tenían y `L_a` (no se acumulan ni se reinician). El cono cambió si contiene un componente nuevo, reemplazado (también por sí mismo con otro seed, que reinicia su estado) o con otros conductores en alguna entrada que antes de la edición: se comparan, antes y después, la huella de cada componente (id, `Spec`, estado y ids de los conductores de cada entrada), y quitar un componente cambia a quienes lo leían. Una edición que no toca el cono de un actuador no lo retiene, así que un flujo de ediciones ajenas no lo retrasa. La retención se cuenta en pasos ejecutados (cada llamada descuenta los suyos) y va en el blob. Sin `L_a` definido (cono con latches, toggles, relojes o ciclos) no hay guarda y el transitorio puede llegar al mundo (D16). Una edición hecha directamente en el `Simulator`, sin pasar por `FrameDriver::apply`, no arma la guarda.
+- **Guarda de asentamiento**: tras un `apply`, solo los actuadores cuyo **cono cambió** retienen su entrega `L_a` pasos (01 §6.3), con `L_a` donde `settlingBounds` lo define y quedándose con el mayor entre la retención que ya tenían y `L_a` (no se acumulan ni se reinician). El cono cambió si contiene un componente nuevo, reemplazado (también por sí mismo con otro seed, que reinicia su estado) o con otros conductores en alguna entrada que antes de la edición: se comparan, antes y después, la huella de cada componente (id, `Spec`, estado y ids de los conductores de cada entrada), y quitar un componente cambia a quienes lo leían. Una edición que no toca el cono de un actuador no lo retiene, así que un flujo de ediciones ajenas no lo retrasa. La retención se cuenta en pasos ejecutados (cada llamada descuenta los suyos) y va en el blob. Sin `L_a` definido (cono con latches, toggles, relojes, las piezas con memoria del catálogo v2 o ciclos) no hay guarda y el transitorio puede llegar al mundo (D16). Una edición hecha directamente en el `Simulator`, sin pasar por `FrameDriver::apply`, no arma la guarda.
 
 ### 7.6 Carga, guardado, desmontaje y retirada del mod
 

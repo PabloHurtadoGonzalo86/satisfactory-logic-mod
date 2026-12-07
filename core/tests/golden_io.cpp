@@ -32,6 +32,12 @@ std::string compText(const Spec& s, unsigned seed) {
     case Kind::Latch: return cat("latch seed=", seed);
     case Kind::Toggle: return cat("toggle seed=", seed);
     case Kind::Clock: return cat("clock p=", s.p0, " h=", s.p1, " seed=", seed);
+    case Kind::Edge: return cat("edge m=", s.p0 == 0 ? "rising" : s.p0 == 1 ? "falling" : "both", " seed=", seed);
+    case Kind::Pulse: return cat("pulse n=", s.p0, " seed=", seed);
+    case Kind::Counter: return cat("counter n=", s.p0, " m=", s.p1 == 0 ? "clamp" : "wrap", " seed=", seed);
+    case Kind::Random: return cat("random seed=", seed);
+    case Kind::DLatch: return cat("dlatch seed=", seed);
+    case Kind::Bit: return cat("bit n=", s.p0, " seed=", seed);
   }
   return "?";
 }
@@ -42,6 +48,16 @@ std::string stateText(const BlobComp& c) {
     case Kind::Actuator: case Kind::Gate: case Kind::Compare: case Kind::Latch: return nibble(c.state[0]);
     case Kind::Toggle: return nibble(c.state[0]) + "/" + cat(static_cast<unsigned>(c.state[1]));
     case Kind::Clock: return cat(static_cast<unsigned>(c.state[0] | (c.state[1] << 8)));
+    case Kind::Edge: return nibble(c.state[0]) + "/" + cat(static_cast<unsigned>(c.state[1]));
+    case Kind::Pulse: return cat(static_cast<unsigned>(c.state[0] | (c.state[1] << 8)), "/", static_cast<unsigned>(c.state[2]));
+    case Kind::Counter:
+      return cat(static_cast<unsigned>(c.state[0]), "/", static_cast<unsigned>(c.state[1]), "/", static_cast<unsigned>(c.state[2]));
+    case Kind::Random: {   // s in decimal, no leading zeros (03 section 4)
+      std::uint64_t v = 0;
+      for (unsigned k = 0; k < 8 && k < c.state.size(); ++k) v |= std::uint64_t{c.state[k]} << (8U * k);
+      return cat(v);
+    }
+    case Kind::DLatch: case Kind::Bit: return nibble(c.state[0]);
     case Kind::Delay: {
       std::string s = "[";
       for (std::size_t i = 0; i < c.state.size(); ++i) {
@@ -217,7 +233,8 @@ bool kindFromToken(const std::string& tokRaw, Kind& k) {
   static const std::pair<const char*, Kind> table[] = {
       {"const", Kind::Const}, {"sensor", Kind::Sensor}, {"actuator", Kind::Actuator}, {"gate", Kind::Gate},
       {"delay", Kind::Delay}, {"cmp", Kind::Compare}, {"compare", Kind::Compare}, {"latch", Kind::Latch},
-      {"toggle", Kind::Toggle}, {"clock", Kind::Clock}};
+      {"toggle", Kind::Toggle}, {"clock", Kind::Clock}, {"edge", Kind::Edge}, {"pulse", Kind::Pulse},
+      {"counter", Kind::Counter}, {"random", Kind::Random}, {"dlatch", Kind::DLatch}, {"bit", Kind::Bit}};
   for (const auto& [name, kind] : table) {
     if (t == name) { k = kind; return true; }
   }
@@ -258,7 +275,36 @@ bool parseComp(const std::vector<std::string>& tok, std::size_t from, Spec& spec
       if ((r = take("v", true, v)) < 0) { err = "bad v"; return false; }
       spec.p0 = u16(v);
       break;
-    case Kind::Sensor: case Kind::Actuator: case Kind::Latch: case Kind::Toggle: break;
+    case Kind::Sensor: case Kind::Actuator: case Kind::Latch: case Kind::Toggle: case Kind::Random: case Kind::DLatch: break;
+    case Kind::Edge: {   // an absent key is 0 (03 section 4): rising
+      const auto m = kv.find("m");
+      if (m != kv.end()) {
+        const std::string o = lower(m->second);
+        if (o == "rising" || o == "0") spec.p0 = 0;
+        else if (o == "falling" || o == "1") spec.p0 = 1;
+        else if (o == "both" || o == "2") spec.p0 = 2;
+        else { err = "bad m"; return false; }
+        kv.erase(m);
+      }
+      break;
+    }
+    case Kind::Pulse: case Kind::Bit:
+      if ((r = take("n", false, v)) < 0) { err = "bad n"; return false; }
+      spec.p0 = u16(v);
+      break;
+    case Kind::Counter: {
+      if ((r = take("n", false, v)) < 0) { err = "bad n"; return false; }
+      spec.p0 = u16(v);
+      const auto m = kv.find("m");
+      if (m != kv.end()) {
+        const std::string o = lower(m->second);
+        if (o == "clamp" || o == "0") spec.p1 = 0;
+        else if (o == "wrap" || o == "1") spec.p1 = 1;
+        else { err = "bad m"; return false; }
+        kv.erase(m);
+      }
+      break;
+    }
     case Kind::Gate: {
       const auto op = kv.find("op");
       if (op != kv.end()) {
@@ -302,7 +348,7 @@ bool parseComp(const std::vector<std::string>& tok, std::size_t from, Spec& spec
       break;
     }
   }
-  const bool nibbleSeed = kind != Kind::Clock;
+  const bool nibbleSeed = kind != Kind::Clock && kind != Kind::Pulse && kind != Kind::Random;   // these take decimal
   if ((r = take("seed", nibbleSeed, seedValue)) < 0) { err = "bad seed"; return false; }
   haveSeed = r == 1;
   if (!kv.empty()) {

@@ -156,6 +156,12 @@ std::uint32_t weightOf(const Spec& spec) noexcept {
     case Kind::Compare:
     case Kind::Latch:
     case Kind::Toggle:
+    case Kind::Edge:
+    case Kind::Pulse:
+    case Kind::Counter:
+    case Kind::Random:
+    case Kind::DLatch:
+    case Kind::Bit:
     case Kind::Actuator:
       return 1;
     case Kind::Delay:
@@ -164,7 +170,11 @@ std::uint32_t weightOf(const Spec& spec) noexcept {
   return 0;
 }
 
-bool holdsMemory(Kind kind) noexcept { return kind == Kind::Latch || kind == Kind::Toggle || kind == Kind::Clock; }
+// Outside the theorem of 01 section 8; Bit is memoryless and stays in, with Gate and Compare.
+bool holdsMemory(Kind kind) noexcept {
+  return kind == Kind::Latch || kind == Kind::Toggle || kind == Kind::Clock || kind == Kind::Edge ||
+         kind == Kind::Pulse || kind == Kind::Counter || kind == Kind::Random || kind == Kind::DLatch;
+}
 
 }  // namespace
 

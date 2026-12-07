@@ -1,0 +1,12 @@
+lnet 1
+c 1 sensor
+c 2 sensor
+c 3 sensor
+c 4 counter n=3 m=clamp
+c 5 counter n=3 m=wrap
+w 1.o 4.0
+w 2.o 4.1
+w 3.o 4.2
+w 1.o 5.0
+w 2.o 5.1
+w 3.o 5.2

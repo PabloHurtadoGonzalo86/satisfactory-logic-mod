@@ -1,0 +1,13 @@
+# kills: T10, GOLDEN/edge_first_tick
+# M116: Un Edge creado o sustituido arranca con p = 1: Falling ve una bajada en el primer paso
+--- a/core/src/internal/spec_rules.cpp
++++ b/core/src/internal/spec_rules.cpp
+@@ -172,7 +172,7 @@
+       break;
+     case Kind::Edge:
+       dst[0] = value;
+-      dst[1] = 2;  // no previous sample: the first tick sees no edge in any mode (01 section 6.2)
++      dst[1] = 1;  // no previous sample: the first tick sees no edge in any mode (01 section 6.2)
+       break;
+     case Kind::Pulse:
+       dst[0] = static_cast<std::uint8_t>(seed & 0xFFu);

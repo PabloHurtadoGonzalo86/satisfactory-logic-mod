@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/random_seq
+# M111: Random avanza en cada paso aunque u0 sea 0
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -308,7 +308,7 @@
+       }
+       case Kind::Random: {
+         const std::uint64_t seq = loadU64(cur + at);
+-        storeU64(nxt + at, nets[pinNet[pins]] > 0 ? seq + internal::kRandomGamma : seq);
++        storeU64(nxt + at, seq + internal::kRandomGamma);
+         break;
+       }
+       case Kind::DLatch: {

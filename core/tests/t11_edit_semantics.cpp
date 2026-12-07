@@ -76,7 +76,7 @@ std::string transplantRun(const EngineFactory& f, SplitMix64& rng) {
         b.id = id;
         b.spec = c.spec;
         const auto fr = fresh.find(id);
-        if (fr != fresh.end()) b.state = initialStateBytes(fr->second.first, fr->second.second);
+        if (fr != fresh.end()) b.state = initialStateBytes(fr->second.first, fr->second.second, id);
         else b.state = before.find(id)->second.state;
         tr.comps.push_back(std::move(b));
       }

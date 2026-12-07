@@ -1,0 +1,13 @@
+# kills: T12
+# M122: decode no comprueba el byte a del Counter
+--- a/core/src/internal/spec_rules.cpp
++++ b/core/src/internal/spec_rules.cpp
+@@ -225,7 +225,7 @@
+       return left <= spec.p0 && state[2] <= 1;
+     }
+     case Kind::Counter:
+-      return state[0] <= spec.p0 && state[1] <= 1 && state[2] <= 1;
++      return state[0] <= spec.p0 && state[2] <= 1;
+     case Kind::Random:
+       return true;
+     case Kind::DLatch:
