@@ -263,7 +263,8 @@ desconecta después, la entrada conserva su último valor.
 - `sensor fuse [edificio]`: **15 si el fusible del circuito está fundido**, si no 0.
 - `actuator fuse [edificio]`: cuando su señal pasa **de 0 a más de 0**, rearma el fusible del circuito si está
   fundido. Mantenerla alta no lo rearma una y otra vez si vuelve a saltar: hace falta volver a 0. Sin nada conectado
-  no hace nada (como las demás salidas).
+  no hace nada (como las demás salidas). Ese «ya estaba alta» no se guarda: al cargar la partida con la señal alta y
+  el fusible fundido, se rearma una vez.
 
 Ejemplo, encender la planta de reserva cuando las baterías bajan del 20 % y apagarla al llegar al 90 %:
 
@@ -281,11 +282,18 @@ Ejemplo, encender la planta de reserva cuando las baterías bajan del 20 % y apa
 El tercer hito de Tier 0, **«Satisfactory Logic: Power»** (10 de mineral de hierro, 5 s,
 `ContentLib/Schematics/Schematic_HUB_SatisfactoryLogic_Power.json`), desbloquea la **batería** (*Power Storage*, 5
 de mineral de hierro) y el **interruptor de prioridad** (*Priority Power Switch*, 2), que la lógica maneja como
-cualquier otro interruptor (`actuator`, `lever`, `power0`, `power1`). Las rutas están en el índice del juego y la CI
-las revisa.
+cualquier otro interruptor (`actuator`, `lever`, `power0`, `power1`). Ojo: el juego también apaga los interruptores
+de prioridad cuando falta energía, y la lógica solo escribe cuando su señal cambia, así que no lo vuelve a encender
+hasta que su señal cambie. Las rutas están en el índice del juego y la CI las revisa.
 
 Leer la carga usa los valores actuales de las estadísticas del circuito (no la gráfica, que da 0 hasta que se llena
-su historial). Sin comprobar en el juego: que esos valores se actualicen en un servidor dedicado al ritmo de la lógica.
+su historial). Sin comprobar en el juego: que esos valores se actualicen en un servidor dedicado al ritmo de la lógica,
+y qué cuentan `load` y `battery` cuando dos circuitos están unidos por un interruptor encendido (las estadísticas son
+de cada circuito; puede que solo vean los generadores y baterías de su lado).
+
+**Volver a una versión anterior.** Una partida guardada con entradas o salidas de energía de la 0.4 en una 0.3 o 0.2:
+esas entradas no leen nada y esas salidas no escriben (cuentan como escrituras fallidas en `status`); el resto sigue
+igual, salvo lo que ya avisa la 0.3 sobre las piezas del núcleo v2.
 
 ## Lo que hace por dentro
 

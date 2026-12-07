@@ -4,6 +4,7 @@
 #include "SatisfactoryLogicTickHandler.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableCircuitSwitch.h"
+#include "Buildables/FGBuildablePowerPole.h"
 #include "Buildables/FGBuildableFactory.h"
 #include "Buildables/FGBuildableGenerator.h"
 #include "Buildables/FGBuildableGeneratorFuel.h"
@@ -289,12 +290,12 @@ namespace
 		return ClassName;
 	}
 
-	/** The buildings the 0.2 sensors and actuators know how to use. */
+	/** The buildings the sensors and actuators know how to use (0.4: power poles and wall outlets, for their circuit). */
 	bool IsUsableBuilding(const AFGBuildable* Building)
 	{
 		return Building->IsA<AFGBuildableFactory>() || Building->IsA<AFGBuildableSplitterSmart>()
 			|| Building->IsA<AFGBuildableLightSource>() || Building->IsA<AFGBuildableLightsControlPanel>()
-			|| Building->IsA<AFGBuildableCircuitSwitch>();
+			|| Building->IsA<AFGBuildableCircuitSwitch>() || Building->IsA<AFGBuildablePowerPole>();
 	}
 
 	/**
@@ -920,10 +921,11 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 					bBatteries ? Circuit->GetBatterySumPowerStoreCapacity() : 0.0, Binding.Threshold, Binding.bBelowThreshold);
 				return true;
 			}
-			// The stats' current values, not the graph: its last point reads 0 until the history has filled up.
+			// The stats' current values (one snapshot for both), not the graph: its last point reads 0 until the
+			// history has filled up.
 			FPowerCircuitStats Stats;
 			Circuit->GetStats(Stats);
-			OutValue = PercentReading(Stats.PowerConsumed, Circuit->GetPowerProductionCapacity(), Binding.Threshold,
+			OutValue = PercentReading(Stats.PowerConsumed, Stats.PowerProductionCapacity, Binding.Threshold,
 				Binding.bBelowThreshold);
 			return true;
 		}
