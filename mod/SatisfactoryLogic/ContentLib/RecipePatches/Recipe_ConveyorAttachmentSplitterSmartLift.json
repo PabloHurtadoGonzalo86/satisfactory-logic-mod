@@ -1,0 +1,11 @@
+//Game/FactoryGame/Recipes/Buildings/Recipe_ConveyorAttachmentSplitterSmartLift.Recipe_ConveyorAttachmentSplitterSmartLift_C
+{
+  "$schema": "https://raw.githubusercontent.com/budak7273/ContentLib_Documentation/main/JsonSchemas/CL_Recipe.json",
+  "ClearIngredients": true,
+  "Ingredients": [
+    {
+      "Item": "/Game/FactoryGame/Resource/RawResources/OreIron/Desc_OreIron.Desc_OreIron_C",
+      "Amount": 3
+    }
+  ]
+}

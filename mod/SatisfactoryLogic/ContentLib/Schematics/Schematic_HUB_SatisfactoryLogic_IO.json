@@ -15,6 +15,8 @@
   "Recipes": [
     "Recipe_ConveyorAttachmentSplitterSmart_C",
     "Recipe_ConveyorAttachmentSplitterProgrammable_C",
+    "Recipe_ConveyorAttachmentSplitterSmartLift_C",
+    "Recipe_ConveyorAttachmentSplitterProgrammableLift_C",
     "Recipe_LightsControlPanel_C",
     "Recipe_StreetLight_C",
     "Recipe_CeilingLight_C",
