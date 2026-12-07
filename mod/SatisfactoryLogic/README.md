@@ -11,6 +11,12 @@ en el cliente, y la prueba del propietario.
 
 ## Cómo se juega
 
+0. En el HUB, compra el hito **«Satisfactory Logic»** (Tier 1, 50 de mineral de hierro). Desbloquea el interruptor
+   de energía, que con el mod cuesta 10 de mineral de hierro (vanilla: investigación de caterio en el MAM). Lo
+   hacen los JSON de `ContentLib/` (el mod pasa a depender de ContentLib; la CI los mete en el zip y añade la
+   dependencia al `.uplugin` empaquetado). Sin probar en el juego: la ruta de la receta del interruptor
+   (`/Game/FactoryGame/Recipes/Buildings/Recipe_PowerSwitch`) está deducida, no comprobada; ContentLib lo dirá
+   en el log al arrancar.
 1. Construye interruptores de energía (*Power Switch*) y **ponles nombre** desde su menú (por ejemplo `boton`,
    `puerta`, `luces`). El nombre es como el mod los encuentra.
 2. En el chat del juego:
