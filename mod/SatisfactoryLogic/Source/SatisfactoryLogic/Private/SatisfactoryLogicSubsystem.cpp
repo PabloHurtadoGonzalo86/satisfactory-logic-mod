@@ -1036,6 +1036,7 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 	{
 		// Nothing connected: a resync (or a disconnect) must not switch a circuit off, put a machine in standby or turn
 		// a light off with the default 0. Acknowledged without writing; connecting an input delivers the real value.
+		Binding.bWasOn = false; // a fuse reset sees the next connected high signal as a rise
 		return true;
 	}
 	if (Binding.ActuatorKind == ESlgActuatorKind::PowerSwitch)
@@ -1138,17 +1139,19 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		// Only 0 -> >0 does something: holding the signal high (or moving it between values above 0) does not keep
 		// resetting a fuse that blows again.
 		const bool bRise = bOn && !Binding.bWasOn;
-		Binding.bWasOn = bOn;
 		if (bRise)
 		{
-			if (UFGPowerCircuit* Circuit = CircuitOf(Building))
+			UFGPowerCircuit* Circuit = CircuitOf(Building);
+			if (Circuit == nullptr)
 			{
-				if (Circuit->IsFuseTriggered())
-				{
-					Circuit->ResetFuse(nullptr);
-				}
+				return false; // not on a circuit right now: keep the rise, the driver offers it again
+			}
+			if (Circuit->IsFuseTriggered())
+			{
+				Circuit->ResetFuse(nullptr);
 			}
 		}
+		Binding.bWasOn = bOn;
 		return true;
 	}
 	case ESlgActuatorKind::Valve:
@@ -1967,9 +1970,9 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			{
 				int32 Hour = -1;
 				bool bBelow = false;
-				if (Args.Num() > 3 || !ParseThreshold(Args[2], Hour, bBelow) || Hour > 24)
+				if (Args.Num() > 3 || !ParseThreshold(Args[2], Hour, bBelow) || Hour > 23)
 				{
-					Out.Add(TEXT("Usage: /logic sensor hour [>=H|<H]  (H is 0-24; without it the sensor reads the hour / 2)"));
+					Out.Add(TEXT("Usage: /logic sensor hour [>=H|<H]  (H is 0-23; without it the sensor reads the hour / 2)"));
 					return Out;
 				}
 				Link.Threshold = Hour;
@@ -1987,6 +1990,12 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Link.Threshold = Percent;
 				Link.bBelowThreshold = bBelow;
 				--To;
+			}
+			if (Percent < 0 && To > 2 && (Args[To - 1].StartsWith(TEXT(">=")) || Args[To - 1].StartsWith(TEXT("<"))))
+			{
+				Out.Add(FString::Printf(TEXT("\"%s\": use >=N%% or <N%% with N from 0 to %d."), *Args[To - 1],
+					Kind == TEXT("load") ? 1000 : 100));
+				return Out;
 			}
 			AFGBuildable* Building = FindBuilding(Between(2, To), Player, Error);
 			if (Building == nullptr)
@@ -2013,6 +2022,12 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Link.Threshold = Percent;
 				Link.bBelowThreshold = bBelow;
 				--To;
+			}
+			if (Percent < 0 && To > 2 && (Args[To - 1].StartsWith(TEXT(">=")) || Args[To - 1].StartsWith(TEXT("<"))))
+			{
+				Out.Add(FString::Printf(TEXT("\"%s\": use >=N%% or <N%% with N from 0 to %d."), *Args[To - 1],
+					Kind == TEXT("load") ? 1000 : 100));
+				return Out;
 			}
 			AFGBuildable* Building = FindBuilding(Between(2, To), Player, Error);
 			if (Building == nullptr)

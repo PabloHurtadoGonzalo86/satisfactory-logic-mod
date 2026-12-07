@@ -306,6 +306,8 @@ servidor dedicado al ritmo de la lógica, que el límite de caudal escrito por e
 y qué cuentan `load` y `battery` cuando dos circuitos están unidos por un interruptor encendido (las estadísticas son
 de cada circuito; puede que solo vean los generadores y baterías de su lado).
 
+Un interruptor que se llame `fuse`, `valve` o `sign` se maneja con `/logic actuator switch <nombre>`.
+
 ### Reloj y carteles (0.4, sin probar en el juego)
 
 - `sensor day`: **15 de día y 0 de noche**, según el reloj del mundo. No mira ningún edificio.
