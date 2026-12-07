@@ -95,8 +95,8 @@ grep -F "[SLGSPIKE]" FactoryGame.log
 |---|---|---|
 | `Version` y `SemVersion` | `0` y `0.1.0` | SMR exige que `Version` sea el mayor de `SemVersion`; este plugin nunca se sube |
 | `VersionName` | `0.1.0` | debe coincidir con `SemVersion` |
-| `GameVersion` | `>=502094` | el suelo no puede superar el CL del servidor; un suelo mayor es un error **fatal** para todo el servidor |
-| `Plugins` | SML `^3.12.0`, `Enabled: true`, el primero | rango recomendado por la documentación; `Enabled` es obligatorio |
+| `GameVersion` | `>=520140` | el suelo no puede superar el CL del servidor; un suelo mayor es un error **fatal** para todo el servidor |
+| `Plugins` | SML `^3.12.1`, `Enabled: true`, el primero | rango recomendado por la documentación; `Enabled` es obligatorio |
 | `Modules` | `SlgSpike`, `Runtime`, `PostDefault` | igual que SML; sin esta entrada Alpakit no compila el plugin |
 | `RequiredOnRemote` | ausente (vale `true`) | el RCO y el enganche del chat existen en el cliente, así que el plugin debe estar en los dos lados |
 | `RemoteVersionRange` | ausente | el valor por defecto exige la misma versión en los dos lados |

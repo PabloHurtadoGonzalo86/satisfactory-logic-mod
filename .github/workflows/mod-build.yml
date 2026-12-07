@@ -1,0 +1,201 @@
+name: Mod build (Unreal)
+
+# Builds and packages the Unreal plugin under mod/ for Win64 (client) and Linux (dedicated server)
+# on a GitHub-hosted runner. Adapted from the official SML v3.12.1 CI
+# (satisfactorymodding/SatisfactoryModLoader .github/workflows/build.yml), which runs on a 64 GB
+# self-hosted runner; here the disk is freed, swap is added and parallelism is lowered.
+#
+# Manual only: it needs three repository secrets the owner creates (see docs/spike/03-compilar-en-ci.md):
+#   UE_TOKEN        classic PAT of an account with access to satisfactorymodding/UnrealEngine
+#   WWISE_EMAIL     Audiokinetic account (Wwise is mandatory for the starter project)
+#   WWISE_PASSWORD
+# Licences (UE, MSVC, Wwise) forbid publishing those binaries: only the mod zip is uploaded,
+# nothing is cached, and the job never runs for pull requests from forks.
+on:
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: Plugin folder under mod/ to package
+        type: string
+        default: SlgSpike
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mod-build
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SML_REF: v3.12.1
+  UE_TAG: 5.6.1-css-87
+  WWISE_SDK: "2025.1.6.9117"
+  WWISE_INTEGRATION: "2025.1.6.4248"
+  MSVC_WINE_SHA: 61b7cbc8cb9413fec8f0016ef433a90e06c37f54
+  WINE_VERSION: "11.0"
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: Check secrets
+        env:
+          UE_TOKEN: ${{ secrets.UE_TOKEN }}
+          WWISE_EMAIL: ${{ secrets.WWISE_EMAIL }}
+          WWISE_PASSWORD: ${{ secrets.WWISE_PASSWORD }}
+          PLUGIN: ${{ inputs.plugin }}
+        run: |
+          missing=()
+          [ -n "$UE_TOKEN" ] || missing+=(UE_TOKEN)
+          [ -n "$WWISE_EMAIL" ] || missing+=(WWISE_EMAIL)
+          [ -n "$WWISE_PASSWORD" ] || missing+=(WWISE_PASSWORD)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error title=Missing secrets::Create ${missing[*]} (docs/spike/03-compilar-en-ci.md)"
+            exit 1
+          fi
+          [[ "$PLUGIN" =~ ^[A-Za-z][A-Za-z0-9_]{0,63}$ ]] || { echo "::error::bad plugin name"; exit 1; }
+
+      - name: Free disk space and add swap
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/julia* \
+            /opt/microsoft /opt/google /usr/lib/jvm /usr/local/share/chromium /usr/local/share/powershell
+          sudo docker image prune --all --force > /dev/null || true
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile
+          sudo fallocate -l 12G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile > /dev/null
+          sudo swapon /mnt/swapfile
+          df -h / /mnt
+          free -g
+
+      - name: Dependencies
+        run: sudo apt-get update && sudo apt-get install -y wget build-essential zstd dos2unix msitools perl
+
+      - name: Setup Wine (with the oleaut32 typelib patch, as SML CI)
+        run: |
+          sudo apt-get install -y gcc-multilib gcc-mingw-w64 libasound2-dev bluez libpulse-dev libdbus-1-dev \
+            libfontconfig-dev libfreetype-dev libgnutls28-dev libgl-dev libunwind-dev libx11-dev libxcomposite-dev \
+            libxcursor-dev libxfixes-dev libxi-dev libxrandr-dev libxrender-dev libxext-dev libwayland-bin \
+            libwayland-dev libegl-dev libxkbcommon-dev libxkbregistry-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev libosmesa6-dev libsdl2-dev libudev-dev libvulkan-dev flex bison
+          wget -q -O "$RUNNER_TEMP/wine_typelib.patch" https://gitlab.winehq.org/wine/wine/-/merge_requests/9640.patch
+          sha256sum "$RUNNER_TEMP/wine_typelib.patch"
+          sudo mkdir -p /mnt/wine-src && sudo chown "$USER" /mnt/wine-src
+          git clone --depth 1 -b "wine-$WINE_VERSION" https://gitlab.winehq.org/wine/wine.git /mnt/wine-src
+          cd /mnt/wine-src
+          git -c user.email=ci@example.com -c user.name=CI am "$RUNNER_TEMP/wine_typelib.patch"
+          mkdir build && cd build
+          ../configure --enable-archs=x86_64,i386 --without-tests > /dev/null
+          make -j"$(nproc)" > /dev/null
+          sudo make install > /dev/null
+          cd / && sudo rm -rf /mnt/wine-src
+          export WINEPREFIX="$RUNNER_TEMP/.wine"
+          mkdir -p "$WINEPREFIX"
+          WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u
+          wineserver -w
+          echo "WINEPREFIX=$WINEPREFIX" >> "$GITHUB_ENV"
+          echo "WINEDEBUG=-all" >> "$GITHUB_ENV"
+
+      - name: Setup MSVC (msvc-wine, as SML CI)
+        run: |
+          git clone https://github.com/mircearoata/msvc-wine.git "$RUNNER_TEMP/msvc-wine"
+          git -C "$RUNNER_TEMP/msvc-wine" checkout --detach "$MSVC_WINE_SHA"
+          MSVC_DIR=/mnt/msvc
+          sudo mkdir -p "$MSVC_DIR" /mnt/msvc-download && sudo chown "$USER" "$MSVC_DIR" /mnt/msvc-download
+          "$RUNNER_TEMP/msvc-wine/vsdownload.py" --dest "$MSVC_DIR" --cache /mnt/msvc-download \
+            --accept-license --channel release.ltsc.17.8 --msvc-version 17.8 --sdk-version 10.0.22621 \
+            Microsoft.Net.4.8.SDK Microsoft.VisualStudio.MinShell
+          wget -q -P /mnt/msvc-download https://github.com/kbandla/installers/releases/latest/download/X64.Debuggers.And.Tools-x64_en-us.msi
+          msiextract -C "$MSVC_DIR" /mnt/msvc-download/X64.Debuggers.And.Tools-x64_en-us.msi > /dev/null
+          "$RUNNER_TEMP/msvc-wine/install.sh" "$MSVC_DIR"
+          # shellcheck disable=SC2016  # literal script body, expanded when pdbcopy runs
+          printf '%s\n' '#!/usr/bin/env bash' '. "$(dirname "$0")"/msvcenv.sh' \
+            'SDKDEBUGBINDIR="$SDKBASE/Debuggers/x64"' \
+            '"$(dirname "$0")"/wine-msvc.sh "$SDKDEBUGBINDIR/pdbcopy.exe" "$@"' > "$MSVC_DIR/bin/x64/pdbcopy"
+          ln -sf ./pdbcopy "$MSVC_DIR/bin/x64/pdbcopy.exe"
+          chmod +x "$MSVC_DIR"/bin/x64/pdbcopy*
+          rm -rf /mnt/msvc-download
+          echo "UE_WINE_MSVC=$(realpath "$MSVC_DIR")" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: logic
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: satisfactorymodding/SatisfactoryModLoader
+          ref: ${{ env.SML_REF }}
+          persist-credentials: false
+          path: SML
+
+      - name: Stage the project in a short path (MSVC path limits)
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+        run: |
+          sudo mkdir -p /tmp/work && sudo chown "$USER" /tmp/work
+          mv "$GITHUB_WORKSPACE/SML" /tmp/work/SML
+          cp -r "$GITHUB_WORKSPACE/logic/mod/$PLUGIN" "/tmp/work/SML/Mods/$PLUGIN"
+
+      - name: Download, extract and register UE
+        env:
+          GH_TOKEN: ${{ secrets.UE_TOKEN }}
+        run: |
+          UE_DIR=/mnt/ue
+          sudo mkdir -p "$UE_DIR" && sudo chown "$USER" "$UE_DIR"
+          cd "$UE_DIR"
+          gh release download "$UE_TAG" --repo satisfactorymodding/UnrealEngine -p "UnrealEngine-CSS-Editor-Linux.tar.zst.*"
+          cat UnrealEngine-CSS-Editor-Linux.tar.zst.* | zstd -d | tar -xf -
+          rm UnrealEngine-CSS-Editor-Linux.tar.zst.*
+          ./Engine/Binaries/Linux/UnrealVersionSelector -register
+          mkdir -p Engine/Saved/UnrealBuildTool
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8" ?>' \
+            '<Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">' \
+            '  <BuildConfiguration><MaxParallelActions>4</MaxParallelActions></BuildConfiguration>' \
+            '</Configuration>' > Engine/Saved/UnrealBuildTool/BuildConfiguration.xml
+          echo "UE_DIR=$UE_DIR" >> "$GITHUB_ENV"
+          df -h / /mnt
+
+      - name: Download and integrate Wwise
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WWISE_EMAIL: ${{ secrets.WWISE_EMAIL }}
+          WWISE_PASSWORD: ${{ secrets.WWISE_PASSWORD }}
+        run: |
+          gh release download v0.3.1 --repo mircearoata/wwise-cli -p wwise-cli_linux_amd64 -O "$RUNNER_TEMP/wwise-cli"
+          chmod +x "$RUNNER_TEMP/wwise-cli"
+          cd /mnt
+          "$RUNNER_TEMP/wwise-cli" download --sdk-version "$WWISE_SDK" --filter Packages=SDK \
+            --filter DeploymentPlatforms=Windows_vc160 --filter DeploymentPlatforms=Windows_vc170 \
+            --filter DeploymentPlatforms=Linux --filter DeploymentPlatforms=
+          "$RUNNER_TEMP/wwise-cli" integrate-ue --integration-version "$WWISE_INTEGRATION" \
+            --project /tmp/work/SML/FactoryGame.uproject
+
+      - name: Build editor (Linux Development)
+        run: '"$UE_DIR/Engine/Build/BatchFiles/Linux/Build.sh" FactoryEditor Linux Development -project=/tmp/work/SML/FactoryGame.uproject'
+
+      - name: Package plugin (Win64 client + Linux server)
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+        run: |
+          ulimit -n 1048576 || ulimit -n "$(ulimit -Hn)"
+          "$UE_DIR/Engine/Build/BatchFiles/RunUAT.sh" -ScriptsForProject=/tmp/work/SML/FactoryGame.uproject \
+            PackagePlugin -Project=/tmp/work/SML/FactoryGame.uproject -dlcname="$PLUGIN" \
+            -merge -build -server -clientconfig=Shipping -serverconfig=Shipping \
+            -platform=Win64 -serverplatform=Linux -nocompileeditor -installed
+
+      - name: Upload the mod zip only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.plugin }}
+          path: /tmp/work/SML/Saved/ArchivedPlugins/${{ inputs.plugin }}/*.zip
+          if-no-files-found: error
+          retention-days: 30
