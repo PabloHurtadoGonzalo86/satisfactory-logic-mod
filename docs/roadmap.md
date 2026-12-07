@@ -145,7 +145,7 @@ menos 2. La prueba en el juego la tiene que hacer el dueño.
 | **0.2 Central de carbón** | Enlace genérico (`AFGBuildable`) y registro de nombres; `near`/`name`; sensores: llenado y **umbral** de inventarios, combustible y agua de generadores, máquina produciendo o en standby, energía y fusible; actuadores: standby, **regla del divisor inteligente**, luz | "Satisfactory Logic II": divisor inteligente y programable, luces y panel de luces | el ejemplo del dueño con 8 generadores en una partida de prueba | 10–14 |
 | 0.3 Energía y fluidos | estadísticas (1 s), baterías, prioridad, rearme de fusible, carga, nuclear, aumentador; depósitos, bombas y válvulas, extractores; cinta atascada, monitor, fusionador de prioridad; potencial como actuador analógico | "III": interruptor de prioridad, depósitos de fluido, válvula y bomba, batería, monitor de cinta | baterías y una planta de agua | 8–10 |
 | 0.4 Paridad redstone | **núcleo v2**: `edge`, `pulse n`, `counter`, `random`, `dlatch`, `bit n`; canales con nombre; cartel como pantalla; hora del día | "IV": carteles | trazas doradas, oráculo y mutantes en Linux; un contador en un cartel | 8–12 |
-| 0.5 Logística | trenes, andenes (carga o descarga), desvíos, señales; estaciones de camión; drones (lectura); depósito dimensional | **decisión del dueño** (trenes y drones baratos rompen la progresión) | estación que solo descarga si hay sitio | 8–10 |
+| 0.5 Logística | trenes, andenes (carga o descarga), desvíos, señales; estaciones de camión; drones (lectura); depósito dimensional | "V": trenes, estaciones, desvíos, camiones, drones y puertos (decidido por el dueño el 7-dic: todo en Tier 0) | estación que solo descarga si hay sitio | 8–10 |
 | 0.6 Escala y plantillas | umbrales grandes, escalas, bits, buses, `export`/`import`/`preset`, permisos; sumidero, fases, ascensor, jugadores | ninguno | plantilla importada en otra partida | 8–10 |
 | 0.7 Interfaz | RCO y ventana Slate (lista, conexiones, valores en vivo) | ninguno | uso sin chat, en multijugador | 12–20 |
 | 0.8 Edificios lógicos | edificios C++ con mallas vanilla; después, assets propios | "V": los edificios propios | colocar, guardar, desmontar | 15–30 |
@@ -210,8 +210,8 @@ por familia para no chocar en `ExecuteCommand`.
 
 ## Decisiones que necesita el dueño
 
-1. ¿Trenes, drones y estaciones también en Tier 0 casi gratis, o solo las piezas lógicas, los interruptores, los
-   divisores, las luces y los carteles?
+1. ~~¿Trenes, drones y estaciones también en Tier 0?~~ **Decidido (7-dic): sí, todo en Tier 0**, aunque cambie la
+   progresión del juego.
 2. ¿Un hito nuevo por versión (lo que recomiendo) o un solo hito ampliado, si la prueba demuestra que funciona?
 3. ¿Seleccionar edificios por proximidad (fiable) o esperar a validar la puntería en el servidor dedicado?
 4. ¿Aceptas que la 1.0 son 80–125 h y que en 48 h se llega a una 0.6?
