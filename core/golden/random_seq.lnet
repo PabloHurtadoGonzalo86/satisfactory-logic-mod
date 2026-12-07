@@ -1,0 +1,10 @@
+lnet 1
+c 1 random seed=0
+c 2 const v=15
+c 3 random seed=0
+c 4 actuator
+c 5 sensor
+c 6 random seed=0
+w 2.o 1.0
+w 1.o 4.0
+w 5.o 6.0

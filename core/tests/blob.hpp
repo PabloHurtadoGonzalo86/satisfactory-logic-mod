@@ -1,4 +1,4 @@
-// Independent codec of the v1 blob (02 section 6.2) and of both hashes. It is the test's only window
+// Independent codec of the v1 and v2 blob (02 section 6.2) and of both hashes. It is the test's only window
 // into the state of a Simulator (encode() is the one place the state is visible) and the only way to
 // inject an arbitrary legal state (decode of a blob built here).
 #pragma once
@@ -19,7 +19,7 @@ struct BlobComp {
 };
 
 struct BlobData {
-  std::uint16_t formatVersion = 1;
+  std::uint16_t formatVersion = 0;   // 0: the lowest version that holds comps, what encode writes (02 section 6.5)
   std::uint16_t semanticsVersion = 1;
   std::uint32_t hostStepMicros = 0;
   Tick tick = 0;
@@ -33,7 +33,10 @@ inline constexpr std::size_t kBlobTailBytes = 8;
 inline constexpr std::size_t kBlobRecordBytes = 11;
 inline constexpr std::size_t kBlobWireBytes = 10;
 
-std::vector<std::uint8_t> initialStateBytes(const Spec& s, unsigned seed);
+// The id only matters for a Random, whose initial s is mix(id * 65536 + seed) (01 section 6.1).
+std::vector<std::uint8_t> initialStateBytes(const Spec& s, unsigned seed, ComponentId id);
+// 1 when every component is of the v0 catalog, 2 when one is a core v2 kind.
+std::uint16_t lowestFormatVersion(const std::vector<BlobComp>& comps);
 
 std::vector<std::uint8_t> encodeBlob(const BlobData& d);
 // Structure only (magic, lengths, tail); false when the bytes are not a well-formed blob. Semantic

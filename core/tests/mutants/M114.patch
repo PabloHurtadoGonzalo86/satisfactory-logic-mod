@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/dlatch_reg
+# M114: DLatch digitaliza D (copia 15 o 0) en lugar de copiar el nibble intacto
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -313,7 +313,7 @@
+       }
+       case Kind::DLatch: {
+         const std::uint8_t data = nets[pinNet[pins]];  // the nibble intact, like the Delay
+-        nxt[at] = nets[pinNet[pins + 1]] > 0 ? data : cur[at];
++        nxt[at] = nets[pinNet[pins + 1]] > 0 ? static_cast<std::uint8_t>(data > 0 ? 15 : 0) : cur[at];
+         break;
+       }
+       case Kind::Bit: {

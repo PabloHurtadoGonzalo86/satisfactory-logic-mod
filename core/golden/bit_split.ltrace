@@ -1,0 +1,18 @@
+ltrace 1
+row 0 in 1=0 | st 2=0 3=0 4=0 5=0 | cmd | h=BD6C2DC936108102
+row 1 in 1=1 | st 2=0 3=0 4=0 5=0 | cmd | h=BD6C2DC936108102
+row 2 in 1=2 | st 2=15 3=0 4=0 5=0 | cmd | h=E1A2F4A19CA8099B
+row 3 in 1=3 | st 2=0 3=15 4=0 5=0 | cmd | h=A1D0E71AA282FAFB
+row 4 in 1=4 | st 2=15 3=15 4=0 5=0 | cmd | h=FD3E3B5030358FA2
+row 5 in 1=5 | st 2=0 3=0 4=15 5=0 | cmd | h=5A92244199160217
+row 6 in 1=6 | st 2=15 3=0 4=15 5=0 | cmd | h=A64DB74CE9AF537E
+row 7 in 1=7 | st 2=0 3=15 4=15 5=0 | cmd | h=667BA9C5EF8A44DE
+row 8 in 1=8 | st 2=15 3=15 4=15 5=0 | cmd | h=9A6431C8933B10B7
+row 9 in 1=9 | st 2=0 3=0 4=0 5=15 | cmd | h=BD6C30C93610861B
+row 10 in 1=10 | st 2=15 3=0 4=0 5=15 | cmd | h=E1A2F1A19CA80482
+row 11 in 1=11 | st 2=0 3=15 4=0 5=15 | cmd | h=A1D0E41AA282F5E2
+row 12 in 1=12 | st 2=15 3=15 4=0 5=15 | cmd | h=FD3E3E50303594BB
+row 13 in 1=13 | st 2=0 3=0 4=15 5=15 | cmd | h=5A9219419915EF66
+row 14 in 1=14 | st 2=15 3=0 4=15 5=15 | cmd | h=A64DB24CE9AF4AFF
+row 15 in 1=15 | st 2=0 3=15 4=15 5=15 | cmd | h=667BA4C5EF8A3C5F
+row 16 in 1=15 | st 2=15 3=15 4=15 5=15 | cmd | h=9A6426C8933AFE06

@@ -1,0 +1,10 @@
+lnet 1
+c 1 sensor
+c 2 edge m=rising
+c 3 edge m=falling
+c 4 edge m=both
+c 5 actuator
+w 1.o 2.0
+w 1.o 3.0
+w 1.o 4.0
+w 4.o 5.0

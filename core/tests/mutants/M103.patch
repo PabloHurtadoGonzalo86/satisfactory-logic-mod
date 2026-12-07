@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/edge_modes
+# M103: Edge no actualiza p: se queda con la muestra de la creación y no ve ningún flanco
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -276,7 +276,7 @@
+           }
+         }
+         nxt[at] = edge ? std::uint8_t{15} : std::uint8_t{0};
+-        nxt[at + 1] = static_cast<std::uint8_t>(high);
++        nxt[at + 1] = cur[at + 1];
+         break;
+       }
+       case Kind::Pulse: {

@@ -1,0 +1,13 @@
+# kills: T5, T12
+# M119: Counter acepta M = 0
+--- a/core/src/internal/spec_rules.cpp
++++ b/core/src/internal/spec_rules.cpp
+@@ -80,7 +80,7 @@
+       return spec.p0 > limits.maxPulse ? Status::LimitExceeded : Status::Ok;
+     case Kind::Counter:
+       // M in 1..15 is the catalog domain (the count is a nibble), not a cap: no Limits field, so BadSpec above it.
+-      if (spec.p2 != 0 || spec.p0 == 0 || spec.p0 > 15) return Status::BadSpec;
++      if (spec.p2 != 0 || spec.p0 > 15) return Status::BadSpec;
+       return spec.p1 <= static_cast<std::uint16_t>(CounterMode::Wrap) ? Status::Ok : Status::BadSpec;
+     case Kind::Bit:
+       return (spec.p1 == 0 && spec.p2 == 0 && spec.p0 <= 3) ? Status::Ok : Status::BadSpec;

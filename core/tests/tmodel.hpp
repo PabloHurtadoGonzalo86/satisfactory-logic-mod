@@ -28,14 +28,20 @@ enum class Status : std::uint8_t {
 };
 const char* statusName(Status s) noexcept;
 
-enum class Kind : std::uint8_t { Const = 1, Sensor, Actuator, Gate, Delay, Compare, Latch, Toggle, Clock };
+// 1..9: the v0 catalog; 10..15: core v2 (01 section 3.1), which only exist from blob formatVersion 2 on.
+enum class Kind : std::uint8_t {
+  Const = 1, Sensor, Actuator, Gate, Delay, Compare, Latch, Toggle, Clock, Edge, Pulse, Counter, Random, DLatch, Bit
+};
 enum class GateOp : std::uint8_t { And, Or, Xor };
 enum class CompareMode : std::uint8_t { Compare, Subtract };
+enum class EdgeMode : std::uint8_t { Rising, Falling, Both };
+enum class CounterMode : std::uint8_t { Clamp, Wrap };
 
 struct Limits {
   std::uint32_t maxComponents = 8192, maxWires = 32768, maxNetPins = 256, maxDelayCells = 65536;
   std::uint16_t maxDelay = 255, maxClockPeriod = 4096;
   std::uint8_t maxArity = 8;
+  std::uint16_t maxPulse = 4096;
 };
 
 struct Spec {
@@ -73,9 +79,33 @@ inline Spec specCompare(CompareMode m) { return Spec{Kind::Compare, u16(static_c
 inline Spec specLatch() { return Spec{Kind::Latch, 0, 0, 0}; }
 inline Spec specToggle() { return Spec{Kind::Toggle, 0, 0, 0}; }
 inline Spec specClock(unsigned period, unsigned high) { return Spec{Kind::Clock, u16(period), u16(high), 0}; }
+inline Spec specEdge(EdgeMode m) { return Spec{Kind::Edge, u16(static_cast<unsigned>(m)), 0, 0}; }
+inline Spec specPulse(unsigned n) { return Spec{Kind::Pulse, u16(n), 0, 0}; }
+inline Spec specCounter(unsigned top, CounterMode m) {
+  return Spec{Kind::Counter, u16(top), u16(static_cast<unsigned>(m)), 0};
+}
+inline Spec specRandom() { return Spec{Kind::Random, 0, 0, 0}; }
+inline Spec specDLatch() { return Spec{Kind::DLatch, 0, 0, 0}; }
+inline Spec specBit(unsigned n) { return Spec{Kind::Bit, u16(n), 0, 0}; }
+
+// Random (01 section 3.1), written independently of the core: SplitMix64 increment and finalizer.
+inline constexpr std::uint64_t kRandomGamma = 0x9E3779B97F4A7C15ULL;
+constexpr std::uint64_t splitMix(std::uint64_t z) noexcept {
+  z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+  z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
+  return z ^ (z >> 31U);
+}
+constexpr std::uint64_t randomStart(ComponentId id, unsigned seed) noexcept {
+  return splitMix(std::uint64_t{id} * 65536ULL + seed);
+}
+constexpr Signal randomNibble(std::uint64_t s) noexcept { return static_cast<Signal>(splitMix(s) >> 60U); }
 
 bool kindInRange(Kind k) noexcept;
+bool isCoreV2(Kind k) noexcept;                  // codes 10..15: need blob formatVersion 2
+// Latch, Toggle, Clock, Edge, Pulse, Counter, Random, DLatch: outside the theorem of 01 section 8 (Bit is memoryless).
+bool holdsMemory(Kind k) noexcept;
 const char* kindToken(Kind k) noexcept;          // lnet token: const sensor actuator gate delay cmp latch toggle clock
+                                                 // edge pulse counter random dlatch bit
 unsigned inputCount(const Spec& s) noexcept;     // meaningful for valid specs
 bool hasOutput(const Spec& s) noexcept;          // everything but the actuator
 bool pinValid(const Spec& s, std::uint8_t index) noexcept;
@@ -84,8 +114,8 @@ std::uint16_t restSeed(const Spec& s) noexcept;  // 01 section 6.1, last column
 std::uint64_t stateSpaceSize(const Spec& s) noexcept;   // |S_c|, saturating at 2^62
 
 // The status the spec gives a parameter set, and a parameter set with its seed. BadSpec: a malformed parameter (01 section 3,
-// p0..p2 unused = 0) or a seed outside its domain (01 section 6.1, B1); LimitExceeded: arity, Delay length or Clock period
-// above its Limits cap, whatever the catalog range says (01 section 7, B2). Order of the checks: malformed parameters, the
+// p0..p2 unused = 0) or a seed outside its domain (01 section 6.1, B1); LimitExceeded: arity, Delay length, Clock period
+// or Pulse length above its Limits cap, whatever the catalog range says (01 section 7, B2). Order of the checks: malformed parameters, the
 // caps (the Clock period before its high width), then the seed.
 Status checkParams(const Spec& s, const Limits& lim) noexcept;
 Status checkSpec(const Spec& s, unsigned seed, const Limits& lim) noexcept;

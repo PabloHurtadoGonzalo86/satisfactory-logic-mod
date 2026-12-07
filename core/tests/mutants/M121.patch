@@ -1,0 +1,13 @@
+# kills: T5, T12
+# M121: decode rechaza un Edge con p = 2, el estado con que se crea
+--- a/core/src/internal/spec_rules.cpp
++++ b/core/src/internal/spec_rules.cpp
+@@ -219,7 +219,7 @@
+       }
+       return true;
+     case Kind::Edge:
+-      return isNibbleMask(state[0]) && state[1] <= 2;
++      return isNibbleMask(state[0]) && state[1] <= 1;
+     case Kind::Pulse: {
+       const unsigned left = static_cast<unsigned>(state[0]) | (static_cast<unsigned>(state[1]) << 8);
+       return left <= spec.p0 && state[2] <= 1;

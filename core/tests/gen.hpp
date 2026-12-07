@@ -125,9 +125,12 @@ Scenario reduceScenario(const Scenario& sc, const std::function<bool(const Scena
 
 enum class Corruption : std::uint8_t {
   GateState7, ClockPhaseAtPeriod, DelaySlot16, NextIdAtMaxId, WireUnnormalized, WireUnsorted, WireDuplicate,
-  WireMissingComponent, WirePinOutOfRange, IdsNotAscending, UnusedParamNonzero, KindZero, KindTen, GateOpThree,
+  WireMissingComponent, WirePinOutOfRange, IdsNotAscending, UnusedParamNonzero, KindZero, KindSixteen, GateOpThree,
   GateArityZero, LatchState7, TogglePhaseTwo, ToggleLevel7, CompareState16, ActuatorState16, ClockPeriodOne,
-  ClockHighZero, ClockHighEqualsPeriod, DelayLengthZero, ExtraByteWithTail, kCount
+  ClockHighZero, ClockHighEqualsPeriod, DelayLengthZero, ExtraByteWithTail,
+  // core v2 (01 section 3.1, 02 section 6.5)
+  EdgePrevThree, EdgeLevel7, PulseCountAboveN, PulsePrevTwo, CounterAboveMax, CounterUpTwo, DLatchState16, BitState7,
+  EdgeModeThree, CounterMaxSixteen, BitIndexFour, CoreV2KindInV1, V2WithoutCoreV2Kind, kCount
 };
 const char* corruptionName(Corruption c) noexcept;
 // A blob (with a freshly computed tail) that violates exactly one invariant of 02 section 6.3; false if the

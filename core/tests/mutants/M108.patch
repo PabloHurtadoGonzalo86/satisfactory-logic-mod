@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/counter_modes
+# M108: Counter: con los dos pines altos se pierde la subida (no se anulan, gana la bajada)
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -293,7 +293,7 @@
+         const bool reset = nets[pinNet[pins + 2]] > 0;
+         const int tally = cur[at];
+         const int top = slot.p0;
+-        int moved = tally + ((upHigh && cur[at + 1] == 0) ? 1 : 0) - ((downHigh && cur[at + 2] == 0) ? 1 : 0);
++        int moved = tally + ((upHigh && cur[at + 1] == 0 && !downHigh) ? 1 : 0) - ((downHigh && cur[at + 2] == 0) ? 1 : 0);
+         if (static_cast<CounterMode>(slot.mode) == CounterMode::Clamp) {
+           moved = std::min(top, std::max(0, moved));
+         } else if (moved > top) {

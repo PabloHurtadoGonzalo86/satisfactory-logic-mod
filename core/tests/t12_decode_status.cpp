@@ -6,7 +6,9 @@
 //    bytes that are left (FormatCorrupt); a blob that fails later for another reason keeps that reason;
 //  - the limits of the whole netlist (total Delay cells, then pins per net) are judged last, after ids, nextId, wires and
 //    "no byte left over", so a blob that is corrupt anywhere is FormatCorrupt even when it also exceeds one of them;
-//  - the first component whose record fails decides, in id order, and the object decode was called on is never touched.
+//  - the first component whose record fails decides, in id order, and the object decode was called on is never touched;
+//  - formatVersion 2 (02 section 6.5): a kind 10..15 in a v1 blob is FormatCorrupt when its record is read (before its
+//    parameters), a v2 blob without one is FormatCorrupt after the last component (before nextId and the totals).
 // Both engines run them: the reference decoder checks the table, the core is checked against the table.
 // Not claimed: anything with several corrupt fields in which the spec does not order the checks (the earlier field wins).
 #include <string>
@@ -29,10 +31,12 @@ struct Probe {
   Status want = Status::Ok;
 };
 
-BlobComp comp(ComponentId id, const Spec& spec, unsigned seed = 0) { return BlobComp{id, spec, initialStateBytes(spec, seed)}; }
+BlobComp comp(ComponentId id, const Spec& spec, unsigned seed = 0) { return BlobComp{id, spec, initialStateBytes(spec, seed, id)}; }
 
-std::vector<std::uint8_t> blobOf(std::vector<BlobComp> comps, std::vector<Wire> wires, std::uint32_t nextId) {
+std::vector<std::uint8_t> blobOf(std::vector<BlobComp> comps, std::vector<Wire> wires, std::uint32_t nextId,
+                                 std::uint16_t formatVersion = 0) {
   BlobData d;
+  d.formatVersion = formatVersion;   // 0: the lowest that holds comps, as encode writes it
   d.nextId = nextId;
   d.comps = std::move(comps);
   d.wires = std::move(wires);
@@ -205,7 +209,7 @@ SLG_PROPERTY(T12_decode_check_order, 12,
                          cellsBlob({comp(3, specGate(GateOp::Or, false, 1)), BlobComp{4, specActuator(), {16}}}, oneWire, 5), Status::FormatCorrupt});
   {
     BlobComp unknown = comp(4, specActuator());
-    unknown.spec.kind = static_cast<Kind>(10);
+    unknown.spec.kind = static_cast<Kind>(16);   // 10..15 exist from formatVersion 2 on; 16 in none
     unknown.state.clear();
     probes.push_back(Probe{"Delay cells over the total, then a kind that does not exist", cells, cellsBlob({tail[0], unknown}, {}, 5), Status::FormatCorrupt});
   }
@@ -255,6 +259,91 @@ SLG_PROPERTY(T12_decode_check_order, 12,
   probes.push_back(Probe{"more components than the limit, and than the bytes", few, rawBlob(1, 4, 0, {}), Status::LimitExceeded});
   probes.push_back(Probe{"more wires than the limit, and than the bytes", few, rawBlob(1, 0, 4, {}), Status::LimitExceeded});
   probes.push_back(Probe{"components within the limit but not within the bytes", few, rawBlob(1, 3, 0, {}), Status::FormatCorrupt});
+  run(ctx, factory, probes);
+}
+
+SLG_PROPERTY(T12_decode_core_v2, 12,
+             "formatVersion 2: kinds 10..15 only in v2, v2 only with one of them, their parameters (Pulse length capped) and states judged like the rest (02 sections 6.3 and 6.5)",
+             RunOn::Both) {
+  std::vector<Probe> probes;
+  const Limits dflt;
+  const Spec v2Specs[] = {specEdge(EdgeMode::Rising), specEdge(EdgeMode::Falling), specEdge(EdgeMode::Both), specPulse(1), specPulse(4096),
+                          specCounter(1, CounterMode::Clamp), specCounter(15, CounterMode::Wrap), specRandom(), specDLatch(),
+                          specBit(0), specBit(3)};
+  for (const Spec& sp : v2Specs) {
+    probes.push_back(Probe{cat(kindToken(sp.kind), " p0=", sp.p0, " in a v2 blob"), dflt, blobOf({comp(1, sp)}, {}, 2, 2), Status::Ok});
+    probes.push_back(Probe{cat(kindToken(sp.kind), " p0=", sp.p0, " in a v1 blob"), dflt, blobOf({comp(1, sp)}, {}, 2, 1), Status::FormatCorrupt});
+  }
+  // the version check of a kind comes before its parameters: in v1 a Pulse above its cap is corrupt, in v2 over the cap
+  probes.push_back(Probe{"Pulse(4097) in a v2 blob", dflt, blobOf({comp(1, specPulse(4097))}, {}, 2, 2), Status::LimitExceeded});
+  probes.push_back(Probe{"Pulse(4097) in a v1 blob", dflt, blobOf({comp(1, specPulse(4097))}, {}, 2, 1), Status::FormatCorrupt});
+  probes.push_back(Probe{"Pulse(65535) with no state after it", dflt,
+                         [] { std::vector<std::uint8_t> b = rawBlob(2, 1, 0, recordOf(1, specPulse(65535))); b[4] = 2; refreshTail(b); return b; }(),
+                         Status::LimitExceeded});
+  Limits pulse10;
+  pulse10.maxPulse = 10;
+  probes.push_back(Probe{"Pulse(10) with maxPulse 10", pulse10, blobOf({comp(1, specPulse(10))}, {}, 2), Status::Ok});
+  probes.push_back(Probe{"Pulse(11) with maxPulse 10", pulse10, blobOf({comp(1, specPulse(11))}, {}, 2), Status::LimitExceeded});
+  // malformed parameters: FormatCorrupt, ahead of the Pulse cap too
+  const auto withParams = [](Spec sp, unsigned p0, unsigned p1, unsigned p2) {
+    sp.p0 = u16(p0);
+    sp.p1 = u16(p1);
+    sp.p2 = u16(p2);
+    return sp;
+  };
+  const std::pair<const char*, Spec> malformed[] = {
+      {"Pulse(0)", withParams(specPulse(1), 0, 0, 0)},
+      {"Pulse(5000) with an unused parameter", withParams(specPulse(1), 5000, 1, 0)},
+      {"Edge mode 3", withParams(specEdge(EdgeMode::Rising), 3, 0, 0)},
+      {"Edge with p1 = 1", withParams(specEdge(EdgeMode::Rising), 0, 1, 0)},
+      {"Counter M = 0", withParams(specCounter(1, CounterMode::Clamp), 0, 0, 0)},
+      {"Counter M = 16 (M is a nibble, not a cap)", withParams(specCounter(1, CounterMode::Clamp), 16, 0, 0)},
+      {"Counter mode 2", withParams(specCounter(3, CounterMode::Clamp), 3, 2, 0)},
+      {"Counter with p2 = 1", withParams(specCounter(3, CounterMode::Clamp), 3, 0, 1)},
+      {"Random with p0 = 1", withParams(specRandom(), 1, 0, 0)},
+      {"DLatch with p1 = 1", withParams(specDLatch(), 0, 1, 0)},
+      {"Bit(4)", withParams(specBit(0), 4, 0, 0)},
+      {"Bit with p2 = 1", withParams(specBit(0), 1, 0, 1)}};
+  for (const auto& [what, sp] : malformed) {
+    probes.push_back(Probe{what, dflt, blobOf({BlobComp{1, sp, initialStateBytes(sp, 0, 1)}}, {}, 2, 2), Status::FormatCorrupt});
+  }
+  // states out of their domain
+  const std::pair<const char*, BlobComp> states[] = {
+      {"Edge p = 3", BlobComp{1, specEdge(EdgeMode::Both), {0, 3}}},
+      {"Edge q = 7", BlobComp{1, specEdge(EdgeMode::Both), {7, 0}}},
+      {"Pulse(300) c = 301", BlobComp{1, specPulse(300), {45, 1, 0}}},
+      {"Pulse(3) p = 2", BlobComp{1, specPulse(3), {0, 0, 2}}},
+      {"Counter(5) c = 6", BlobComp{1, specCounter(5, CounterMode::Wrap), {6, 0, 0}}},
+      {"Counter(5) b = 2", BlobComp{1, specCounter(5, CounterMode::Wrap), {0, 0, 2}}},
+      {"DLatch 16", BlobComp{1, specDLatch(), {16}}},
+      {"Bit 7", BlobComp{1, specBit(1), {7}}}};
+  for (const auto& [what, c] : states) probes.push_back(Probe{what, dflt, blobOf({c}, {}, 2, 2), Status::FormatCorrupt});
+  probes.push_back(Probe{"Edge 0/2 (no previous sample)", dflt, blobOf({BlobComp{1, specEdge(EdgeMode::Falling), {15, 2}}}, {}, 2, 2), Status::Ok});
+  probes.push_back(Probe{"Pulse(300) c = 300", dflt, blobOf({BlobComp{1, specPulse(300), {44, 1, 1}}}, {}, 2, 2), Status::Ok});
+  probes.push_back(Probe{"Random with every byte 0xFF", dflt,
+                         blobOf({BlobComp{1, specRandom(), std::vector<std::uint8_t>(8, 0xFF)}}, {}, 2, 2), Status::Ok});
+  // v2 without a core v2 kind: corrupt right after the last component, before nextId and the totals of the netlist
+  probes.push_back(Probe{"a v1 netlist written as v2", dflt, blobOf({comp(1, specSensor()), comp(2, specNot(), 15)}, {}, 3, 2), Status::FormatCorrupt});
+  probes.push_back(Probe{"an empty netlist written as v2", dflt, blobOf({}, {}, 1, 2), Status::FormatCorrupt});
+  Limits cells;
+  cells.maxDelayCells = 10;
+  probes.push_back(Probe{"a v1 netlist written as v2, over the Delay cells as well", cells,
+                         blobOf({comp(1, specDelay(8)), comp(2, specDelay(8))}, {}, 3, 2), Status::FormatCorrupt});
+  probes.push_back(Probe{"a v1 netlist written as v2 with a parameter above its cap", dflt,
+                         blobOf({comp(1, specDelay(300))}, {}, 2, 2), Status::LimitExceeded});
+  probes.push_back(Probe{"core v2 kinds in v2, over the Delay cells", cells,
+                         blobOf({comp(1, specDelay(8)), comp(2, specDelay(8)), comp(3, specBit(0))}, {}, 4, 2), Status::LimitExceeded});
+  // a kind 10..15 in v1 is judged when its record is read: an earlier corrupt record decides, a later one does not
+  probes.push_back(Probe{"a Gate with state 7, then an Edge, in v1", dflt,
+                         blobOf({BlobComp{1, specGate(GateOp::Or, false, 1), {7}}, comp(2, specEdge(EdgeMode::Rising))}, {}, 3, 1), Status::FormatCorrupt});
+  probes.push_back(Probe{"a Delay above its cap, then an Edge, in v1", dflt,
+                         blobOf({comp(1, specDelay(300)), comp(2, specEdge(EdgeMode::Rising))}, {}, 3, 1), Status::LimitExceeded});
+  // the versions themselves
+  probes.push_back(Probe{"formatVersion 3", dflt, blobOf({comp(1, specBit(0))}, {}, 2, 3), Status::FormatTooNew});
+  probes.push_back(Probe{"formatVersion 65535", dflt, blobOf({comp(1, specBit(0))}, {}, 2, 0xFFFF), Status::FormatTooNew});
+  probes.push_back(Probe{"formatVersion 0", dflt,
+                         [&] { std::vector<std::uint8_t> b = blobOf({comp(1, specBit(0))}, {}, 2, 2); b[4] = 0; refreshTail(b); return b; }(),
+                         Status::FormatCorrupt});
   run(ctx, factory, probes);
 }
 

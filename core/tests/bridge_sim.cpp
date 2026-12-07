@@ -49,6 +49,7 @@ slg::Limits toSlg(const Limits& l) {
   r.maxDelay = l.maxDelay;
   r.maxClockPeriod = l.maxClockPeriod;
   r.maxArity = l.maxArity;
+  r.maxPulse = l.maxPulse;
   return r;
 }
 Status fromSlg(slg::Status s) { return static_cast<Status>(static_cast<std::uint8_t>(s)); }
@@ -203,6 +204,17 @@ std::vector<FactoryCase> factoryCases() {
       {"makeClock(8, 4)", specFromSlg(slg::makeClock(8, 4)), specClock(8, 4)},
       {"makeClock(6, 3)", specFromSlg(slg::makeClock(6, 3)), specClock(6, 3)},
       {"makeClock(4096, 4095)", specFromSlg(slg::makeClock(4096, 4095)), specClock(4096, 4095)},
+      {"makeEdge(Rising)", specFromSlg(slg::makeEdge(slg::EdgeMode::Rising)), specEdge(slgt::EdgeMode::Rising)},
+      {"makeEdge(Falling)", specFromSlg(slg::makeEdge(slg::EdgeMode::Falling)), specEdge(slgt::EdgeMode::Falling)},
+      {"makeEdge(Both)", specFromSlg(slg::makeEdge(slg::EdgeMode::Both)), specEdge(slgt::EdgeMode::Both)},
+      {"makePulse(1)", specFromSlg(slg::makePulse(1)), specPulse(1)},
+      {"makePulse(4096)", specFromSlg(slg::makePulse(4096)), specPulse(4096)},
+      {"makeCounter(3, Clamp)", specFromSlg(slg::makeCounter(3, slg::CounterMode::Clamp)), specCounter(3, slgt::CounterMode::Clamp)},
+      {"makeCounter(15, Wrap)", specFromSlg(slg::makeCounter(15, slg::CounterMode::Wrap)), specCounter(15, slgt::CounterMode::Wrap)},
+      {"makeRandom()", specFromSlg(slg::makeRandom()), specRandom()},
+      {"makeDLatch()", specFromSlg(slg::makeDLatch()), specDLatch()},
+      {"makeBit(0)", specFromSlg(slg::makeBit(0)), specBit(0)},
+      {"makeBit(3)", specFromSlg(slg::makeBit(3)), specBit(3)},
   };
 }
 

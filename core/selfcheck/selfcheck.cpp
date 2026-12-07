@@ -126,10 +126,17 @@ unsigned inputCount(const Spec& spec) {
     case Kind::Actuator:
     case Kind::Delay:
     case Kind::Toggle:
+    case Kind::Edge:
+    case Kind::Pulse:
+    case Kind::Random:
+    case Kind::Bit:
       return 1;
     case Kind::Compare:
     case Kind::Latch:
+    case Kind::DLatch:
       return 2;
+    case Kind::Counter:
+      return 3;
     case Kind::Gate:
       return spec.p2;
     case Kind::Const:
@@ -141,7 +148,7 @@ unsigned inputCount(const Spec& spec) {
 }
 
 Spec randomSpec(SplitMix64& rng) {
-  const std::uint32_t pick = rng.below(18);
+  const std::uint32_t pick = rng.below(24);
   if (pick < 1) {
     return slg::makeConst(static_cast<std::uint16_t>(rng.below(16)));
   }
@@ -158,6 +165,15 @@ Spec randomSpec(SplitMix64& rng) {
   if (pick < 15) return Spec{Kind::Compare, static_cast<std::uint16_t>(rng.below(2)), 0, 0};
   if (pick < 16) return slg::makeLatch();
   if (pick < 17) return slg::makeToggle();
+  // core v2 (01 section 3.1)
+  if (pick == 18) return slg::makeEdge(static_cast<slg::EdgeMode>(rng.below(3)));
+  if (pick == 19) return slg::makePulse(static_cast<std::uint16_t>(1 + rng.below(6)));
+  if (pick == 20) {
+    return slg::makeCounter(static_cast<std::uint16_t>(1 + rng.below(15)), static_cast<slg::CounterMode>(rng.below(2)));
+  }
+  if (pick == 21) return slg::makeRandom();
+  if (pick == 22) return slg::makeDLatch();
+  if (pick == 23) return slg::makeBit(static_cast<std::uint16_t>(rng.below(4)));
   const std::uint32_t period = 2 + rng.below(9);
   const std::uint32_t high = 1 + rng.below(period - 1);
   return Spec{Kind::Clock, static_cast<std::uint16_t>(period), static_cast<std::uint16_t>(high), 0};
@@ -173,13 +189,21 @@ std::uint16_t randomSeed(SplitMix64& rng, const Spec& spec) {
     case Kind::Gate:
     case Kind::Latch:
     case Kind::Toggle:
+    case Kind::Edge:
+    case Kind::Bit:
       return static_cast<std::uint16_t>(rng.below(2) * 15);
     case Kind::Delay:
     case Kind::Compare:
     case Kind::Actuator:
+    case Kind::DLatch:
       return static_cast<std::uint16_t>(rng.below(16));
     case Kind::Clock:
       return static_cast<std::uint16_t>(rng.below(spec.p0));
+    case Kind::Pulse:
+    case Kind::Counter:
+      return static_cast<std::uint16_t>(rng.below(spec.p0 + 1U));
+    case Kind::Random:
+      return static_cast<std::uint16_t>(rng.below(65536));
   }
   return 0;
 }

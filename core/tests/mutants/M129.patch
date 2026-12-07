@@ -1,0 +1,13 @@
+# kills: T7
+# M129: settlingBounds pesa un Bit como 0 en lugar de 1
+--- a/core/src/lint.cpp
++++ b/core/src/lint.cpp
+@@ -161,7 +161,7 @@
+     case Kind::Counter:
+     case Kind::Random:
+     case Kind::DLatch:
+-    case Kind::Bit:
++    case Kind::Bit: return 0;
+     case Kind::Actuator:
+       return 1;
+     case Kind::Delay:

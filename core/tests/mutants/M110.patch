@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/counter_modes
+# M110: Counter Wrap se queda en 0 al bajar en lugar de pasar a M
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -299,7 +299,7 @@
+         } else if (moved > top) {
+           moved = 0;
+         } else if (moved < 0) {
+-          moved = top;
++          moved = 0;
+         }
+         nxt[at] = reset ? std::uint8_t{0} : static_cast<std::uint8_t>(moved);
+         nxt[at + 1] = upHigh ? std::uint8_t{1} : std::uint8_t{0};

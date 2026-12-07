@@ -4,7 +4,9 @@
 //    decode was called on is left untouched;
 //  - invariants broken with the tail recomputed (Gate state 7, Clock phase >= P, Delay slot 16, nextId <= a
 //    present id, an unnormalized wire, ...) give FormatCorrupt;
-//  - a version above the supported one gives FormatTooNew without looking further (a bad tail included);
+//  - a version above the supported one (formatVersion 3, semanticsVersion 2) gives FormatTooNew without looking further
+//    (a bad tail included); a v1 blob is read and rewritten byte for byte, one with core v2 kinds comes out as v2, and
+//    each version holding what the other must not (a kind 10..15 in v1, v2 without one) is FormatCorrupt;
 //  - every limit exceeded gives LimitExceeded (a parameter above its cap included, ambiguities B2); random mutations
 //    with a recomputed tail are classified, exactly, like the reference decoder (the order of 02 section 6.3) and never
 //    crash (run it under the sanitizers).
@@ -40,6 +42,22 @@ Model richModel() {
   return m;
 }
 
+// The six kinds of core v2 (01 section 3.1) next to two of v1: its blob is formatVersion 2. Pulse(300) puts c in both bytes.
+Model richModelV2() {
+  Model m;
+  m.comps = {CompDef{1, specSensor(), 0}, CompDef{2, specSensor(), 0}, CompDef{3, specConst(15), 0},
+             CompDef{4, specEdge(EdgeMode::Both), 0}, CompDef{5, specPulse(300), 0},
+             CompDef{6, specCounter(5, CounterMode::Wrap), 3}, CompDef{7, specRandom(), 7}, CompDef{8, specDLatch(), 9},
+             CompDef{9, specBit(2), 15}, CompDef{10, specActuator(), 0}, CompDef{11, specEdge(EdgeMode::Rising), 0},
+             CompDef{12, specCounter(15, CounterMode::Clamp), 0}};
+  m.wires = {makeWire(outPin(1), inPin(4, 0)), makeWire(outPin(1), inPin(5, 0)), makeWire(outPin(1), inPin(6, 0)),
+             makeWire(outPin(2), inPin(6, 1)), makeWire(outPin(3), inPin(7, 0)), makeWire(outPin(1), inPin(8, 0)),
+             makeWire(outPin(2), inPin(8, 1)), makeWire(outPin(1), inPin(9, 0)), makeWire(outPin(7), inPin(10, 0)),
+             makeWire(outPin(5), inPin(10, 0)), makeWire(outPin(2), inPin(12, 0))};
+  m.sortAndNormalize();
+  return m;
+}
+
 std::vector<std::uint8_t> bytesOf(const std::string& s) { return std::vector<std::uint8_t>(s.begin(), s.end()); }
 
 std::string loadGolden(const char* name) {
@@ -60,10 +78,10 @@ struct Victim {
   Limits limits;
 };
 
-bool makeVictim(const EngineFactory& f, const Limits& lim, Victim& v, std::string& err) {
+bool makeVictim(const EngineFactory& f, const Limits& lim, Victim& v, std::string& err, bool coreV2 = false) {
   v.limits = lim;
   v.engine = f.make(lim, 77);
-  if (v.engine->apply(opsForModel(richModel())) != Status::Ok) {
+  if (v.engine->apply(opsForModel(coreV2 ? richModelV2() : richModel())) != Status::Ok) {
     err = "building the victim netlist failed";
     return false;
   }
@@ -94,6 +112,14 @@ std::string checkDecode(const EngineFactory& f, Victim& v, const std::vector<std
 }
 
 void exhaustive(Ctx& ctx, const EngineFactory& f, const std::vector<std::uint8_t>& fixture, const char* name) {
+  if (fixture.size() > 5) {
+    // what was read comes back byte for byte, so the version too: 1 for a v1 netlist (G7, all_kinds), 2 with core v2 kinds
+    BlobData d;
+    if (parseBlob(fixture, d)) {
+      SLG_CHECK_MSG(ctx, d.formatVersion == lowestFormatVersion(d.comps),
+                    cat(name, ": formatVersion ", d.formatVersion, " is not the lowest that holds the netlist (02 section 6.5)"));
+    }
+  }
   Victim v;
   std::string err;
   if (!makeVictim(f, Limits{}, v, err)) {
@@ -166,25 +192,51 @@ SLG_PROPERTY(T12_blob_robustness, 12, "decode is strict and total: round trip, o
   exhaustive(ctx, factory, v.bytes, "all kinds");
   const std::string golden = loadGolden("all_kinds.slgc");
   if (!golden.empty()) exhaustive(ctx, factory, bytesOf(golden), "all_kinds.slgc");
-  if (ctx.tooManyFailures()) return;
-
-  // invariants broken with a recomputed tail
-  BlobData base;
-  if (!parseBlob(v.bytes, base)) {
-    SLG_FAIL(ctx, "the engine's own blob does not parse");
+  Victim v2;
+  if (!makeVictim(factory, Limits{}, v2, err, true)) {
+    SLG_FAIL(ctx, err);
     return;
   }
-  for (unsigned k = 0; k < static_cast<unsigned>(Corruption::kCount); ++k) {
-    std::vector<std::uint8_t> bad;
-    if (!corruptBlob(base, static_cast<Corruption>(k), bad)) continue;
-    Status got = Status::Ok;
-    const std::string why = checkDecode(factory, v, bad, Limits{}, corruptionName(static_cast<Corruption>(k)), &got);
-    SLG_CHECK_MSG(ctx, why.empty(), why);
-    SLG_CHECK_MSG(ctx, got == Status::FormatCorrupt, cat(corruptionName(static_cast<Corruption>(k)), " must give FormatCorrupt, got ", statusName(got)));
+  SLG_CHECK_MSG(ctx, v2.bytes.size() > 6 && v2.bytes[4] == 2 && v2.bytes[5] == 0, "a netlist with core v2 kinds must be written as formatVersion 2");
+  SLG_CHECK_MSG(ctx, v.bytes.size() > 6 && v.bytes[4] == 1 && v.bytes[5] == 0, "a netlist of v1 kinds must still be written as formatVersion 1");
+  exhaustive(ctx, factory, v2.bytes, "core v2 kinds");
+  const std::string goldenV2 = loadGolden("v2_kinds.slgc");
+  if (!goldenV2.empty()) exhaustive(ctx, factory, bytesOf(goldenV2), "v2_kinds.slgc");
+  if (ctx.tooManyFailures()) return;
+
+  // invariants broken with a recomputed tail, on the v1 and on the v2 victim
+  for (const Victim* victim : {&v, &v2}) {
+    BlobData base;
+    if (!parseBlob(victim->bytes, base)) {
+      SLG_FAIL(ctx, "the engine's own blob does not parse");
+      return;
+    }
+    for (unsigned k = 0; k < static_cast<unsigned>(Corruption::kCount); ++k) {
+      std::vector<std::uint8_t> bad;
+      if (!corruptBlob(base, static_cast<Corruption>(k), bad)) continue;
+      Status got = Status::Ok;
+      const std::string why = checkDecode(factory, v, bad, Limits{}, corruptionName(static_cast<Corruption>(k)), &got);
+      SLG_CHECK_MSG(ctx, why.empty(), why);
+      SLG_CHECK_MSG(ctx, got == Status::FormatCorrupt,
+                    cat(corruptionName(static_cast<Corruption>(k)), victim == &v2 ? " (v2 victim)" : "", " must give FormatCorrupt, got ", statusName(got)));
+    }
+  }
+  // the two versions: v1 bytes relabelled 2 and v2 bytes relabelled 1 are corrupt, tail fixed or not (02 section 6.3)
+  for (const Victim* victim : {&v, &v2}) {
+    for (bool fixTail : {true, false}) {
+      std::vector<std::uint8_t> b = victim->bytes;
+      b[4] = u8(victim == &v ? 2U : 1U);
+      if (fixTail) refreshTail(b);
+      Status got = Status::Ok;
+      const std::string why = checkDecode(factory, v, b, Limits{}, victim == &v ? "a v1 netlist labelled formatVersion 2" : "core v2 kinds labelled formatVersion 1", &got);
+      SLG_CHECK_MSG(ctx, why.empty() && got == Status::FormatCorrupt,
+                    cat(victim == &v ? "a v1 netlist labelled 2" : "core v2 kinds labelled 1", fixTail ? "" : " with a stale tail", ": ", statusName(got), " ", why));
+    }
   }
   // versions: higher is FormatTooNew without looking further (a wrong tail included); lower has no migration
   for (std::size_t at : {std::size_t{4}, std::size_t{6}}) {
     for (unsigned newVersion : {2U, 3U, 255U, 256U, 65535U}) {
+      if (at == 4 && newVersion == 2) continue;   // formatVersion 2 is supported (checked above and with the v2 victim)
       for (bool fixTail : {true, false}) {
         std::vector<std::uint8_t> b = v.bytes;
         b[at] = u8(newVersion & 0xFFU);
@@ -202,6 +254,20 @@ SLG_PROPERTY(T12_blob_robustness, 12, "decode is strict and total: round trip, o
     refreshTail(zero);
     SLG_CHECK_MSG(ctx, v.engine->decodeDirect(zero, Limits{}) != Status::Ok, "version 0 has no migration and must be rejected");
     SLG_CHECK(ctx, v.engine->encode() == v.bytes);
+    // the same on the v2 victim: 3 and up (formatVersion), 2 and up (semanticsVersion) are too new; 0 is corrupt
+    for (unsigned newVersion : {3U, 256U, 65535U}) {
+      std::vector<std::uint8_t> b = v2.bytes;
+      b[at] = u8(newVersion & 0xFFU);
+      b[at + 1] = u8(newVersion >> 8);
+      const Status got = v2.engine->decodeDirect(b, Limits{});
+      SLG_CHECK_MSG(ctx, got == Status::FormatTooNew, cat("v2 victim, version ", newVersion, " at byte ", at, ": ", statusName(got)));
+    }
+    std::vector<std::uint8_t> zero2 = v2.bytes;
+    zero2[at] = 0;
+    zero2[at + 1] = 0;
+    refreshTail(zero2);
+    SLG_CHECK_MSG(ctx, v2.engine->decodeDirect(zero2, Limits{}) == Status::FormatCorrupt, "version 0 on the v2 victim must be FormatCorrupt");
+    SLG_CHECK(ctx, v2.engine->encode() == v2.bytes);
   }
   // limits: each one exceeded gives LimitExceeded
   {

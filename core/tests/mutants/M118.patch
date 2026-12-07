@@ -1,0 +1,13 @@
+# kills: T5, T11
+# M118: Pulse no exige p2 = 0: un parámetro no usado junto a un largo por encima del tope da LimitExceeded
+--- a/core/src/internal/spec_rules.cpp
++++ b/core/src/internal/spec_rules.cpp
+@@ -76,7 +76,7 @@
+                                                                                                     : Status::BadSpec;
+     case Kind::Pulse:
+       // 01 section 7: n = 0 or an unused parameter is malformed before the length is held to its cap.
+-      if (spec.p1 != 0 || spec.p2 != 0 || spec.p0 == 0) return Status::BadSpec;
++      if (spec.p1 != 0 || spec.p0 == 0) return Status::BadSpec;
+       return spec.p0 > limits.maxPulse ? Status::LimitExceeded : Status::Ok;
+     case Kind::Counter:
+       // M in 1..15 is the catalog domain (the count is a nibble), not a cap: no Limits field, so BadSpec above it.

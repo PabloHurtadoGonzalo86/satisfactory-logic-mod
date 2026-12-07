@@ -34,6 +34,12 @@ Spec genSpecOfKind(SplitMix64& rng, Kind k, bool allowWide) {
       const unsigned p = 2 + rng.pick(8);
       return specClock(p, 1 + rng.pick(p - 1));
     }
+    case Kind::Edge: return specEdge(static_cast<EdgeMode>(rng.pick(3)));
+    case Kind::Pulse: return specPulse(rng.chance(85, 100) ? 1 + rng.pick(5) : 6 + rng.pick(300));
+    case Kind::Counter: return specCounter(rng.chance(70, 100) ? 1 + rng.pick(4) : 1 + rng.pick(15), static_cast<CounterMode>(rng.pick(2)));
+    case Kind::Random: return specRandom();
+    case Kind::DLatch: return specDLatch();
+    case Kind::Bit: return specBit(rng.pick(4));
   }
   return specConst(0);
 }
@@ -41,15 +47,21 @@ Spec genSpecOfKind(SplitMix64& rng, Kind k, bool allowWide) {
 Spec genSpec(SplitMix64& rng, bool allowWide) {
   const unsigned r = rng.pick(100);
   Kind k;
-  if (r < 28) k = Kind::Gate;
-  else if (r < 38) k = Kind::Delay;
-  else if (r < 46) k = Kind::Compare;
-  else if (r < 54) k = Kind::Latch;
-  else if (r < 60) k = Kind::Toggle;
-  else if (r < 65) k = Kind::Clock;
-  else if (r < 73) k = Kind::Const;
-  else if (r < 87) k = Kind::Sensor;
-  else k = Kind::Actuator;
+  if (r < 25) k = Kind::Gate;
+  else if (r < 34) k = Kind::Delay;
+  else if (r < 41) k = Kind::Compare;
+  else if (r < 48) k = Kind::Latch;
+  else if (r < 53) k = Kind::Toggle;
+  else if (r < 57) k = Kind::Clock;
+  else if (r < 64) k = Kind::Const;
+  else if (r < 76) k = Kind::Sensor;
+  else if (r < 86) k = Kind::Actuator;
+  else if (r < 89) k = Kind::Edge;        // the core v2 catalog: 14 in 100
+  else if (r < 91) k = Kind::Pulse;
+  else if (r < 93) k = Kind::Counter;
+  else if (r < 95) k = Kind::Random;
+  else if (r < 97) k = Kind::DLatch;
+  else k = Kind::Bit;
   return genSpecOfKind(rng, k, allowWide);
 }
 
@@ -62,6 +74,10 @@ unsigned genSeed(SplitMix64& rng, const Spec& s) {
       return r == 0 ? 0U : r == 1 ? 15U : rng.pick(16);
     }
     case Kind::Clock: return rng.pick(s.p0);
+    case Kind::Edge: case Kind::Bit: return rng.coin() ? 15U : 0U;
+    case Kind::DLatch: return rng.pick(16);
+    case Kind::Pulse: case Kind::Counter: return rng.chance(1, 2) ? 0U : rng.pick(s.p0 + 1U);
+    case Kind::Random: return rng.chance(1, 4) ? 65535U : rng.pick(65536);
   }
   return 0;
 }
@@ -195,7 +211,8 @@ Model genDag(SplitMix64& rng, const DagConfig& cfg) {
       } else {
         const unsigned r = rng.pick(100);
         Kind k = Kind::Gate;
-        if (r < 60) k = Kind::Gate;
+        if (r < 52) k = Kind::Gate;
+        else if (r < 60) k = Kind::Bit;   // memoryless, inside the theorem of 01 section 8
         else if (r < 72) k = cfg.withCompare ? Kind::Compare : Kind::Gate;
         else if (r < 85) k = cfg.withDelay ? Kind::Delay : Kind::Gate;
         else k = Kind::Actuator;
@@ -350,6 +367,18 @@ BlobData randomLegalState(SplitMix64& rng, const Model& m, Tick tick) {
       case Kind::Delay:
         for (std::uint8_t& v : c.state) v = u8(rng.pick(16));
         break;
+      case Kind::Edge: c.state = {u8(rng.coin() ? 15 : 0), u8(rng.pick(3))}; break;
+      case Kind::Pulse: {
+        const unsigned left = rng.pick(c.spec.p0 + 1U);
+        c.state = {u8(left & 0xFFU), u8(left >> 8), u8(rng.pick(2))};
+        break;
+      }
+      case Kind::Counter: c.state = {u8(rng.pick(c.spec.p0 + 1U)), u8(rng.pick(2)), u8(rng.pick(2))}; break;
+      case Kind::Random:
+        for (std::uint8_t& v : c.state) v = u8(rng.pick(256));
+        break;
+      case Kind::DLatch: c.state[0] = u8(rng.pick(16)); break;
+      case Kind::Bit: c.state[0] = rng.coin() ? 15 : 0; break;
     }
   }
   return d;
@@ -886,9 +915,11 @@ const char* corruptionName(Corruption c) noexcept {
   static const char* const names[] = {
       "GateState7", "ClockPhaseAtPeriod", "DelaySlot16", "NextIdAtMaxId", "WireUnnormalized", "WireUnsorted",
       "WireDuplicate", "WireMissingComponent", "WirePinOutOfRange", "IdsNotAscending", "UnusedParamNonzero", "KindZero",
-      "KindTen", "GateOpThree", "GateArityZero", "LatchState7", "TogglePhaseTwo", "ToggleLevel7", "CompareState16",
+      "KindSixteen", "GateOpThree", "GateArityZero", "LatchState7", "TogglePhaseTwo", "ToggleLevel7", "CompareState16",
       "ActuatorState16", "ClockPeriodOne", "ClockHighZero", "ClockHighEqualsPeriod", "DelayLengthZero",
-      "ExtraByteWithTail"};
+      "ExtraByteWithTail", "EdgePrevThree", "EdgeLevel7", "PulseCountAboveN", "PulsePrevTwo", "CounterAboveMax",
+      "CounterUpTwo", "DLatchState16", "BitState7", "EdgeModeThree", "CounterMaxSixteen", "BitIndexFour",
+      "CoreV2KindInV1", "V2WithoutCoreV2Kind"};
   const auto i = static_cast<unsigned>(c);
   return i < sizeof(names) / sizeof(names[0]) ? names[i] : "?";
 }
@@ -958,9 +989,9 @@ bool corruptBlob(const BlobData& base, Corruption c, std::vector<std::uint8_t>& 
       break;
     }
     case Corruption::KindZero:
-    case Corruption::KindTen: {
+    case Corruption::KindSixteen: {   // unknown in every version (v2 knows 1..15)
       if (d.comps.empty()) return false;
-      d.comps[0].spec.kind = static_cast<Kind>(c == Corruption::KindZero ? 0 : 10);
+      d.comps[0].spec.kind = static_cast<Kind>(c == Corruption::KindZero ? 0 : 16);
       d.comps[0].state.clear();
       break;
     }
@@ -1042,6 +1073,73 @@ bool corruptBlob(const BlobData& base, Corruption c, std::vector<std::uint8_t>& 
       refreshTail(out);
       return true;
     }
+    case Corruption::EdgePrevThree:
+    case Corruption::EdgeLevel7: {
+      BlobComp* k = firstOfKind(d, Kind::Edge);
+      if (k == nullptr) return false;
+      if (c == Corruption::EdgePrevThree) k->state[1] = 3;
+      else k->state[0] = 7;
+      break;
+    }
+    case Corruption::PulseCountAboveN:
+    case Corruption::PulsePrevTwo: {
+      BlobComp* k = firstOfKind(d, Kind::Pulse);
+      if (k == nullptr) return false;
+      if (c == Corruption::PulsePrevTwo) {
+        k->state[2] = 2;
+      } else {
+        const unsigned over = k->spec.p0 + 1U;
+        k->state[0] = u8(over & 0xFFU);
+        k->state[1] = u8(over >> 8);
+      }
+      break;
+    }
+    case Corruption::CounterAboveMax:
+    case Corruption::CounterUpTwo: {
+      BlobComp* k = firstOfKind(d, Kind::Counter);
+      if (k == nullptr) return false;
+      if (c == Corruption::CounterUpTwo) k->state[1] = 2;
+      else k->state[0] = u8(k->spec.p0 + 1U);
+      break;
+    }
+    case Corruption::DLatchState16: {
+      BlobComp* k = firstOfKind(d, Kind::DLatch);
+      if (k == nullptr) return false;
+      k->state[0] = 16;
+      break;
+    }
+    case Corruption::BitState7: {
+      BlobComp* k = firstOfKind(d, Kind::Bit);
+      if (k == nullptr) return false;
+      k->state[0] = 7;
+      break;
+    }
+    case Corruption::EdgeModeThree: {
+      BlobComp* k = firstOfKind(d, Kind::Edge);
+      if (k == nullptr) return false;
+      k->spec.p0 = 3;
+      break;
+    }
+    case Corruption::CounterMaxSixteen: {   // M is a nibble: 16 is malformed, not over a cap
+      BlobComp* k = firstOfKind(d, Kind::Counter);
+      if (k == nullptr) return false;
+      k->spec.p0 = 16;
+      break;
+    }
+    case Corruption::BitIndexFour: {
+      BlobComp* k = firstOfKind(d, Kind::Bit);
+      if (k == nullptr) return false;
+      k->spec.p0 = 4;
+      break;
+    }
+    case Corruption::CoreV2KindInV1:
+      if (lowestFormatVersion(d.comps) != 2) return false;
+      d.formatVersion = 1;
+      break;
+    case Corruption::V2WithoutCoreV2Kind:
+      if (lowestFormatVersion(d.comps) != 1) return false;
+      d.formatVersion = 2;
+      break;
     case Corruption::kCount: return false;
   }
   out = encodeBlob(d);

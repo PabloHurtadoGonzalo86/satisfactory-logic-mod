@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/counter_modes
+# M107: Counter congela a mientras el reinicio está alto: soltarlo con la subida alta cuenta
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -302,7 +302,7 @@
+           moved = top;
+         }
+         nxt[at] = reset ? std::uint8_t{0} : static_cast<std::uint8_t>(moved);
+-        nxt[at + 1] = upHigh ? std::uint8_t{1} : std::uint8_t{0};
++        nxt[at + 1] = reset ? cur[at + 1] : (upHigh ? std::uint8_t{1} : std::uint8_t{0});
+         nxt[at + 2] = downHigh ? std::uint8_t{1} : std::uint8_t{0};
+         break;
+       }

@@ -26,6 +26,8 @@ que faltan. Un tiempo agotado (`MUTANT_TIMEOUT`) lo cuenta el script como muerto
 
 ## Tabla
 
+Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion` 2 (03 §7), y M10, M32, M59 y M65 a M67 se regeneraron con la misma intención porque su contexto cambió (`writeInitialState` recibe el id; `decode` acepta las versiones 1 y 2; `holdsMemory` incluye las piezas nuevas con memoria). Ninguno se ha ejecutado todavía en este VPS (sin compilaciones pesadas aquí): la pasada de `make mutants` va en el trabajo `mutation` de Core CI (`schedule` o `workflow_dispatch`). Las pruebas que los matan se escribieron a la vez: `T05_core_v2_tables`, `T10_core_v2_replay`, `T12_core_v2_versions`, `T12_decode_core_v2`, el caso determinista del núcleo v2 en `T07_lint` y los goldens G15 a G21 y `v2_kinds`.
+
 Última pasada completa de `make mutants` (`SLG_CASES = 100`, 13-oct-2026): 100 mutantes, 96 muertos, 4 equivalentes demostrados (clase A), 0 supervivientes, 0 errores y 0 sin ejecutar.
 
 | Id | Qué rompe | Tamaño | Pruebas nombradas | Último resultado |
@@ -130,6 +132,35 @@ que faltan. Un tiempo agotado (`MUTANT_TIMEOUT`) lo cuenta el script como muerto
 | M98 | El tiempo de espera ignora hostStepMicros y usa siempre el paso por defecto | 1 línea | T13 | muerto por T13_host_layer[sim] |
 | M99 | Los sensores sin resolver no retienen ningún actuador | 1 línea | T13 | muerto por T13_driver_resolve_boundary[sim] T13_host_blob[sim] T13_host_layer[sim] T13_host_policy[sim] |
 | M100 | La primera lectura de un sensor no lo resuelve (solo la espera lo hace) | 1 línea | T13 | muerto por T13_driver_offer_reconciles[sim] T13_driver_settle_exact[sim] T13_host_blob[sim] T13_host_layer[sim] T13_host_policy[sim] |
+| M101 | Edge toma p = 2 (sin muestra previa) como una muestra: Both da un pulso en el primer paso | 1 línea | T5, GOLDEN/edge_first_tick | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M102 | Edge Rising detecta el nivel alto en lugar del flanco de subida | 1 línea | T5, GOLDEN/edge_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M103 | Edge no actualiza p: se queda con la muestra de la creación y no ve ningún flanco | 1 línea | T5, GOLDEN/edge_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M104 | Pulse no es redisparable: un flanco mientras está activo no reinicia la cuenta | 1 línea | T5, GOLDEN/pulse3 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M105 | Pulse se dispara por nivel: una entrada alta sostenida alarga el pulso | 1 línea | T5, GOLDEN/pulse3 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M106 | Pulse(n) da n − 1 filas en alto (la salida es c > 1) | 1 línea | T5, GOLDEN/pulse3 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M107 | Counter congela a mientras el reinicio está alto: soltarlo con la subida alta cuenta | 1 línea | T5, GOLDEN/counter_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M108 | Counter: con los dos pines altos se pierde la subida (no se anulan, gana la bajada) | 1 línea | T5, GOLDEN/counter_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M109 | Counter Wrap satura en M al subir en lugar de volver a 0 | 1 línea | T5, GOLDEN/counter_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M110 | Counter Wrap se queda en 0 al bajar en lugar de pasar a M | 1 línea | T5, GOLDEN/counter_modes | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M111 | Random avanza en cada paso aunque u0 sea 0 | 1 línea | T5, GOLDEN/random_seq | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M112 | Random da el nibble alto de s en lugar del de mix(s) | 1 línea | T5, GOLDEN/random_seq | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M113 | Random arranca de mix(id · 256 + seed): el id se solapa con el seed | 1 línea | T5, GOLDEN/random_seq | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M114 | DLatch digitaliza D (copia 15 o 0) en lugar de copiar el nibble intacto | 1 línea | T5, GOLDEN/dlatch_reg | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M115 | Bit(n) lee el bit n + 1 | 1 línea | T5, GOLDEN/bit_split | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M116 | Un Edge creado o sustituido arranca con p = 1: Falling ve una bajada en el primer paso | 1 línea | T10, GOLDEN/edge_first_tick | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M117 | Pulse(maxPulse) es LimitExceeded (el tope se compara con >=) | 1 línea | T5, T11, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M118 | Pulse no exige p2 = 0: un parámetro no usado junto a un largo por encima del tope da LimitExceeded | 1 línea | T5, T11 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M119 | Counter acepta M = 0 | 1 línea | T5, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M120 | El seed de Pulse(n) y Counter(M) tiene que ser menor que n o M (debería admitir n y M) | 1 línea | T5, T11 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M121 | decode rechaza un Edge con p = 2, el estado con que se crea | 1 línea | T5, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M122 | decode no comprueba el byte a del Counter | 1 línea | T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M123 | decode acepta los kinds 10 a 15 en un blob v1 | 1 línea | T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M124 | decode acepta un blob v2 sin ningún kind de 10 a 15 (dos codificaciones de la misma netlist) | 1 línea | T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M125 | encode escribe formatVersion 2 también para una netlist de kinds v1 | 1 línea | T10, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M126 | encode escribe formatVersion 1 aunque la netlist tenga kinds de 10 a 15 | 1 línea | T10, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M127 | decode da FormatTooNew a formatVersion 2 | 1 línea | T10, T12 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M128 | settlingBounds trata un Bit como memoria (no tiene) | 1 línea | T7 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
+| M129 | settlingBounds pesa un Bit como 0 en lugar de 1 | 1 línea | T7 | sin ejecutar todavía (núcleo v2, 7-dic-2026) |
 
 ## Cómo leer la tabla
 

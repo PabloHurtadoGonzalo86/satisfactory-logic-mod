@@ -1,0 +1,13 @@
+# kills: T12
+# M123: decode acepta los kinds 10 a 15 en un blob v1
+--- a/core/src/simulator_codec.cpp
++++ b/core/src/simulator_codec.cpp
+@@ -130,7 +130,7 @@
+     if (!internal::validKindByte(kind)) return Status::FormatCorrupt;
+ 
+     const Spec spec{static_cast<Kind>(kind), p0, p1, p2};
+-    if (!internal::kindInFormat(spec.kind, formatVersion)) return Status::FormatCorrupt;  // before its parameters
++    if (!internal::kindInFormat(spec.kind, 2)) return Status::FormatCorrupt;  // before its parameters
+     usesCoreV2 = usesCoreV2 || internal::isCoreV2Kind(spec.kind);
+     const Status params = internal::validateParams(spec, limits);
+     if (params == Status::LimitExceeded) return Status::LimitExceeded;

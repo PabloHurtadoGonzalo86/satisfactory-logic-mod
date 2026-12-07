@@ -1,0 +1,21 @@
+lscn 1
+ticks 14
+i 0 1=0 2=0
+i 1 1=9
+i 2 2=6
+i 3 1=0
+i 4 1=13 2=0
+i 6 2=15
+i 7 2=0
+i 11 1=0 2=4
+i 12 2=0
+i 13 1=15
+e 3 rep c 13 random seed=7
+e 4 rep c 10 edge m=both
+e 5 add c 19 bit n=0
+e 5 add w 12.o 19.0
+e 6 del w 1.o 14.0
+e 6 add w 3.o 14.0
+e 7 del c 18
+e 10 add c 20 edge m=falling
+e 10 add w 2.o 20.0

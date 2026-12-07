@@ -21,7 +21,7 @@ import enum
 import sys
 
 SEMANTICS_VERSION = 1
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # newest container this oracle reads; encode writes the lowest one that fits (02 section 6.5)
 MAGIC = b"SLGC"
 OUT = 0xFF
 MAX_ID = 0xFFFFFFFE
@@ -32,6 +32,10 @@ HEADER_SIZE = 32
 COMPONENT_RECORD = 11
 WIRE_RECORD = 10
 TAIL_SIZE = 8
+# SplitMix64 (01 section 3.1): increment and the two multipliers of the finalizer.
+GAMMA = 0x9E3779B97F4A7C15
+MIX_MUL1 = 0xBF58476D1CE4E5B9
+MIX_MUL2 = 0x94D049BB133111EB
 
 
 class Status(enum.IntEnum):
@@ -61,6 +65,18 @@ class Kind(enum.IntEnum):
     LATCH = 7
     TOGGLE = 8
     CLOCK = 9
+    # core v2 catalog (01 section 3.1): only representable from formatVersion 2 on.
+    EDGE = 10
+    PULSE = 11
+    COUNTER = 12
+    RANDOM = 13
+    DLATCH = 14
+    BIT = 15
+
+
+V2_KINDS = frozenset((Kind.EDGE, Kind.PULSE, Kind.COUNTER, Kind.RANDOM, Kind.DLATCH, Kind.BIT))
+# Kinds each blob formatVersion may contain (02 section 6.3).
+KINDS_OF_FORMAT = {1: frozenset(k for k in Kind if k not in V2_KINDS), 2: frozenset(Kind)}
 
 
 class GateOp(enum.IntEnum):
@@ -74,10 +90,23 @@ class CompareMode(enum.IntEnum):
     SUBTRACT = 1
 
 
+class EdgeMode(enum.IntEnum):
+    RISING = 0
+    FALLING = 1
+    BOTH = 2
+
+
+class CounterMode(enum.IntEnum):
+    CLAMP = 0
+    WRAP = 1
+
+
 KIND_TEXT = {
     Kind.CONST: "const", Kind.SENSOR: "sensor", Kind.ACTUATOR: "actuator",
     Kind.GATE: "gate", Kind.DELAY: "delay", Kind.COMPARE: "cmp",
     Kind.LATCH: "latch", Kind.TOGGLE: "toggle", Kind.CLOCK: "clock",
+    Kind.EDGE: "edge", Kind.PULSE: "pulse", Kind.COUNTER: "counter",
+    Kind.RANDOM: "random", Kind.DLATCH: "dlatch", Kind.BIT: "bit",
 }
 TEXT_KIND = {v: k for k, v in KIND_TEXT.items()}
 # Clave de lnet -> posicion en (p0, p1, p2), por kind.
@@ -87,6 +116,17 @@ KEY_SLOT = {
     Kind.DELAY: {"d": 0},
     Kind.COMPARE: {"m": 0},
     Kind.CLOCK: {"p": 0, "h": 1},
+    Kind.EDGE: {"m": 0},
+    Kind.PULSE: {"n": 0},
+    Kind.COUNTER: {"n": 0, "m": 1},  # n is the maximum count M (03 section 4)
+    Kind.BIT: {"n": 0},
+}
+# Named values of the mode keys (03 section 4); the numeric codes of 02 section 6.1 are accepted too.
+KEY_NAMES = {
+    (Kind.GATE, "op"): {"and": 0, "or": 1, "xor": 2},
+    (Kind.COMPARE, "m"): {"compare": 0, "subtract": 1},
+    (Kind.EDGE, "m"): {"rising": 0, "falling": 1, "both": 2},
+    (Kind.COUNTER, "m"): {"clamp": 0, "wrap": 1},
 }
 
 
@@ -137,9 +177,34 @@ def make_clock(period, high):
     return Spec(Kind.CLOCK, period, high, 0)
 
 
+def make_edge(mode):
+    return Spec(Kind.EDGE, int(mode), 0, 0)
+
+
+def make_pulse(length):
+    return Spec(Kind.PULSE, length, 0, 0)
+
+
+def make_counter(max_count, mode):
+    return Spec(Kind.COUNTER, max_count, int(mode), 0)
+
+
+def make_random():
+    return Spec(Kind.RANDOM, 0, 0, 0)
+
+
+def make_dlatch():
+    return Spec(Kind.DLATCH, 0, 0, 0)
+
+
+def make_bit(index):
+    return Spec(Kind.BIT, index, 0, 0)
+
+
 class Limits:
     def __init__(self, max_components=8192, max_wires=32768, max_net_pins=256,
-                 max_delay_cells=65536, max_delay=255, max_clock_period=4096, max_arity=8):
+                 max_delay_cells=65536, max_delay=255, max_clock_period=4096, max_arity=8,
+                 max_pulse=4096):
         self.max_components = max_components
         self.max_wires = max_wires
         self.max_net_pins = max_net_pins
@@ -147,6 +212,7 @@ class Limits:
         self.max_delay = max_delay
         self.max_clock_period = max_clock_period
         self.max_arity = max_arity
+        self.max_pulse = max_pulse
 
 
 # ---------------------------------------------------------------- bytes y FNV-1a
@@ -174,17 +240,29 @@ def hex16(h):
     return "%016X" % h
 
 
+def mix64(z):
+    """SplitMix64 finalizer of 01 section 3.1, all arithmetic modulo 2^64."""
+    z &= MASK64
+    z = ((z ^ (z >> 30)) * MIX_MUL1) & MASK64
+    z = ((z ^ (z >> 27)) * MIX_MUL2) & MASK64
+    return z ^ (z >> 31)
+
+
 # ---------------------------------------------------------------- catalogo
 
 def input_count(spec):
     k = spec.kind
     if k in (Kind.CONST, Kind.SENSOR, Kind.CLOCK):
         return 0
-    if k in (Kind.ACTUATOR, Kind.DELAY, Kind.TOGGLE):
+    if k in (Kind.ACTUATOR, Kind.DELAY, Kind.TOGGLE, Kind.EDGE, Kind.PULSE, Kind.RANDOM, Kind.BIT):
         return 1
     if k == Kind.GATE:
         return spec.p2
-    return 2
+    if k in (Kind.COMPARE, Kind.LATCH, Kind.DLATCH):
+        return 2
+    if k == Kind.COUNTER:
+        return 3  # up, down, reset
+    raise ValueError("unknown kind %r" % (k,))
 
 
 def has_output(spec):
@@ -206,7 +284,7 @@ def validate_spec(spec, limits):
     p0, p1, p2 = spec.p0, spec.p1, spec.p2
     if kind == Kind.CONST:
         return Status.Ok if p0 <= 15 and p1 == 0 and p2 == 0 else Status.BadSpec
-    if kind in (Kind.SENSOR, Kind.ACTUATOR, Kind.LATCH, Kind.TOGGLE):
+    if kind in (Kind.SENSOR, Kind.ACTUATOR, Kind.LATCH, Kind.TOGGLE, Kind.RANDOM, Kind.DLATCH):
         return Status.Ok if p0 == 0 and p1 == 0 and p2 == 0 else Status.BadSpec
     if kind == Kind.GATE:
         if p0 > 2 or p1 > 1 or p2 < 1:
@@ -218,22 +296,42 @@ def validate_spec(spec, limits):
         return Status.LimitExceeded if p0 > limits.max_delay else Status.Ok
     if kind == Kind.COMPARE:
         return Status.Ok if p0 <= 1 and p1 == 0 and p2 == 0 else Status.BadSpec
-    if p0 < 2 or p2 != 0:
-        return Status.BadSpec
-    if p0 > limits.max_clock_period:
-        return Status.LimitExceeded
-    return Status.Ok if 1 <= p1 <= p0 - 1 else Status.BadSpec
+    if kind == Kind.CLOCK:
+        if p0 < 2 or p2 != 0:
+            return Status.BadSpec
+        if p0 > limits.max_clock_period:
+            return Status.LimitExceeded
+        return Status.Ok if 1 <= p1 <= p0 - 1 else Status.BadSpec
+    if kind == Kind.EDGE:
+        return Status.Ok if p0 <= 2 and p1 == 0 and p2 == 0 else Status.BadSpec
+    if kind == Kind.PULSE:
+        # 01 section 7: n = 0 or an unused parameter (BadSpec) before n against maxPulse (LimitExceeded).
+        if p0 < 1 or p1 != 0 or p2 != 0:
+            return Status.BadSpec
+        return Status.LimitExceeded if p0 > limits.max_pulse else Status.Ok
+    if kind == Kind.COUNTER:
+        # M and w are catalog domains without a Limits cap: outside them is always BadSpec.
+        return Status.Ok if 1 <= p0 <= 15 and p1 <= 1 and p2 == 0 else Status.BadSpec
+    if kind == Kind.BIT:
+        return Status.Ok if p0 <= 3 and p1 == 0 and p2 == 0 else Status.BadSpec
+    raise ValueError("unknown kind %r" % (kind,))
 
 
 def seed_ok(spec, seed):
     k = spec.kind
     if k in (Kind.CONST, Kind.SENSOR):
         return seed == 0
-    if k in (Kind.ACTUATOR, Kind.DELAY, Kind.COMPARE):
+    if k in (Kind.ACTUATOR, Kind.DELAY, Kind.COMPARE, Kind.DLATCH):
         return 0 <= seed <= 15
-    if k in (Kind.GATE, Kind.LATCH, Kind.TOGGLE):
+    if k in (Kind.GATE, Kind.LATCH, Kind.TOGGLE, Kind.EDGE, Kind.BIT):
         return seed in (0, 15)
-    return 0 <= seed <= spec.p0 - 1
+    if k == Kind.CLOCK:
+        return 0 <= seed <= spec.p0 - 1
+    if k in (Kind.PULSE, Kind.COUNTER):
+        return 0 <= seed <= spec.p0  # Pulse 0..n, Counter 0..M
+    if k == Kind.RANDOM:
+        return 0 <= seed <= 0xFFFF
+    raise ValueError("unknown kind %r" % (k,))
 
 
 def validate(spec, seed, limits):
@@ -243,7 +341,8 @@ def validate(spec, seed, limits):
     return Status.Ok if seed_ok(spec, seed) else Status.BadSpec
 
 
-def initial_state(spec, seed):
+def initial_state(spec, seed, cid):
+    """State of a component created with `seed` (01 section 6.1). Only Random reads the id `cid`."""
     k = spec.kind
     if k in (Kind.CONST, Kind.SENSOR):
         return None
@@ -251,7 +350,17 @@ def initial_state(spec, seed):
         return (seed,) * spec.p0
     if k == Kind.TOGGLE:
         return (seed, 1)
-    return seed
+    if k == Kind.EDGE:
+        return (seed, 2)  # p = 2: no previous sample, the first step sees no edge (D39)
+    if k == Kind.PULSE:
+        return (seed, 1)
+    if k == Kind.COUNTER:
+        return (seed, 1, 1)
+    if k == Kind.RANDOM:
+        return mix64(cid * 65536 + seed)
+    if k in (Kind.ACTUATOR, Kind.GATE, Kind.COMPARE, Kind.LATCH, Kind.CLOCK, Kind.DLATCH, Kind.BIT):
+        return seed
+    raise ValueError("unknown kind %r" % (k,))
 
 
 def truthy(x):
@@ -268,11 +377,19 @@ def output_of(spec, state, sample):
         return spec.p0
     if k == Kind.SENSOR:
         return min(sample, 15)
-    if k == Kind.DELAY or k == Kind.TOGGLE:
+    if k in (Kind.DELAY, Kind.TOGGLE, Kind.EDGE):
         return state[0]
     if k == Kind.CLOCK:
         return 15 if state >= spec.p0 - spec.p1 else 0
-    return state
+    if k == Kind.PULSE:
+        return 15 if state[0] > 0 else 0
+    if k == Kind.COUNTER:
+        return state[0]
+    if k == Kind.RANDOM:
+        return mix64(state) >> 60
+    if k in (Kind.ACTUATOR, Kind.GATE, Kind.COMPARE, Kind.LATCH, Kind.DLATCH, Kind.BIT):
+        return state
+    raise ValueError("unknown kind %r" % (k,))
 
 
 def next_state(spec, state, u):
@@ -307,27 +424,70 @@ def next_state(spec, state, u):
         q, p = state
         rising = truthy(u[0]) and p == 0
         return (15 - q if rising else q, 1 if truthy(u[0]) else 0)
-    return (state + 1) % spec.p0
+    if k == Kind.CLOCK:
+        return (state + 1) % spec.p0
+    if k == Kind.EDGE:
+        _, p = state
+        v = 1 if truthy(u[0]) else 0
+        if p == 2:
+            edge = False
+        elif spec.p0 == EdgeMode.RISING:
+            edge = v == 1 and p == 0
+        elif spec.p0 == EdgeMode.FALLING:
+            edge = v == 0 and p == 1
+        else:
+            edge = v != p
+        return (canonical(edge), v)
+    if k == Kind.PULSE:
+        c, p = state
+        rising = truthy(u[0]) and p == 0
+        return (spec.p0 if rising else max(c - 1, 0), 1 if truthy(u[0]) else 0)
+    if k == Kind.COUNTER:
+        c, a, b = state
+        up = truthy(u[0]) and a == 0
+        down = truthy(u[1]) and b == 0
+        if truthy(u[2]):
+            count = 0  # level reset, dominant: edges seen meanwhile are lost
+        else:
+            x = c + (1 if up else 0) - (1 if down else 0)
+            if spec.p1 == CounterMode.CLAMP:
+                count = min(spec.p0, max(0, x))
+            else:
+                count = x % (spec.p0 + 1)  # Python's % maps -1 to M
+        return (count, 1 if truthy(u[0]) else 0, 1 if truthy(u[1]) else 0)
+    if k == Kind.RANDOM:
+        return (state + GAMMA) & MASK64 if truthy(u[0]) else state
+    if k == Kind.DLATCH:
+        return u[0] if truthy(u[1]) else state
+    if k == Kind.BIT:
+        return canonical((u[0] >> spec.p0) & 1 == 1)
+    raise ValueError("unknown kind %r" % (k,))
 
 
 def state_bytes(spec, state):
     k = spec.kind
     if k in (Kind.CONST, Kind.SENSOR):
         return b""
-    if k == Kind.TOGGLE:
+    if k in (Kind.TOGGLE, Kind.EDGE, Kind.COUNTER, Kind.DELAY):
         return bytes(state)
     if k == Kind.CLOCK:
         return u16(state)
-    if k == Kind.DELAY:
-        return bytes(state)
-    return bytes([state])
+    if k == Kind.PULSE:
+        return u16(state[0]) + bytes([state[1]])
+    if k == Kind.RANDOM:
+        return u64(state)
+    if k in (Kind.ACTUATOR, Kind.GATE, Kind.COMPARE, Kind.LATCH, Kind.DLATCH, Kind.BIT):
+        return bytes([state])
+    raise ValueError("unknown kind %r" % (k,))
 
 
 def state_text(spec, state):
-    if spec.kind == Kind.DELAY:
+    """`st` notation of 03 section 4."""
+    k = spec.kind
+    if k == Kind.DELAY:
         return "[" + ",".join(str(f) for f in state) + "]"
-    if spec.kind == Kind.TOGGLE:
-        return "%d/%d" % state
+    if k in (Kind.TOGGLE, Kind.EDGE, Kind.PULSE, Kind.COUNTER):
+        return "/".join(str(x) for x in state)  # q/p, c/p, c/a/b
     return str(state)
 
 
@@ -419,8 +579,9 @@ class World:
         return w
 
     def _insert(self, cid, spec, seed):
+        # Creation (add or replace) is the only place an id reaches a state: Random (01 section 6.1, I2).
         self.specs[cid] = spec
-        self.states[cid] = initial_state(spec, seed)
+        self.states[cid] = initial_state(spec, seed, cid)
 
     def _create(self, cid, spec, seed, base, limits):
         if cid in self.specs:
@@ -613,10 +774,14 @@ class Simulator:
                 + self._component_records() + self._wire_records())
         return fnv1a64(data)
 
+    def format_version(self):
+        """Lowest container that represents the netlist (02 section 6.5): 1 with kinds 1..9 only, else 2."""
+        return 2 if any(s.kind in V2_KINDS for s in self.world.specs.values()) else 1
+
     def encode(self):
         w = self.world
         out = bytearray(MAGIC)
-        out += u16(FORMAT_VERSION) + u16(SEMANTICS_VERSION) + u32(self.host_step_micros)
+        out += u16(self.format_version()) + u16(SEMANTICS_VERSION) + u32(self.host_step_micros)
         out += u64(self.tick) + u32(w.next_id) + u32(len(w.specs)) + u32(len(w.wires))
         for cid in sorted(w.specs):
             s = w.specs[cid]
@@ -640,30 +805,49 @@ def step_in_place(sim, samples, order):
 # ---------------------------------------------------------------- decodificacion estricta
 
 def state_size(spec):
+    """State bytes per kind (02 section 6.1)."""
     k = spec.kind
     if k in (Kind.CONST, Kind.SENSOR):
         return 0
-    if k in (Kind.TOGGLE, Kind.CLOCK):
+    if k in (Kind.TOGGLE, Kind.CLOCK, Kind.EDGE):
         return 2
     if k == Kind.DELAY:
         return spec.p0
-    return 1
+    if k in (Kind.PULSE, Kind.COUNTER):
+        return 3
+    if k == Kind.RANDOM:
+        return 8
+    if k in (Kind.ACTUATOR, Kind.GATE, Kind.COMPARE, Kind.LATCH, Kind.DLATCH, Kind.BIT):
+        return 1
+    raise ValueError("unknown kind %r" % (k,))
 
 
 def decode_state(spec, raw):
+    """(in its I1 domain, state) for the state bytes of one record; the bytes are restored verbatim."""
     k = spec.kind
     if k in (Kind.CONST, Kind.SENSOR):
         return True, None
-    if k == Kind.ACTUATOR or k == Kind.COMPARE:
+    if k in (Kind.ACTUATOR, Kind.COMPARE, Kind.DLATCH):
         return raw[0] <= 15, raw[0]
-    if k in (Kind.GATE, Kind.LATCH):
+    if k in (Kind.GATE, Kind.LATCH, Kind.BIT):
         return raw[0] in (0, 15), raw[0]
     if k == Kind.TOGGLE:
         return raw[0] in (0, 15) and raw[1] in (0, 1), (raw[0], raw[1])
     if k == Kind.CLOCK:
         c = int.from_bytes(raw, "little")
         return c < spec.p0, c
-    return all(f <= 15 for f in raw), tuple(raw)
+    if k == Kind.DELAY:
+        return all(f <= 15 for f in raw), tuple(raw)
+    if k == Kind.EDGE:
+        return raw[0] in (0, 15) and raw[1] in (0, 1, 2), (raw[0], raw[1])
+    if k == Kind.PULSE:
+        c = int.from_bytes(raw[0:2], "little")
+        return c <= spec.p0 and raw[2] in (0, 1), (c, raw[2])
+    if k == Kind.COUNTER:
+        return raw[0] <= spec.p0 and raw[1] in (0, 1) and raw[2] in (0, 1), (raw[0], raw[1], raw[2])
+    if k == Kind.RANDOM:
+        return True, int.from_bytes(raw, "little")  # every 64-bit value is a legal state
+    raise ValueError("unknown kind %r" % (k,))
 
 
 def decode(blob, limits=None):
@@ -702,6 +886,7 @@ def decode(blob, limits=None):
         return corrupt
     world = World()
     previous = 0
+    allowed = KINDS_OF_FORMAT[fmt]
     for _ in range(ccount):
         head = take(COMPONENT_RECORD)
         if head is None:
@@ -710,10 +895,10 @@ def decode(blob, limits=None):
         if cid <= previous or cid > MAX_ID:
             return corrupt
         previous = cid
-        try:
-            kind = Kind(head[4])
-        except ValueError:
+        # A kind the blob's version does not have is corrupt like an unknown kind, before its parameters.
+        if head[4] not in allowed:
             return corrupt
+        kind = Kind(head[4])
         spec = Spec(kind, int.from_bytes(head[5:7], "little"),
                     int.from_bytes(head[7:9], "little"), int.from_bytes(head[9:11], "little"))
         status = validate_spec(spec, limits)
@@ -729,6 +914,9 @@ def decode(blob, limits=None):
             return corrupt
         world.specs[cid] = spec
         world.states[cid] = state
+    # 02 section 6.3: after the last component, before nextId. That netlist encodes as v1 (I6).
+    if fmt == 2 and not any(s.kind in V2_KINDS for s in world.specs.values()):
+        return corrupt
     if next_id <= previous or next_id < 1:
         return corrupt
     world.next_id = next_id
@@ -783,12 +971,7 @@ def parse_pin(token, where):
 
 
 def _named_value(kind, key, text, where):
-    if kind == Kind.GATE and key == "op":
-        names = {"and": 0, "or": 1, "xor": 2}
-    elif kind == Kind.COMPARE and key == "m":
-        names = {"compare": 0, "subtract": 1}
-    else:
-        names = {}
+    names = KEY_NAMES.get((kind, key), {})
     if text.lower() in names:
         return names[text.lower()]
     return _int(text, where)
@@ -1192,6 +1375,35 @@ def selftest():
     got = [pacer.advance(dt, False) for dt in (250000, 30000, 530000)]
     check("G12 pacer", got == [2, 0, 4] and pacer.dropped == 2 and pacer.acc == 10000)
     check("fullness (02 2)", [fullness(50, 200), fullness(200, 200), fullness(1, 200)] == [4, 15, 1])
+
+    # Pinned Random vector of 01 section 3.1 (T5, G19): u0 truthy from tau = 0.
+    def random_outputs(cid, rows):
+        sim = Simulator()
+        batch = sim.new_batch()
+        batch.add_with_id(cid, make_random(), 0)
+        batch.add_with_id(cid + 1, make_const(15), 0)
+        batch.connect((cid + 1, OUT), (cid, 0))
+        sim.apply(batch)
+        start = sim.world.states[cid]
+        seen = []
+        for _ in range(rows):
+            seen.append(output_of(sim.world.specs[cid], sim.world.states[cid], 0))
+            sim.step([])
+        return start, seen
+
+    start, seen = random_outputs(1, 16)
+    check("Random id 1 seed 0: s (01 3.1)",
+          start == 0xCEB5A1E15FDB5CF5 and start == 14894989331945708789)
+    check("Random id 1 seed 0: rows 0..15 (01 3.1)",
+          seen == [14, 5, 4, 13, 9, 1, 6, 12, 0, 3, 10, 7, 15, 2, 8, 13])
+    check("Random id 2 seed 0: rows 0..7 (01 3.1)", random_outputs(2, 8)[1] == [11, 14, 13, 1, 2, 4, 2, 6])
+    v2 = build_simulator(parse_lnet("lnet 1\nc 1 const v=15\nc 2 edge m=both\nw 1.o 2.0\n"))
+    v2.step([])
+    v2_blob = v2.encode()
+    status, v2_again = decode(v2_blob)
+    check("formatVersion: G7 is 1, a netlist with an Edge is 2 and roundtrips (02 6.5)",
+          blob[4:8] == u16(1) + u16(1) and v2_blob[4:8] == u16(2) + u16(1)
+          and status == Status.Ok and v2_again.encode() == v2_blob)
 
     failures = [n for n, ok in results if not ok]
     for name, ok in results:

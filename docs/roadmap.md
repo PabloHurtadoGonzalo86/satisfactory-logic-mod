@@ -169,6 +169,12 @@ calcula el dueño. Con la 0.7 a la 1.0 son **80–125 h**, más el tiempo del du
 El enlace genérico de la 0.2 va primero y en serie; después, A, B y C van en paralelo, con un archivo de comandos
 por familia para no chocar en `ExecuteCommand`.
 
+**Estado del carril C (7-dic-2026, rama `feat/core-v2`).** El núcleo ya tiene las seis piezas (kinds 10 a 15; semántica
+en 01 §3.1, decisiones D36 a D39): `Spec`, límites (`maxPulse`), simulador, lint, blob `formatVersion = 2` (solo cuando la
+netlist usa una pieza nueva; los guardados v1 se leen y se reescriben igual), oráculo, goldens G15 a G21 y `v2_kinds`,
+pruebas y mutantes M101 a M129. Faltan los comandos `/logic` de estas piezas en el plugin (y que `DescribeSpec` las
+nombre) y la decisión del dueño sobre D37.
+
 ### 6.1 Desbloqueo en Tier 0 (regla del dueño)
 
 - **Hoy** (commit `db08d62`; el encargo hablaba de Tier 1 y 50 de mineral, pero eso ya no es así): hay un hito

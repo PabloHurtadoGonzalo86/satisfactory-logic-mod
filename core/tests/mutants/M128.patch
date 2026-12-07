@@ -1,0 +1,13 @@
+# kills: T7
+# M128: settlingBounds trata un Bit como memoria (no tiene)
+--- a/core/src/lint.cpp
++++ b/core/src/lint.cpp
+@@ -173,7 +173,7 @@
+ // Outside the theorem of 01 section 8; Bit is memoryless and stays in, with Gate and Compare.
+ bool holdsMemory(Kind kind) noexcept {
+   return kind == Kind::Latch || kind == Kind::Toggle || kind == Kind::Clock || kind == Kind::Edge ||
+-         kind == Kind::Pulse || kind == Kind::Counter || kind == Kind::Random || kind == Kind::DLatch;
++         kind == Kind::Pulse || kind == Kind::Counter || kind == Kind::Random || kind == Kind::DLatch || kind == Kind::Bit;
+ }
+ 
+ }  // namespace

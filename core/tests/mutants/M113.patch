@@ -1,0 +1,13 @@
+# kills: T5, GOLDEN/random_seq
+# M113: Random arranca de mix(id · 256 + seed): el id se solapa con el seed
+--- a/core/src/internal/spec_rules.hpp
++++ b/core/src/internal/spec_rules.hpp
+@@ -39,7 +39,7 @@
+ 
+ // State of a Random created with this id and seed: mix(id * 65536 + seed).
+ constexpr std::uint64_t randomStart(ComponentId id, std::uint16_t seed) noexcept {
+-  return randomMix((std::uint64_t{id} << 16) | std::uint64_t{seed});
++  return randomMix((std::uint64_t{id} << 8) | std::uint64_t{seed});
+ }
+ 
+ // The output nibble of a Random state: the top four bits of mix(s).
