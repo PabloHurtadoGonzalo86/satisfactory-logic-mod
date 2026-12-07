@@ -143,8 +143,8 @@ menos 2. La prueba en el juego la tiene que hacer el dueño.
 | Versión | Contenido | Hito Tier 0 (1–2 de mineral de hierro por receta) | Prueba que la cierra | Horas |
 |---|---|---|---|---|
 | **0.2 Central de carbón** | Enlace genérico (`AFGBuildable`) y registro de nombres; `near`/`name`; sensores: llenado y **umbral** de inventarios, combustible y agua de generadores, máquina produciendo o en standby, energía y fusible; actuadores: standby, **regla del divisor inteligente**, luz | "Satisfactory Logic II": divisor inteligente y programable, luces y panel de luces | el ejemplo del dueño con 8 generadores en una partida de prueba | 10–14 |
-| 0.3 Energía y fluidos | estadísticas (1 s), baterías, prioridad, rearme de fusible, carga, nuclear, aumentador; depósitos, bombas y válvulas, extractores; cinta atascada, monitor, fusionador de prioridad; potencial como actuador analógico | "III": interruptor de prioridad, depósitos de fluido, válvula y bomba, batería, monitor de cinta | baterías y una planta de agua | 8–10 |
-| 0.4 Paridad redstone | **núcleo v2**: `edge`, `pulse n`, `counter`, `random`, `dlatch`, `bit n`; canales con nombre; cartel como pantalla; hora del día | "IV": carteles | trazas doradas, oráculo y mutantes en Linux; un contador en un cartel | 8–12 |
+| **0.3 Paridad redstone** | **núcleo v2** (0.3.0, 7-dic-2026: compilando): `edge`, `pulse n`, `counter`, `random`, `dlatch`, `bit n`; después (0.3.x) canales con nombre; cartel como pantalla; hora del día | ninguno en 0.3.0 (piezas virtuales); "III": carteles | trazas doradas, oráculo y mutantes en Linux (hecho: 125 muertos, 0 supervivientes); un contador en un cartel | 8–12 |
+| 0.4 Energía y fluidos | estadísticas (1 s), baterías, prioridad, rearme de fusible, carga, nuclear, aumentador; depósitos, bombas y válvulas, extractores; cinta atascada, monitor, fusionador de prioridad; potencial como actuador analógico | "IV": interruptor de prioridad, válvula y bomba, batería, monitor de cinta (los depósitos de fluido ya están en el hito de la 0.2) | baterías y una planta de agua | 8–10 |
 | 0.5 Logística | trenes, andenes (carga o descarga), desvíos, señales; estaciones de camión; drones (lectura); depósito dimensional | "V": trenes, estaciones, desvíos, camiones, drones y puertos (decidido por el dueño el 7-dic: todo en Tier 0) | estación que solo descarga si hay sitio | 8–10 |
 | 0.6 Escala y plantillas | umbrales grandes, escalas, bits, buses, `export`/`import`/`preset`, permisos; sumidero, fases, ascensor, jugadores | ninguno | plantilla importada en otra partida | 8–10 |
 | 0.7 Interfaz | RCO y ventana Slate (lista, conexiones, valores en vivo) | ninguno | uso sin chat, en multijugador | 12–20 |
@@ -172,8 +172,9 @@ por familia para no chocar en `ExecuteCommand`.
 **Estado del carril C (7-dic-2026, rama `feat/core-v2`).** El núcleo ya tiene las seis piezas (kinds 10 a 15; semántica
 en 01 §3.1, decisiones D36 a D39): `Spec`, límites (`maxPulse`), simulador, lint, blob `formatVersion = 2` (solo cuando la
 netlist usa una pieza nueva; los guardados v1 se leen y se reescriben igual), oráculo, goldens G15 a G21 y `v2_kinds`,
-pruebas y mutantes M101 a M129. Faltan los comandos `/logic` de estas piezas en el plugin (y que `DescribeSpec` las
-nombre) y la decisión del dueño sobre D37.
+pruebas y mutantes M101 a M129 (CI: 125 muertos, 4 equivalentes, 0 supervivientes). La rama `feat/v0.3-core-v2` las
+lleva al plugin como 0.3.0 (`/logic add edge|pulse|counter|random|dlatch|bit`, adelantadas de la 0.4 a la 0.3 porque
+el carril C acabó antes). Falta la decisión del dueño sobre D37 y D39.
 
 ### 6.1 Desbloqueo en Tier 0 (regla del dueño)
 

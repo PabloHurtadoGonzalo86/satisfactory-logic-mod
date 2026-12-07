@@ -1,10 +1,14 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.2.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.3.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
 añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**0.3 (7-dic-2026): rama `feat/v0.3-core-v2`, compilándose en CI; no instalada.** Añade las seis piezas del núcleo v2
+(`edge`, `pulse`, `counter`, `random`, `dlatch`, `bit`; ver [Piezas](#piezas) y [Núcleo v2](#núcleo-v2-03)). No
+añade edificios ni hitos: son piezas virtuales.
 
 **0.2 (7-dic-2026): compila en CI y está instalada en el servidor del propietario; sin probar en el juego.** Todo lo nuevo de 0.2 (sección
 [Edificios de la fábrica](#edificios-de-la-fábrica-02-sin-probar-en-el-juego)) está **sin probar en el juego**.
@@ -52,6 +56,12 @@ Resultado: las luces se encienden solo si la palanca `boton` está encendida **y
 | `add latch` | memoria; gana el reset | 0 = set, 1 = reset |
 | `add toggle` | cambia con cada flanco de subida | 0 |
 | `add clock <periodo> <alto>` | reloj: `alto` pasos a 15 de cada `periodo` | ninguna |
+| `add edge [rising\|falling\|both]` | 0.3: 15 durante un paso en cada flanco (subida por defecto) | 0 |
+| `add pulse <1-4096>` | 0.3: 15 durante N pasos tras una subida; otra subida lo reinicia | 0 |
+| `add counter <1-15> [clamp\|wrap]` | 0.3: cuenta subidas, de 0 a M; satura o da la vuelta | 0 = sube, 1 = baja, 2 = reinicio |
+| `add random` | 0.3: valor 0–15 nuevo en cada paso con la entrada > 0 | 0 = avanza |
+| `add dlatch` | 0.3: copia D mientras la habilitación es > 0; si no, mantiene | 0 = D, 1 = habilitación |
+| `add bit <0-3>` | 0.3: 15 si el bit n de la entrada está a 1 | 0 |
 | `sensor lever\|power0\|power1 <interruptor>` | entrada desde un interruptor | ninguna |
 | `actuator <interruptor>` (o `actuator switch <interruptor>`) | salida a un interruptor | 0 |
 | `sensor fill [in\|out] [edificio] [>=N\|<N]` | 0.2: lo lleno que está un inventario (0–15) o 15/0 contra N objetos | ninguna |
@@ -66,7 +76,27 @@ misma red se combinan con el máximo. Un paso lógico dura 0,1 s, y cada pieza c
 responder ([semántica](../../docs/spec/01-semantica.md)).
 
 Otros: `list`, `status`, `remove #id`, `disconnect #a #b.n`, `pulse #id` / `level #id` (una entrada que solo cuenta
-el instante en que cambia, o su nivel), `resync` (vuelve a escribir todas las salidas), `clear confirm`.
+el instante en que cambia, o su nivel; no confundir con la pieza `add pulse`), `resync` (vuelve a escribir todas las
+salidas), `clear confirm`.
+
+### Núcleo v2 (0.3)
+
+Las seis piezas nuevas siguen la [semántica](../../docs/spec/01-semantica.md) §3.1 al pie de la letra (la misma que
+prueban la CI, el oráculo y los mutantes). Lo que conviene saber al jugar:
+
+- **Flancos.** `edge`, `pulse` y `counter` miran el cambio entre un paso y el siguiente. Un `edge` recién creado no ve
+  ningún flanco en su primer paso; conectar más tarde un cable a una red alta sí es una subida.
+- **`pulse` es redisparable**: una subida mientras está activo vuelve a contar N; una entrada alta sostenida no lo
+  alarga. Con N = 50 son 5 s.
+- **`counter`**: subida y bajada en el mismo paso se anulan; el reinicio manda mientras esté alto. La salida es la
+  cuenta (0–M): «≥ k» se lee con `compare` y un `const k`, y cada bit con `bit`.
+- **`random`** solo avanza con la entrada > 0 (`const 15` = un valor nuevo cada paso; un `edge` = uno por suceso). Es
+  determinista: guardar y cargar repite la misma secuencia.
+- **`dlatch`** copia el valor entero (un 9 sigue siendo 9). Con un `edge` en la habilitación es un registro.
+- **Guardado.** Una partida que usa alguna de estas piezas se guarda en el formato 2 del núcleo; sin ellas, en el 1
+  de siempre. La 0.2 no lee el formato 2: si se vuelve a la 0.2 con una partida así, la lógica se **congela** (no
+  ejecuta y no sobrescribe nada) hasta volver a la 0.3.
+- **Tier 0.** No hay hito nuevo: las piezas no son edificios y no cuestan nada.
 
 ## Edificios de la fábrica (0.2, sin probar en el juego)
 
