@@ -93,7 +93,9 @@ enum class ESlgSensorSource : uint8
 	/** A nuclear power plant's warning: 0 none, 1 waste full, 2 the fuel does not match the waste inside. */
 	Nuclear,
 	/** A manufacturer: 15 while its recipe is Recipes[0], else 0. */
-	Recipe
+	Recipe,
+	/** A named wireless channel, no building: the highest value sent on it by the tx outputs, one frame later. */
+	ChannelRx
 };
 
 /** What an actuator drives. Added in 0.2; a 0.1 save has no value and loads as PowerSwitch. */
@@ -123,7 +125,9 @@ enum class ESlgActuatorKind : uint8
 	/** 0.9: a door that can be locked: locked with 0; with a signal > 0 automatic, or held open (bDoorStaysOpen). */
 	Door,
 	/** 0.9: a manufacturer is set to Recipes[min(signal, count - 1)] once its input and output inventories are empty. */
-	Recipe
+	Recipe,
+	/** 0.7: sends the signal on a named wireless channel (FSlgBinding::Channel), read by the rx inputs. */
+	ChannelTx
 };
 
 /** 0.6: who may change the logic with /logic. Saved with the world; only a server admin changes it. */
@@ -251,6 +255,13 @@ struct FSlgBinding
 	/** 0.9, recipe sensor (one recipe) and actuator (the recipe for signal 0, 1, ...). */
 	UPROPERTY(SaveGame)
 	TArray<TSubclassOf<UFGRecipe>> Recipes;
+
+	/** 0.7, rx sensor and tx actuator: the channel name (letters, digits, - and _, lowercase). */
+	UPROPERTY(SaveGame)
+	FString Channel;
+
+	/** Not saved, tx actuator: the value it sends now (a fresh driver after a load writes every actuator again). */
+	uint8 ChannelValue = 0;
 };
 
 /** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */

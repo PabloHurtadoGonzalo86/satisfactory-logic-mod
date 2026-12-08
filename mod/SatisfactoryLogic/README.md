@@ -9,7 +9,7 @@ encienden luces. Los circuitos se montan con el comando de chat `/logic`.
 **0.7 (8-dic-2026): sin compilar todavía; no instalada; sin probar en el juego.** Lleva todo lo de la 0.6 y añade
 (ver [Puertas, recetas y aviso nuclear](#puertas-recetas-y-aviso-nuclear-07-sin-probar-en-el-juego)): puertas
 (`sensor door`, `actuator door`), la receta de una máquina (`sensor recipe`, `actuator recipe`), el aviso de una
-central nuclear (`sensor nuclear`) y un sexto hito de Tier 0 con las paredes con puerta y la puerta automática. Era
+central nuclear (`sensor nuclear`), canales inalámbricos (`actuator tx`, `sensor rx`) y un sexto hito de Tier 0 con las paredes con puerta y la puerta automática. Era
 el lote «con access transformers» de la hoja de ruta, adelantado: no los necesita.
 
 **0.6 (8-dic-2026): rama `feat/v0.5-logistics`, sin compilar todavía; no instalada; sin probar en el juego.** Lleva
@@ -500,6 +500,15 @@ un trozo que solo tenga una receta, o el nombre de la clase (`Recipe_IronPlate`)
 
 - `sensor nuclear [central]`: el **aviso** de una central nuclear: 0 ninguno, 1 residuos llenos, 2 el combustible no
   casa con los residuos que tiene dentro.
+
+**Canales inalámbricos** (sin edificio y sin cables, entre circuitos que estén lejos):
+
+- `actuator tx <canal>`: **envía** por el canal lo que le llegue a su entrada.
+- `sensor rx <canal>`: **recibe** el valor **más alto** que envían por ese canal todos sus `tx`, un tick después
+  (unos 0,1 s). Un canal funciona como una red: con dos `tx`, gana el mayor.
+
+El canal es una palabra (letras, números, `-` y `_`; sin distinguir mayúsculas). Los canales son de la partida, no
+del jugador: con permisos `owners`, cualquiera puede escuchar un canal ajeno.
 
 El sexto hito de Tier 0, **«Satisfactory Logic: Doors»** (10 de mineral de hierro), desbloquea la **pared con
 puerta central** (2), la **pared con puerta lateral** (2) y la **puerta automática** (3).

@@ -288,6 +288,7 @@ namespace
 		case ESlgSensorSource::Door: return TEXT("door");
 		case ESlgSensorSource::Nuclear: return TEXT("nuclear warning");
 		case ESlgSensorSource::Recipe: return TEXT("recipe");
+		case ESlgSensorSource::ChannelRx: return TEXT("channel");
 		}
 		return TEXT("?");
 	}
@@ -1193,6 +1194,7 @@ namespace
 			TEXT("/logic sensor door [door] (15 = open) | actuator door [open] [door]  -> locked with 0, automatic (or held open) when > 0"),
 			TEXT("/logic sensor recipe <recipe> [machine] (15 = makes it) | nuclear [plant] (0 ok, 1 waste full, 2 fuel and waste differ)"),
 			TEXT("/logic actuator recipe <r0>,<r1>,... [machine]  -> recipe number <signal>, set once the machine is empty (no spaces)"),
+			TEXT("/logic actuator tx <channel> | sensor rx <channel>  -> wireless: rx reads the highest value sent on the channel"),
 			TEXT("/logic sensor fill ... /N | depot <item> /N  -> one step every N items (0-15), for counts bigger than 15"),
 			TEXT("/logic export <name> | import <name> [args] | preset [<name> args] | templates  -> save and reuse circuits"),
 			TEXT("/logic permissions [everyone|owners|admins]  -> who may change the logic (admins change it)"),
@@ -1463,6 +1465,20 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 		OutValue = static_cast<uint8>(FMath::Clamp(Phases->GetGamePhaseIndexFromGamePhase(Phases->GetCurrentGamePhase()), 0, 15));
 		return true;
 	}
+	if (Binding.Source == ESlgSensorSource::ChannelRx)
+	{
+		// 0.7: a wireless channel merges like a net: the highest value any tx output sends on it.
+		uint8 Highest = 0;
+		for (const FSlgBinding& Other : Bindings)
+		{
+			if (Other.Role == ESlgBindingRole::Actuator && Other.ActuatorKind == ESlgActuatorKind::ChannelTx && Other.Channel == Binding.Channel)
+			{
+				Highest = FMath::Max(Highest, Other.ChannelValue);
+			}
+		}
+		OutValue = Highest;
+		return true;
+	}
 	if (Binding.Source == ESlgSensorSource::Players)
 	{
 		const AGameStateBase* GameState = GetWorld() != nullptr ? GetWorld()->GetGameState() : nullptr;
@@ -1708,6 +1724,7 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		// Nothing connected: a resync (or a disconnect) must not switch a circuit off, put a machine in standby or turn
 		// a light off with the default 0. Acknowledged without writing; connecting an input delivers the real value.
 		Binding.bWasOn = false; // a fuse reset sees the next connected high signal as a rise
+		Binding.ChannelValue = 0; // a tx output with nothing connected sends 0
 		return true;
 	}
 	if (Binding.ActuatorKind == ESlgActuatorKind::PowerSwitch)
@@ -1945,6 +1962,9 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 			: (Binding.bDoorStaysOpen ? EDoorConfiguration::DC_Open : EDoorConfiguration::DC_Auto);
 		return WriteDoorConfiguration(Door, Wanted);
 	}
+	case ESlgActuatorKind::ChannelTx:
+		Binding.ChannelValue = Value;
+		return true;
 	case ESlgActuatorKind::Recipe:
 	{
 		// 0.9: SetRecipe leaves the items to the caller, so the change waits (deferred, not a failure) until the
@@ -2225,6 +2245,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 		case ESlgSensorSource::Elevator: return TEXT("sensor elevator") + NeedRef();
 		case ESlgSensorSource::Door: return TEXT("sensor door") + NeedRef();
 		case ESlgSensorSource::Nuclear: return TEXT("sensor nuclear") + NeedRef();
+		case ESlgSensorSource::ChannelRx: return TEXT("sensor rx ") + Binding.Channel;
 		case ESlgSensorSource::Recipe:
 			if (Binding.Recipes.Num() == 0 || Binding.Recipes[0].Get() == nullptr)
 			{
@@ -2249,6 +2270,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 	case ESlgActuatorKind::RailSwitch: return TEXT("actuator railswitch") + NeedRef();
 	case ESlgActuatorKind::ElevatorCall: return TEXT("actuator elevator") + NeedRef();
 	case ESlgActuatorKind::Door: return FString(Binding.bDoorStaysOpen ? TEXT("actuator door open") : TEXT("actuator door")) + NeedRef();
+	case ESlgActuatorKind::ChannelTx: return TEXT("actuator tx ") + Binding.Channel;
 	case ESlgActuatorKind::Recipe:
 	{
 		TArray<FString> Tokens;
@@ -2486,6 +2508,10 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 				: FString::Printf(TEXT(" <- dimensional depot: %s %s%d items"), *ItemName, Binding.bBelowThreshold ? TEXT("<") : TEXT(">="),
 					Binding.Threshold);
 		}
+		if (Binding.Source == ESlgSensorSource::ChannelRx)
+		{
+			return FString::Printf(TEXT(" <- channel %s (the highest value sent on it)"), *Binding.Channel);
+		}
 		if (Binding.Source == ESlgSensorSource::Recipe)
 		{
 			return FString::Printf(TEXT(" <- %s makes %s (15 yes, 0 no)"), *BuildingLabel(Binding.Target.Get()),
@@ -2534,6 +2560,8 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 	case ESlgActuatorKind::Door:
 		return FString::Printf(TEXT(" -> door %s (locked with 0, %s when > 0)"), *BuildingLabel(Binding.Target.Get()),
 			Binding.bDoorStaysOpen ? TEXT("held open") : TEXT("automatic"));
+	case ESlgActuatorKind::ChannelTx:
+		return FString::Printf(TEXT(" -> channel %s"), *Binding.Channel);
 	case ESlgActuatorKind::Recipe:
 	{
 		TArray<FString> Names;
@@ -3159,6 +3187,17 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Link.Target = Building;
 			Link.Source = ESlgSensorSource::Door;
 		}
+		else if (Kind == TEXT("rx"))
+		{
+			const FString Channel = Args.Num() == 3 ? TemplateName(Args[2]) : FString();
+			if (Channel.IsEmpty())
+			{
+				Out.Add(TEXT("Usage: /logic sensor rx <channel>  (letters, digits, - and _; the channel of /logic actuator tx)"));
+				return Out;
+			}
+			Link.Channel = Channel;
+			Link.Source = ESlgSensorSource::ChannelRx;
+		}
 		else if (Kind == TEXT("nuclear"))
 		{
 			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
@@ -3241,7 +3280,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building] | flow [pump or valve] [>=N%|<N%] | day | hour [>=H|<H]"));
 			Out.Add(TEXT("       /logic sensor docked|transfer [station or port] | signal [rail signal] | railswitch [switch] | depot <item> [>=N|<N]"));
 			Out.Add(TEXT("       /logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N] | elevator [elevator] | door [door]"));
-			Out.Add(TEXT("       /logic sensor recipe <recipe> [machine] | nuclear [plant]"));
+			Out.Add(TEXT("       /logic sensor recipe <recipe> [machine] | nuclear [plant] | rx <channel>"));
 			Out.Add(TEXT("[building] is a /logic name, @n from /logic near, or nothing for the one you are looking at."));
 			return Out;
 		}
@@ -3454,6 +3493,17 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			Link.Target = Building;
 			Link.ActuatorKind = ESlgActuatorKind::Door;
+		}
+		else if (Kind == TEXT("tx"))
+		{
+			const FString Channel = Args.Num() == 3 ? TemplateName(Args[2]) : FString();
+			if (Channel.IsEmpty())
+			{
+				Out.Add(TEXT("Usage: /logic actuator tx <channel>  (letters, digits, - and _; read it with /logic sensor rx)"));
+				return Out;
+			}
+			Link.Channel = Channel;
+			Link.ActuatorKind = ESlgActuatorKind::ChannelTx;
 		}
 		else if (Kind == TEXT("recipe"))
 		{
