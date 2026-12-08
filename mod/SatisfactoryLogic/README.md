@@ -345,9 +345,10 @@ Entradas, en el edificio que elijas (mirándolo, con un nombre de `/logic name` 
   0. En un andén de mercancías y en una estación de camiones mira el vehículo atracado; en una estación de tren o un
   andén vacío, que su estado de atraque no esté en reposo (el tren llega, espera o carga); en un puerto de drones,
   que su dron esté atracado, cargando o descargando.
-- `sensor transfer [andén de mercancías, estación de camiones o puerto]`: **15 mientras carga o descarga**.
-- `sensor signal [señal de vía]`: **15 con la señal en verde** (vía libre) y 0 en rojo, en amarillo (la señal de
-  entrada a una estación) o si no vigila ningún bloque. Vale para señales de bloque y de ruta.
+- `sensor transfer [andén de mercancías, estación de camiones o puerto]`: **15 mientras carga o descarga**. En un
+  puerto de drones, `docked` mira el dron que está atracado en ese momento (suyo o de otro puerto).
+- `sensor signal [señal de vía]`: **15 cuando deja pasar**: en verde (vía libre) o en amarillo (la señal de entrada
+  a una estación, que manda al tren atracar); 0 en rojo o si no vigila ningún bloque. Vale para señales de bloque y de ruta.
 - `sensor railswitch [desvío]`: la **posición** del desvío (0 la primera vía, 1 la segunda...). El desvío es la
   palanca que el juego pone junto al cruce.
 - `sensor depot <objeto> [>=N|<N]`: el **depósito dimensional**. Sin umbral, lo lleno que está ese objeto contra
@@ -367,7 +368,7 @@ Salidas:
   una señal más alta que el número de vías se queda en la última (en un desvío de dos vías, 15 es la segunda). Los
   trenes automáticos siguen moviendo los desvíos de su ruta como siempre; la lógica solo escribe cuando su señal
   cambia, así que no se pelea con ellos, pero un tren automático puede dejar el desvío distinto de lo que marca la
-  lógica.
+  lógica. Si hay un tren encima del cruce, espera a que pase para moverlo.
 
 Un andén, una estación de camiones o un desvío solo admiten una salida de la lógica: dos se pisarían. Para combinar
 varias condiciones, usa puertas.

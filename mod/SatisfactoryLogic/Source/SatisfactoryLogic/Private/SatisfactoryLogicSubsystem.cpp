@@ -25,7 +25,7 @@
 #include "Buildables/FGBuildableRailroadSwitchControl.h"
 #include "Buildables/FGBuildableTrainPlatform.h"
 #include "FGCentralStorageSubsystem.h"
-#include "FGDroneStationInfo.h"
+#include "FGRailroadTrackConnectionComponent.h"
 #include "FGRailroadSignalBlock.h"
 #include "UObject/UObjectIterator.h"
 #include "CollisionQueryParams.h"
@@ -324,18 +324,6 @@ namespace
 			|| Building->IsA<AFGBuildableRailroadSwitchControl>();
 	}
 
-	/** 0.5: the status of the drone that belongs to a drone port, or nullopt without one. */
-	std::optional<EDroneStatus> DroneStatusOf(const AFGBuildable* Building)
-	{
-		const AFGBuildableDroneStation* Port = Cast<AFGBuildableDroneStation>(Building);
-		const AFGDroneStationInfo* Info = Port != nullptr ? Port->GetInfo() : nullptr;
-		if (Info == nullptr)
-		{
-			return std::nullopt;
-		}
-		return Info->GetDroneStatus();
-	}
-
 	/** 0.5: train stations and platforms, truck stations and drone ports, where something docks. */
 	bool IsDockSite(const AFGBuildable* Building)
 	{
@@ -359,7 +347,7 @@ namespace
 	/**
 	 * 0.5: is something docked. A freight platform and a truck station know the docked vehicle; a train station or an
 	 * empty platform only its docking status (not None while a train docks, waits or transfers); a drone port the
-	 * status of its own drone (docked, loading or unloading).
+	 * drone docked at it right now (its own or another port's).
 	 */
 	bool ReadDocked(const AFGBuildable* Building, bool& bOutDocked)
 	{
@@ -378,10 +366,9 @@ namespace
 			bOutDocked = Station->GetDockedActor() != nullptr;
 			return true;
 		}
-		if (const std::optional<EDroneStatus> Status = DroneStatusOf(Building))
+		if (const AFGBuildableDroneStation* Port = Cast<AFGBuildableDroneStation>(Building))
 		{
-			bOutDocked = *Status == EDroneStatus::EDS_DOCKED || *Status == EDroneStatus::EDS_LOADING
-				|| *Status == EDroneStatus::EDS_UNLOADING;
+			bOutDocked = Port->GetDockedDrone() != nullptr;
 			return true;
 		}
 		return false;
@@ -400,9 +387,9 @@ namespace
 			bOutMoving = Station->IsLoadUnloading();
 			return true;
 		}
-		if (const std::optional<EDroneStatus> Status = DroneStatusOf(Building))
+		if (const AFGBuildableDroneStation* Port = Cast<AFGBuildableDroneStation>(Building))
 		{
-			bOutMoving = *Status == EDroneStatus::EDS_LOADING || *Status == EDroneStatus::EDS_UNLOADING;
+			bOutMoving = Port->IsTransferringItems();
 			return true;
 		}
 		return false;
@@ -544,8 +531,8 @@ namespace
 		}
 		else if (AFGBuildableDroneStation* Port = Cast<AFGBuildableDroneStation>(Building))
 		{
-			// 0.5: in = what the port sends, out = what its drones brought.
-			OutInventory = bOutput ? Port->GetOutputInventory() : Port->GetInputInventory();
+			// 0.5: in = what the port sends (fed by belts, docked drones load from it), out = what drones unloaded here.
+			OutInventory = bOutput ? Port->GetInputInventory() : Port->GetOutputInventory();
 		}
 		return IsValid(OutInventory);
 	}
@@ -1243,7 +1230,9 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			{
 				return false;
 			}
-			OutValue = Signal->GetAspect() == ERailroadSignalAspect::RSA_Clear ? 15 : 0;
+			// Clear (green) and Dock (the station entry telling the train to dock) both let the train go on.
+			const ERailroadSignalAspect Aspect = Signal->GetAspect();
+			OutValue = Aspect == ERailroadSignalAspect::RSA_Clear || Aspect == ERailroadSignalAspect::RSA_Dock ? 15 : 0;
 			return true;
 		}
 		case ESlgSensorSource::RailSwitch:
@@ -1483,14 +1472,19 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		{
 			return false;
 		}
-		const int32 Positions = Switch->GetNumSwitchPositions();
-		if (Positions <= 0)
-		{
-			return false; // not connected to tracks right now
-		}
+		const int32 Positions = FMath::Max(Switch->GetNumSwitchPositions(), 1);
 		const int32 Position = FMath::Clamp(static_cast<int32>(Value), 0, Positions - 1);
 		if (Switch->GetSwitchPosition() != Position)
 		{
+			// Never move it under a train: put the write off (not a failure) until the junction is clear.
+			for (const UFGRailroadTrackConnectionComponent* Connection : Switch->GetControlledConnections())
+			{
+				if (Connection != nullptr && !Connection->IsSwitchClear())
+				{
+					Binding.bDeferred = true;
+					return false;
+				}
+			}
 			Switch->SetSwitchPosition(Position);
 		}
 		return true;
