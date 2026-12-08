@@ -1,0 +1,21 @@
+{
+  "$schema": "https://raw.githubusercontent.com/budak7273/ContentLib_Documentation/main/JsonSchemas/CL_Schematic.json",
+  "Name": "Satisfactory Logic: Sink & Elevators",
+  "Type": "Milestone",
+  "Tier": 0,
+  "VisualKit": "Desc_OreIron_C",
+  "MenuPriority": 99.4,
+  "Time": 5,
+  "Cost": [
+    {
+      "Item": "Desc_OreIron",
+      "Amount": 10
+    }
+  ],
+  "Recipes": [
+    "Recipe_ResourceSink_C",
+    "Recipe_ResourceSinkShop_C",
+    "Recipe_Elevator_C",
+    "Recipe_ElevatorFloorStop_C"
+  ]
+}

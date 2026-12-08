@@ -74,7 +74,18 @@ enum class ESlgSensorSource : uint8
 	/** A rail switch: its position (0 = first track), saturated at 15. */
 	RailSwitch,
 	/** The dimensional depot, no building: how full one item is against its limit (0..15), or 15/0 against N items. */
-	Depot
+	Depot,
+	// The values below were added in 0.6; keep the order.
+	/** The AWESOME Sink, no building: progress towards the next coupon 0..15, or 15/0 against a percent. */
+	Sink,
+	/** The AWESOME Sink, no building: coupons to print, saturated at 15, or 15/0 against N coupons. */
+	Coupons,
+	/** The game phase (space elevator), no building: 0 for the first phase, 1 for the next... saturated at 15. */
+	Phase,
+	/** Players connected to the server, no building: the count saturated at 15, or 15/0 against N players. */
+	Players,
+	/** A personnel elevator: the floor its cabin is at, 0 the lowest, saturated at 15. */
+	Elevator
 };
 
 /** What an actuator drives. Added in 0.2; a 0.1 save has no value and loads as PowerSwitch. */
@@ -98,7 +109,9 @@ enum class ESlgActuatorKind : uint8
 	/** 0.5: a freight platform or truck station loads with a signal > 0 and unloads with 0. */
 	LoadMode,
 	/** 0.5: a rail switch goes to position min(signal, positions - 1): 0 the first track, 1 the second... */
-	RailSwitch
+	RailSwitch,
+	/** 0.6: a personnel elevator is sent to floor min(signal, floors - 1), 0 the lowest, when the signal changes. */
+	ElevatorCall
 };
 
 /** Links one sensor or actuator of the logic network to a vanilla building. Saved with the world. */

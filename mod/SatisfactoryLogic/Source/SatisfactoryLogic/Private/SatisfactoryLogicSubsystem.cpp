@@ -26,6 +26,11 @@
 #include "Buildables/FGBuildableTrainPlatform.h"
 #include "FGCentralStorageSubsystem.h"
 #include "FGRailroadTrackConnectionComponent.h"
+#include "Buildables/FGBuildableElevator.h"
+#include "Buildables/FGBuildableElevatorFloorStop.h"
+#include "FGGamePhaseManager.h"
+#include "FGResourceSinkSubsystem.h"
+#include "GameFramework/GameStateBase.h"
 #include "FGRailroadSignalBlock.h"
 #include "UObject/UObjectIterator.h"
 #include "CollisionQueryParams.h"
@@ -265,6 +270,11 @@ namespace
 		case ESlgSensorSource::RailSignal: return TEXT("signal");
 		case ESlgSensorSource::RailSwitch: return TEXT("railswitch");
 		case ESlgSensorSource::Depot: return TEXT("depot");
+		case ESlgSensorSource::Sink: return TEXT("sink");
+		case ESlgSensorSource::Coupons: return TEXT("coupons");
+		case ESlgSensorSource::Phase: return TEXT("phase");
+		case ESlgSensorSource::Players: return TEXT("players");
+		case ESlgSensorSource::Elevator: return TEXT("elevator");
 		}
 		return TEXT("?");
 	}
@@ -393,6 +403,34 @@ namespace
 			return true;
 		}
 		return false;
+	}
+
+	/** 0.6: the floors of a personnel elevator from the lowest up (the game keeps them in build order). */
+	TArray<AFGBuildableElevatorFloorStop*> FloorsByHeight(const AFGBuildableElevator* Elevator)
+	{
+		TArray<AFGBuildableElevatorFloorStop*> Floors;
+		for (AFGBuildableElevatorFloorStop* Floor : Elevator->GetElevatorFloorStops())
+		{
+			if (IsValid(Floor))
+			{
+				Floors.Add(Floor);
+			}
+		}
+		Floors.Sort([](const AFGBuildableElevatorFloorStop& A, const AFGBuildableElevatorFloorStop& B)
+		{
+			return A.GetActorLocation().Z < B.GetActorLocation().Z;
+		});
+		return Floors;
+	}
+
+	/** 0.6: a count as a signal: saturated at 15, or 15/0 against a threshold. */
+	uint8 CountReading(int64 Count, int32 Threshold, bool bBelow)
+	{
+		if (Threshold >= 0)
+		{
+			return (bBelow ? Count < Threshold : Count >= Threshold) ? 15 : 0;
+		}
+		return static_cast<uint8>(FMath::Clamp<int64>(Count, 0, 15));
 	}
 
 	/** 0.5: "Iron Plate", "iron_plate" and "IronPlate" all become "ironplate". */
@@ -827,6 +865,10 @@ namespace
 		{
 			Parts.Add(TEXT("railswitch"));
 		}
+		if (Building->IsA<AFGBuildableElevator>())
+		{
+			Parts.Add(TEXT("elevator"));
+		}
 		if (Building->IsA<AFGBuildableSplitterSmart>())
 		{
 			Parts.Add(TEXT("splitter"));
@@ -845,7 +887,7 @@ namespace
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 0.5.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("Satisfactory Logic 0.6.0 - signals are 0..15, one logic step every 0.1 s."),
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
 			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),
@@ -859,6 +901,8 @@ namespace
 			TEXT("/logic sensor docked|transfer [station, platform, truck station or drone port]  -> 15 while docked / moving cargo"),
 			TEXT("/logic sensor signal [rail signal] (15 = clear) | railswitch [switch] (its position) | depot <item> [>=N|<N]"),
 			TEXT("/logic actuator loadmode [freight platform or truck station] (load > 0, unload 0) | railswitch [switch] (position)"),
+			TEXT("/logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N] | elevator [elevator]  (its floor)"),
+			TEXT("/logic actuator elevator [elevator]  -> sends the cabin to floor <signal> (0 the lowest) when the signal changes"),
 			TEXT("/logic add const <0-15> | not | and|or|xor|nand|nor|xnor [inputs 1-8] | delay <1-255>"),
 			TEXT("/logic add compare | subtract | latch | toggle | clock <period> <high>"),
 			TEXT("/logic add edge [rising|falling|both] | pulse <steps 1-4096> | counter <max 1-15> [clamp|wrap] | random | dlatch | bit <0-3>"),
@@ -1099,6 +1143,43 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 		}
 		return true;
 	}
+	if (Binding.Source == ESlgSensorSource::Sink || Binding.Source == ESlgSensorSource::Coupons)
+	{
+		// 0.6: the AWESOME Sink's normal track (not the exploration one); no building.
+		const AFGResourceSinkSubsystem* Sink = AFGResourceSinkSubsystem::Get(GetWorld());
+		if (Sink == nullptr)
+		{
+			return false;
+		}
+		if (Binding.Source == ESlgSensorSource::Coupons)
+		{
+			OutValue = CountReading(Sink->GetNumCoupons(), Binding.Threshold, Binding.bBelowThreshold);
+			return true;
+		}
+		OutValue = PercentReading(Sink->GetProgressionTowardsNextCoupon(EResourceSinkTrack::RST_Default), 1.0,
+			Binding.Threshold, Binding.bBelowThreshold);
+		return true;
+	}
+	if (Binding.Source == ESlgSensorSource::Phase)
+	{
+		const AFGGamePhaseManager* Phases = AFGGamePhaseManager::Get(GetWorld());
+		if (Phases == nullptr || Phases->GetCurrentGamePhase() == nullptr)
+		{
+			return false;
+		}
+		OutValue = static_cast<uint8>(FMath::Clamp(Phases->GetGamePhaseIndexFromGamePhase(Phases->GetCurrentGamePhase()), 0, 15));
+		return true;
+	}
+	if (Binding.Source == ESlgSensorSource::Players)
+	{
+		const AGameStateBase* GameState = GetWorld() != nullptr ? GetWorld()->GetGameState() : nullptr;
+		if (GameState == nullptr)
+		{
+			return false;
+		}
+		OutValue = CountReading(GameState->PlayerArray.Num(), Binding.Threshold, Binding.bBelowThreshold);
+		return true;
+	}
 	if (Binding.Source == ESlgSensorSource::Depot)
 	{
 		// 0.5: one item in the dimensional depot; no building.
@@ -1233,6 +1314,21 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			// Clear (green) and Dock (the station entry telling the train to dock) both let the train go on.
 			const ERailroadSignalAspect Aspect = Signal->GetAspect();
 			OutValue = Aspect == ERailroadSignalAspect::RSA_Clear || Aspect == ERailroadSignalAspect::RSA_Dock ? 15 : 0;
+			return true;
+		}
+		case ESlgSensorSource::Elevator:
+		{
+			const AFGBuildableElevator* Elevator = Cast<AFGBuildableElevator>(Building);
+			if (Elevator == nullptr)
+			{
+				return false;
+			}
+			const int32 Floor = FloorsByHeight(Elevator).IndexOfByKey(Elevator->GetCurrentFloorStop());
+			if (Floor == INDEX_NONE)
+			{
+				return false; // between floors: keep the last value
+			}
+			OutValue = static_cast<uint8>(FMath::Clamp(Floor, 0, 15));
 			return true;
 		}
 		case ESlgSensorSource::RailSwitch:
@@ -1486,6 +1582,26 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 				}
 			}
 			Switch->SetSwitchPosition(Position);
+		}
+		return true;
+	}
+	case ESlgActuatorKind::ElevatorCall:
+	{
+		// 0.6: floor = the signal, capped at the top floor; the cabin goes there like a call from a floor button.
+		AFGBuildableElevator* Elevator = Cast<AFGBuildableElevator>(Building);
+		if (Elevator == nullptr)
+		{
+			return false;
+		}
+		const TArray<AFGBuildableElevatorFloorStop*> Floors = FloorsByHeight(Elevator);
+		if (Floors.Num() == 0)
+		{
+			return false;
+		}
+		AFGBuildableElevatorFloorStop* Target = Floors[FMath::Clamp(static_cast<int32>(Value), 0, Floors.Num() - 1)];
+		if (Elevator->GetCurrentFloorStop() != Target)
+		{
+			Elevator->RequestGotoFloorStop(Target);
 		}
 		return true;
 	}
@@ -1837,6 +1953,17 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 			return Binding.Threshold < 0 ? FString(TEXT(" <- hour of the day / 2 (0-11)"))
 				: FString::Printf(TEXT(" <- hour of the day %s%d"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold);
 		}
+		if (Binding.Source == ESlgSensorSource::Sink || Binding.Source == ESlgSensorSource::Coupons
+			|| Binding.Source == ESlgSensorSource::Phase || Binding.Source == ESlgSensorSource::Players)
+		{
+			const bool bPercent = Binding.Source == ESlgSensorSource::Sink;
+			const FString Threshold = Binding.Threshold < 0 ? FString()
+				: FString::Printf(TEXT(" %s%d%s"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold, bPercent ? TEXT("%") : TEXT(""));
+			const TCHAR* What = Binding.Source == ESlgSensorSource::Sink ? TEXT("AWESOME Sink progress to the next coupon")
+				: (Binding.Source == ESlgSensorSource::Coupons ? TEXT("AWESOME Sink coupons")
+					: (Binding.Source == ESlgSensorSource::Phase ? TEXT("game phase (0 = first)") : TEXT("players connected")));
+			return FString::Printf(TEXT(" <- %s%s"), What, *Threshold);
+		}
 		if (Binding.Source == ESlgSensorSource::Depot)
 		{
 			const FString ItemName = Binding.Item != nullptr ? UFGItemDescriptor::GetItemName(Binding.Item).ToString() : FString(TEXT("(item missing)"));
@@ -1877,6 +2004,8 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 		return FString::Printf(TEXT(" -> load mode of %s (loads when > 0, unloads with 0)"), *BuildingLabel(Binding.Target.Get()));
 	case ESlgActuatorKind::RailSwitch:
 		return FString::Printf(TEXT(" -> rail switch %s (position = signal: 0 first track, 1 second...)"), *BuildingLabel(Binding.Target.Get()));
+	case ESlgActuatorKind::ElevatorCall:
+		return FString::Printf(TEXT(" -> elevator %s (goes to floor = signal, 0 the lowest)"), *BuildingLabel(Binding.Target.Get()));
 	}
 	return TEXT(" -> ?");
 }
@@ -2389,6 +2518,43 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				: (Kind == TEXT("transfer") ? ESlgSensorSource::Transfer
 					: (Kind == TEXT("signal") ? ESlgSensorSource::RailSignal : ESlgSensorSource::RailSwitch));
 		}
+		else if (Kind == TEXT("sink") || Kind == TEXT("coupons") || Kind == TEXT("phase") || Kind == TEXT("players"))
+		{
+			// 0.6: world-wide readings, no building. Sink takes a percent, coupons and players a count; phase nothing.
+			if (Args.Num() > 2)
+			{
+				int32 Threshold = -1;
+				bool bBelow = false;
+				const bool bOk = Args.Num() == 3 && Kind != TEXT("phase")
+					&& (Kind == TEXT("sink") ? ParsePercent(Args[2], 100, Threshold, bBelow) : ParseThreshold(Args[2], Threshold, bBelow));
+				if (!bOk)
+				{
+					Out.Add(TEXT("Usage: /logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N]"));
+					return Out;
+				}
+				Link.Threshold = Threshold;
+				Link.bBelowThreshold = bBelow;
+			}
+			Link.Source = Kind == TEXT("sink") ? ESlgSensorSource::Sink
+				: (Kind == TEXT("coupons") ? ESlgSensorSource::Coupons
+					: (Kind == TEXT("phase") ? ESlgSensorSource::Phase : ESlgSensorSource::Players));
+		}
+		else if (Kind == TEXT("elevator"))
+		{
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (!Building->IsA<AFGBuildableElevator>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a personnel elevator (look at its shaft or a floor's base)."), *BuildingLabel(Building)));
+				return Out;
+			}
+			Link.Target = Building;
+			Link.Source = ESlgSensorSource::Elevator;
+		}
 		else if (Kind == TEXT("depot"))
 		{
 			int32 To = Args.Num();
@@ -2419,6 +2585,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(TEXT("Usage: /logic sensor fill [in|out] [building] [>=N|<N] | fluid [building] | running [building] | lever|power0|power1 [switch]"));
 			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building] | flow [pump or valve] [>=N%|<N%] | day | hour [>=H|<H]"));
 			Out.Add(TEXT("       /logic sensor docked|transfer [station or port] | signal [rail signal] | railswitch [switch] | depot <item> [>=N|<N]"));
+			Out.Add(TEXT("       /logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N] | elevator [elevator]"));
 			Out.Add(TEXT("[building] is a /logic name, @n from /logic near, or nothing for the one you are looking at."));
 			return Out;
 		}
@@ -2568,6 +2735,31 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			Link.Target = Building;
 			Link.ActuatorKind = ESlgActuatorKind::FuseReset;
+		}
+		else if (Kind == TEXT("elevator"))
+		{
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (!Building->IsA<AFGBuildableElevator>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a personnel elevator (look at its shaft or a floor's base)."), *BuildingLabel(Building)));
+				return Out;
+			}
+			for (const FSlgBinding& Other : Bindings)
+			{
+				if (Other.Role == ESlgBindingRole::Actuator && Other.Target.Get() == Building && Other.ActuatorKind == ESlgActuatorKind::ElevatorCall)
+				{
+					Out.Add(FString::Printf(TEXT("%s already has an output: #%lld. Use one per elevator and combine the signals with gates."),
+						*BuildingLabel(Building), Other.ComponentId));
+					return Out;
+				}
+			}
+			Link.Target = Building;
+			Link.ActuatorKind = ESlgActuatorKind::ElevatorCall;
 		}
 		else if (Kind == TEXT("loadmode") || Kind == TEXT("railswitch"))
 		{
