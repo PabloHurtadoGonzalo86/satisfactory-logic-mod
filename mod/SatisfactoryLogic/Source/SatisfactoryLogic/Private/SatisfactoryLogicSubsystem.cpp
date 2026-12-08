@@ -1174,7 +1174,7 @@ namespace
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 0.6.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("Satisfactory Logic 0.7.0 - signals are 0..15, one logic step every 0.1 s."),
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
 			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),

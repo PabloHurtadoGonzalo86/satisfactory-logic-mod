@@ -1,10 +1,16 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.6.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.7.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
 añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**0.7 (8-dic-2026): sin compilar todavía; no instalada; sin probar en el juego.** Lleva todo lo de la 0.6 y añade
+(ver [Puertas, recetas y aviso nuclear](#puertas-recetas-y-aviso-nuclear-07-sin-probar-en-el-juego)): puertas
+(`sensor door`, `actuator door`), la receta de una máquina (`sensor recipe`, `actuator recipe`), el aviso de una
+central nuclear (`sensor nuclear`) y un sexto hito de Tier 0 con las paredes con puerta y la puerta automática. Era
+el lote «con access transformers» de la hoja de ruta, adelantado: no los necesita.
 
 **0.6 (8-dic-2026): rama `feat/v0.5-logistics`, sin compilar todavía; no instalada; sin probar en el juego.** Lleva
 todo lo de la 0.5 y añade (ver [Escala, plantillas y permisos](#escala-plantillas-y-permisos-06-sin-probar-en-el-juego)):
@@ -471,6 +477,50 @@ el orden de las plantas en ascensores torcidos y que el progreso del sumidero se
 **Volver a una versión anterior.** Con piezas o permisos de la 0.6, una 0.5 ignora los permisos (vuelve a «todos»)
 y no lee ni escribe las entradas y salidas nuevas; las plantillas guardadas siguen en el servidor.
 
+## Puertas, recetas y aviso nuclear (0.7, sin probar en el juego)
+
+Puertas (las paredes con puerta y la puerta automática; mirando la puerta):
+
+- `sensor door [puerta]`: **15 mientras está abierta** o abriéndose, 0 cerrada o cerrándose.
+- `actuator door [open] [puerta]`: con 0 **cierra con llave** la puerta; con una señal mayor que 0 la deja
+  **automática** (se abre al acercarse, lo normal) o, con `open`, **abierta del todo**. Es lo mismo que cambia un
+  jugador al usar la puerta, así que también se ve en su luz. Solo puertas que se pueden cerrar con llave.
+
+Recetas de las máquinas (constructoras, ensambladoras, refinerías...):
+
+- `sensor recipe <receta> [máquina]`: **15 mientras la máquina hace esa receta**, si no 0.
+- `actuator recipe <receta0>,<receta1>,... [máquina]`: la máquina pasa a la receta número **señal** (0 la primera;
+  una señal mayor que la lista usa la última). **Solo cambia cuando la máquina está vacía** (sin nada en la entrada
+  ni en la salida): mientras tanto espera, sin tirar ni mover objetos. Para cambiar a tiempo, corta antes la
+  entrada (por ejemplo con un divisor inteligente) y deja que la salida se vacíe.
+
+La receta se escribe **sin espacios**: el nombre del juego juntando las palabras (`IronPlate`, `CoatedIronPlate`),
+un trozo que solo tenga una receta, o el nombre de la clase (`Recipe_IronPlate`). Solo valen las recetas
+**desbloqueadas** para esa máquina; si no la encuentra, dice cuáles puede hacer.
+
+- `sensor nuclear [central]`: el **aviso** de una central nuclear: 0 ninguno, 1 residuos llenos, 2 el combustible no
+  casa con los residuos que tiene dentro.
+
+El sexto hito de Tier 0, **«Satisfactory Logic: Doors»** (10 de mineral de hierro), desbloquea la **pared con
+puerta central** (2), la **pared con puerta lateral** (2) y la **puerta automática** (3).
+
+**Cómo llega a lo privado.** El juego no da funciones públicas para la puerta ni para el aviso nuclear. El mod lee y
+escribe sus propiedades por **reflexión** de Unreal, sin access transformers (que obligarían a recompilar todo el
+SDK), y al cambiar una puerta repite los pasos que da el juego cuando un jugador la usa (visto en el binario del
+servidor CL 523335): cambia la configuración, la marca para replicar, llama a `OnRep_DoorConfiguration` y despierta
+la replicación del actor.
+
+Sin comprobar en el juego: que las puertas se abran y cierren en el servidor dedicado y se vea en los clientes, qué
+puertas se pueden cerrar con llave, que el cambio de receta de una máquina vacía no pierda nada y se vea en los
+clientes, y los valores del aviso nuclear.
+
+**Volver a una versión anterior.** Con piezas de la 0.7, una 0.6 no lee ni escribe las entradas y salidas nuevas
+(se quedan quietas).
+
+**No está y no se hará sin access transformers:** el cartel de píxeles (su función para pintar un píxel es privada y
+no se ve cómo llega el color a los clientes) y los totales del grupo de circuitos (no son propiedades de Unreal; el
+`sensor load` ya da el consumo de un circuito).
+
 ## Lo que hace por dentro
 
 - `ASatisfactoryLogicSubsystem` (subsistema de SML, solo en el servidor) crea `slg::Simulator` y
@@ -485,7 +535,7 @@ y no lee ni escribe las entradas y salidas nuevas; las plantillas guardadas sigu
 - Si se desmonta un edificio, su entrada conserva el último valor y su salida deja de escribirse.
 - Si un jugador mueve a mano un interruptor, el standby o una luz de salida, manda la mano hasta que la lógica cambie
   de valor, se conecte algo a un actuador o se use `/logic resync`.
-- Cualquier jugador del servidor puede usar `/logic`.
+- Cualquier jugador del servidor puede usar `/logic`, salvo que un administrador lo limite con `/logic permissions`.
 
 ## Compilar
 
