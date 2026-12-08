@@ -1,0 +1,32 @@
+{
+  "$schema": "https://raw.githubusercontent.com/budak7273/ContentLib_Documentation/main/JsonSchemas/CL_Schematic.json",
+  "Name": "Satisfactory Logic: Logistics",
+  "Type": "Milestone",
+  "Tier": 0,
+  "VisualKit": "Desc_OreIron_C",
+  "MenuPriority": 99.3,
+  "Time": 5,
+  "Cost": [
+    {
+      "Item": "Desc_OreIron",
+      "Amount": 10
+    }
+  ],
+  "Recipes": [
+    "Recipe_RailroadTrack_C",
+    "Recipe_TrainStation_C",
+    "Recipe_TrainDockingStation_C",
+    "Recipe_TrainDockingStationLiquid_C",
+    "Recipe_TrainPlatformEmpty_C",
+    "Recipe_RailroadEndStop_C",
+    "Recipe_RailroadBlockSignal_C",
+    "Recipe_RailroadPathSignal_C",
+    "Recipe_Locomotive_C",
+    "Recipe_FreightWagon_C",
+    "Recipe_TruckStation_C",
+    "Recipe_Truck_C",
+    "Recipe_DroneStation_C",
+    "Recipe_DroneTransport_C",
+    "Recipe_CentralStorage_C"
+  ]
+}

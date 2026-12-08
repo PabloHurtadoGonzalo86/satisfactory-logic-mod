@@ -7,7 +7,8 @@
 // Inputs (sensors) read a vanilla power switch (its lever, or whether the power circuit on one of its two sides has
 // power) and, since 0.2, any factory building: how full an inventory or a fluid buffer is, or whether it is producing.
 // Outputs (actuators) turn a power switch on or off and, since 0.2, put a machine in standby, send everything a smart
-// splitter sorts to one output, or turn a light on or off.
+// splitter sorts to one output, or turn a light on or off. 0.4 added power circuits, fluids, the clock and signs; 0.5
+// adds logistics: docked and transferring vehicles, rail signals and switches, load or unload mode, and the depot.
 
 #pragma once
 
@@ -21,6 +22,7 @@ class AFGBuildable;
 class AFGBuildableCircuitSwitch;
 class AFGBuildableSubsystem;
 class AFGPlayerController;
+class UFGItemDescriptor;
 class USatisfactoryLogicTickHandler;
 struct FSlgRuntime;
 
@@ -61,7 +63,18 @@ enum class ESlgSensorSource : uint8
 	/** The world's clock, no building: 15 by day, 0 by night. */
 	Day,
 	/** The world's clock, no building: the hour 0..23 halved (0..11), or 15/0 against an hour. */
-	Hour
+	Hour,
+	// The values below were added in 0.5; keep the order.
+	/** 15 while a train, truck or drone is docked at the station, platform, truck station or drone port, else 0. */
+	Docked,
+	/** 15 while a freight platform, truck station or drone port is loading or unloading, else 0. */
+	Transfer,
+	/** A rail signal: 15 while it shows clear (green), else 0. */
+	RailSignal,
+	/** A rail switch: its position (0 = first track), saturated at 15. */
+	RailSwitch,
+	/** The dimensional depot, no building: how full one item is against its limit (0..15), or 15/0 against N items. */
+	Depot
 };
 
 /** What an actuator drives. Added in 0.2; a 0.1 save has no value and loads as PowerSwitch. */
@@ -81,7 +94,11 @@ enum class ESlgActuatorKind : uint8
 	/** 0.4: the flow limit of a pipeline valve or pump: 0 closed, 15 fully open, n = n/15 of its maximum. */
 	Valve,
 	/** 0.4: a sign as a display: the value replaces {v} in the sign texts saved when the output was made. */
-	Sign
+	Sign,
+	/** 0.5: a freight platform or truck station loads with a signal > 0 and unloads with 0. */
+	LoadMode,
+	/** 0.5: a rail switch goes to position min(signal, positions - 1): 0 the first track, 1 the second... */
+	RailSwitch
 };
 
 /** Links one sensor or actuator of the logic network to a vanilla building. Saved with the world. */
@@ -163,6 +180,10 @@ struct FSlgBinding
 
 	/** Not saved: the last write was put off on purpose (not a failure); the driver offers the value again. */
 	bool bDeferred = false;
+
+	/** 0.5, depot sensor: the item it reads in the dimensional depot. */
+	UPROPERTY(SaveGame)
+	TSubclassOf<UFGItemDescriptor> Item = nullptr;
 };
 
 /** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */

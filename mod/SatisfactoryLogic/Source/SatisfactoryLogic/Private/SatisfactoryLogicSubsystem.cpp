@@ -19,6 +19,15 @@
 #include "Buildables/FGBuildableSplitterSmart.h"
 #include "Buildables/FGBuildableStorage.h"
 #include "Buildables/FGBuildableTrainPlatformCargo.h"
+#include "Buildables/FGBuildableDockingStation.h"
+#include "Buildables/FGBuildableDroneStation.h"
+#include "Buildables/FGBuildableRailroadSignal.h"
+#include "Buildables/FGBuildableRailroadSwitchControl.h"
+#include "Buildables/FGBuildableTrainPlatform.h"
+#include "FGCentralStorageSubsystem.h"
+#include "FGDroneStationInfo.h"
+#include "FGRailroadSignalBlock.h"
+#include "UObject/UObjectIterator.h"
 #include "CollisionQueryParams.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/HitResult.h"
@@ -251,6 +260,11 @@ namespace
 		case ESlgSensorSource::Flow: return TEXT("flow");
 		case ESlgSensorSource::Day: return TEXT("day");
 		case ESlgSensorSource::Hour: return TEXT("hour");
+		case ESlgSensorSource::Docked: return TEXT("docked");
+		case ESlgSensorSource::Transfer: return TEXT("transfer");
+		case ESlgSensorSource::RailSignal: return TEXT("signal");
+		case ESlgSensorSource::RailSwitch: return TEXT("railswitch");
+		case ESlgSensorSource::Depot: return TEXT("depot");
 		}
 		return TEXT("?");
 	}
@@ -297,13 +311,173 @@ namespace
 		return ClassName;
 	}
 
-	/** The buildings the sensors and actuators know how to use (0.4: power poles and wall outlets, for their circuit). */
+	/**
+	 * The buildings the sensors and actuators know how to use (0.4: power poles and wall outlets, for their circuit;
+	 * 0.5: rail signals and switches; stations, platforms, truck stations and drone ports are factories already).
+	 */
 	bool IsUsableBuilding(const AFGBuildable* Building)
 	{
 		return Building->IsA<AFGBuildableFactory>() || Building->IsA<AFGBuildableSplitterSmart>()
 			|| Building->IsA<AFGBuildableLightSource>() || Building->IsA<AFGBuildableLightsControlPanel>()
 			|| Building->IsA<AFGBuildableCircuitSwitch>() || Building->IsA<AFGBuildablePowerPole>()
-			|| Building->IsA<AFGBuildableWidgetSign>();
+			|| Building->IsA<AFGBuildableWidgetSign>() || Building->IsA<AFGBuildableRailroadSignal>()
+			|| Building->IsA<AFGBuildableRailroadSwitchControl>();
+	}
+
+	/** 0.5: the status of the drone that belongs to a drone port, or nullopt without one. */
+	std::optional<EDroneStatus> DroneStatusOf(const AFGBuildable* Building)
+	{
+		const AFGBuildableDroneStation* Port = Cast<AFGBuildableDroneStation>(Building);
+		const AFGDroneStationInfo* Info = Port != nullptr ? Port->GetInfo() : nullptr;
+		if (Info == nullptr)
+		{
+			return std::nullopt;
+		}
+		return Info->GetDroneStatus();
+	}
+
+	/** 0.5: train stations and platforms, truck stations and drone ports, where something docks. */
+	bool IsDockSite(const AFGBuildable* Building)
+	{
+		return Building->IsA<AFGBuildableTrainPlatform>() || Building->IsA<AFGBuildableDockingStation>()
+			|| Building->IsA<AFGBuildableDroneStation>();
+	}
+
+	/** 0.5: the ones that move cargo in or out of what docks: freight platforms, truck stations and drone ports. */
+	bool HasTransfer(const AFGBuildable* Building)
+	{
+		return Building->IsA<AFGBuildableTrainPlatformCargo>() || Building->IsA<AFGBuildableDockingStation>()
+			|| Building->IsA<AFGBuildableDroneStation>();
+	}
+
+	/** 0.5: the ones the player switches between loading and unloading. */
+	bool HasLoadMode(const AFGBuildable* Building)
+	{
+		return Building->IsA<AFGBuildableTrainPlatformCargo>() || Building->IsA<AFGBuildableDockingStation>();
+	}
+
+	/**
+	 * 0.5: is something docked. A freight platform and a truck station know the docked vehicle; a train station or an
+	 * empty platform only its docking status (not None while a train docks, waits or transfers); a drone port the
+	 * status of its own drone (docked, loading or unloading).
+	 */
+	bool ReadDocked(const AFGBuildable* Building, bool& bOutDocked)
+	{
+		if (const AFGBuildableTrainPlatformCargo* Cargo = Cast<AFGBuildableTrainPlatformCargo>(Building))
+		{
+			bOutDocked = Cargo->GetDockedActor() != nullptr;
+			return true;
+		}
+		if (const AFGBuildableTrainPlatform* Platform = Cast<AFGBuildableTrainPlatform>(Building))
+		{
+			bOutDocked = Platform->GetDockingStatus() != ETrainPlatformDockingStatus::ETPDS_None;
+			return true;
+		}
+		if (const AFGBuildableDockingStation* Station = Cast<AFGBuildableDockingStation>(Building))
+		{
+			bOutDocked = Station->GetDockedActor() != nullptr;
+			return true;
+		}
+		if (const std::optional<EDroneStatus> Status = DroneStatusOf(Building))
+		{
+			bOutDocked = *Status == EDroneStatus::EDS_DOCKED || *Status == EDroneStatus::EDS_LOADING
+				|| *Status == EDroneStatus::EDS_UNLOADING;
+			return true;
+		}
+		return false;
+	}
+
+	/** 0.5: is cargo moving right now (loading or unloading). */
+	bool ReadTransfer(const AFGBuildable* Building, bool& bOutMoving)
+	{
+		if (const AFGBuildableTrainPlatformCargo* Cargo = Cast<AFGBuildableTrainPlatformCargo>(Building))
+		{
+			bOutMoving = Cargo->IsLoadUnloading();
+			return true;
+		}
+		if (const AFGBuildableDockingStation* Station = Cast<AFGBuildableDockingStation>(Building))
+		{
+			bOutMoving = Station->IsLoadUnloading();
+			return true;
+		}
+		if (const std::optional<EDroneStatus> Status = DroneStatusOf(Building))
+		{
+			bOutMoving = *Status == EDroneStatus::EDS_LOADING || *Status == EDroneStatus::EDS_UNLOADING;
+			return true;
+		}
+		return false;
+	}
+
+	/** 0.5: "Iron Plate", "iron_plate" and "IronPlate" all become "ironplate". */
+	FString NormalizeItemName(const FString& Text)
+	{
+		FString Out;
+		for (const TCHAR Char : Text)
+		{
+			if (FChar::IsAlnum(Char))
+			{
+				Out.AppendChar(FChar::ToLower(Char));
+			}
+		}
+		return Out;
+	}
+
+	/**
+	 * 0.5: an item by its in-game name ("Iron Plate") or its class name ("IronPlate", "Desc_IronPlate_C"), among the
+	 * item classes loaded in this world. Null with the reason in OutError when none or several match.
+	 */
+	TSubclassOf<UFGItemDescriptor> FindItemClass(const FString& Query, FString& OutError)
+	{
+		const FString Wanted = NormalizeItemName(Query);
+		if (Wanted.IsEmpty())
+		{
+			OutError = TEXT("Name the item, e.g. /logic sensor depot Iron Plate");
+			return nullptr;
+		}
+		TArray<UClass*> Exact;
+		TArray<UClass*> Partial;
+		for (TObjectIterator<UClass> It; It; ++It)
+		{
+			UClass* Class = *It;
+			if (!Class->IsChildOf(UFGItemDescriptor::StaticClass())
+				|| Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
+			{
+				continue;
+			}
+			const FString ClassName = Class->GetName();
+			if (ClassName.StartsWith(TEXT("SKEL_")) || ClassName.StartsWith(TEXT("REINST_")) || ClassName.StartsWith(TEXT("TRASHCLASS_")))
+			{
+				continue;
+			}
+			const FString Short = NormalizeItemName(ShortClassName(Class));
+			const FString Display = NormalizeItemName(UFGItemDescriptor::GetItemName(Class).ToString());
+			if (Short == Wanted || Display == Wanted || NormalizeItemName(ClassName) == Wanted)
+			{
+				Exact.AddUnique(Class);
+			}
+			else if (!Display.IsEmpty() && Display.Contains(Wanted))
+			{
+				Partial.AddUnique(Class);
+			}
+		}
+		const TArray<UClass*>& Found = Exact.Num() > 0 ? Exact : Partial;
+		if (Found.Num() == 1)
+		{
+			return Found[0];
+		}
+		if (Found.Num() == 0)
+		{
+			OutError = FString::Printf(TEXT("No item called \"%s\". Use its name as the game shows it, e.g. Iron Plate."), *Query);
+			return nullptr;
+		}
+		TArray<FString> Names;
+		for (int32 Index = 0; Index < Found.Num() && Index < 6; ++Index)
+		{
+			Names.Add(UFGItemDescriptor::GetItemName(Found[Index]).ToString());
+		}
+		OutError = FString::Printf(TEXT("\"%s\" matches %d items: %s%s. Be more precise."), *Query, Found.Num(),
+			*FString::Join(Names, TEXT(", ")), Found.Num() > 6 ? TEXT(", ...") : TEXT(""));
+		return nullptr;
 	}
 
 	/** 0.4: the sign texts with {v} in them, as keys and texts. False when there is none. */
@@ -362,6 +536,16 @@ namespace
 		else if (AFGBuildableTrainPlatformCargo* Platform = Cast<AFGBuildableTrainPlatformCargo>(Building))
 		{
 			OutInventory = bOutput ? nullptr : Platform->GetInventory();
+		}
+		else if (AFGBuildableDockingStation* TruckStation = Cast<AFGBuildableDockingStation>(Building))
+		{
+			// 0.5: the cargo, whether the station loads or unloads (the fuel has its own inventory, not read).
+			OutInventory = bOutput ? nullptr : TruckStation->GetInventory();
+		}
+		else if (AFGBuildableDroneStation* Port = Cast<AFGBuildableDroneStation>(Building))
+		{
+			// 0.5: in = what the port sends, out = what its drones brought.
+			OutInventory = bOutput ? Port->GetOutputInventory() : Port->GetInputInventory();
 		}
 		return IsValid(OutInventory);
 	}
@@ -636,6 +820,26 @@ namespace
 		{
 			Parts.Add(TEXT("sign"));
 		}
+		if (IsDockSite(Building))
+		{
+			Parts.Add(TEXT("docked"));
+		}
+		if (HasTransfer(Building))
+		{
+			Parts.Add(TEXT("transfer"));
+		}
+		if (HasLoadMode(Building))
+		{
+			Parts.Add(TEXT("loadmode"));
+		}
+		if (Building->IsA<AFGBuildableRailroadSignal>())
+		{
+			Parts.Add(TEXT("signal"));
+		}
+		if (Building->IsA<AFGBuildableRailroadSwitchControl>())
+		{
+			Parts.Add(TEXT("railswitch"));
+		}
 		if (Building->IsA<AFGBuildableSplitterSmart>())
 		{
 			Parts.Add(TEXT("splitter"));
@@ -654,7 +858,7 @@ namespace
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 0.4.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("Satisfactory Logic 0.5.0 - signals are 0..15, one logic step every 0.1 s."),
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
 			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),
@@ -665,6 +869,9 @@ namespace
 			TEXT("/logic actuator fuse [building]  -> resets the blown fuse of its circuit when the signal goes from 0 to > 0"),
 			TEXT("/logic sensor flow [pump or valve] [>=N%|<N%] | actuator valve [pump or valve]  -> 0 closed .. 15 fully open"),
 			TEXT("/logic sensor day | hour [>=H|<H]  -> the clock | actuator sign [sign]  -> the value replaces {v} in the sign's texts"),
+			TEXT("/logic sensor docked|transfer [station, platform, truck station or drone port]  -> 15 while docked / moving cargo"),
+			TEXT("/logic sensor signal [rail signal] (15 = clear) | railswitch [switch] (its position) | depot <item> [>=N|<N]"),
+			TEXT("/logic actuator loadmode [freight platform or truck station] (load > 0, unload 0) | railswitch [switch] (position)"),
 			TEXT("/logic add const <0-15> | not | and|or|xor|nand|nor|xnor [inputs 1-8] | delay <1-255>"),
 			TEXT("/logic add compare | subtract | latch | toggle | clock <period> <high>"),
 			TEXT("/logic add edge [rising|falling|both] | pulse <steps 1-4096> | counter <max 1-15> [clamp|wrap] | random | dlatch | bit <0-3>"),
@@ -905,6 +1112,26 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 		}
 		return true;
 	}
+	if (Binding.Source == ESlgSensorSource::Depot)
+	{
+		// 0.5: one item in the dimensional depot; no building.
+		const TSubclassOf<UFGItemDescriptor> Item = Binding.Item;
+		AFGCentralStorageSubsystem* Depot = AFGCentralStorageSubsystem::Get(GetWorld());
+		if (Depot == nullptr || Item == nullptr)
+		{
+			return false;
+		}
+		const int64 Count = FMath::Max(Depot->GetNumItemsFromCentralStorage(Item), 0);
+		if (Binding.Threshold >= 0)
+		{
+			const bool bTrue = Binding.bBelowThreshold ? Count < Binding.Threshold : Count >= Binding.Threshold;
+			OutValue = bTrue ? 15 : 0;
+			return true;
+		}
+		const int64 Limit = Depot->GetCentralStorageItemLimit(Item);
+		OutValue = Limit > 0 ? static_cast<uint8>(slg::host::fullness(FMath::Min(Count, Limit), Limit)) : (Count > 0 ? 15 : 0);
+		return true;
+	}
 	if (!UsesSwitch(Binding))
 	{
 		// 0.2 sensors read any building; a dismantled one gives no reading and the logic keeps the last value.
@@ -996,6 +1223,37 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 				return false;
 			}
 			OutValue = PercentReading(Pump->GetIndicatorFlowPct(), 1.0, Binding.Threshold, Binding.bBelowThreshold);
+			return true;
+		}
+		case ESlgSensorSource::Docked:
+		case ESlgSensorSource::Transfer:
+		{
+			bool bYes = false;
+			if (!(Binding.Source == ESlgSensorSource::Docked ? ReadDocked(Building, bYes) : ReadTransfer(Building, bYes)))
+			{
+				return false;
+			}
+			OutValue = bYes ? 15 : 0;
+			return true;
+		}
+		case ESlgSensorSource::RailSignal:
+		{
+			const AFGBuildableRailroadSignal* Signal = Cast<AFGBuildableRailroadSignal>(Building);
+			if (Signal == nullptr)
+			{
+				return false;
+			}
+			OutValue = Signal->GetAspect() == ERailroadSignalAspect::RSA_Clear ? 15 : 0;
+			return true;
+		}
+		case ESlgSensorSource::RailSwitch:
+		{
+			const AFGBuildableRailroadSwitchControl* Switch = Cast<AFGBuildableRailroadSwitchControl>(Building);
+			if (Switch == nullptr)
+			{
+				return false;
+			}
+			OutValue = static_cast<uint8>(FMath::Clamp(Switch->GetSwitchPosition(), 0, 15));
 			return true;
 		}
 		default:
@@ -1193,6 +1451,48 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 			Data.TextElementData.Add(Binding.SignKeys[Index], Binding.SignTemplates[Index].Replace(TEXT("{v}"), *Number));
 		}
 		Sign->SetPrefabSignData(Data);
+		return true;
+	}
+	case ESlgActuatorKind::LoadMode:
+	{
+		// 0.5: > 0 loads, 0 unloads; written only when it differs, so a player can still flip it between changes.
+		if (AFGBuildableTrainPlatformCargo* Platform = Cast<AFGBuildableTrainPlatformCargo>(Building))
+		{
+			if (Platform->GetIsInLoadMode() != bOn)
+			{
+				Platform->SetIsInLoadMode(bOn);
+			}
+			return true;
+		}
+		if (AFGBuildableDockingStation* Station = Cast<AFGBuildableDockingStation>(Building))
+		{
+			if (Station->GetIsInLoadMode() != bOn)
+			{
+				Station->SetIsInLoadMode(bOn);
+			}
+			return true;
+		}
+		return false;
+	}
+	case ESlgActuatorKind::RailSwitch:
+	{
+		// 0.5: position = the signal, capped at the last track. Self-driving trains still set switches on their own
+		// route; the logic only writes when its signal changes, so it does not fight them.
+		AFGBuildableRailroadSwitchControl* Switch = Cast<AFGBuildableRailroadSwitchControl>(Building);
+		if (Switch == nullptr)
+		{
+			return false;
+		}
+		const int32 Positions = Switch->GetNumSwitchPositions();
+		if (Positions <= 0)
+		{
+			return false; // not connected to tracks right now
+		}
+		const int32 Position = FMath::Clamp(static_cast<int32>(Value), 0, Positions - 1);
+		if (Switch->GetSwitchPosition() != Position)
+		{
+			Switch->SetSwitchPosition(Position);
+		}
 		return true;
 	}
 	default:
@@ -1543,6 +1843,14 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 			return Binding.Threshold < 0 ? FString(TEXT(" <- hour of the day / 2 (0-11)"))
 				: FString::Printf(TEXT(" <- hour of the day %s%d"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold);
 		}
+		if (Binding.Source == ESlgSensorSource::Depot)
+		{
+			const FString ItemName = Binding.Item != nullptr ? UFGItemDescriptor::GetItemName(Binding.Item).ToString() : FString(TEXT("(item missing)"));
+			return Binding.Threshold < 0
+				? FString::Printf(TEXT(" <- dimensional depot: %s, how full against its limit"), *ItemName)
+				: FString::Printf(TEXT(" <- dimensional depot: %s %s%d items"), *ItemName, Binding.bBelowThreshold ? TEXT("<") : TEXT(">="),
+					Binding.Threshold);
+		}
 		const bool bPercent = Binding.Source == ESlgSensorSource::Battery || Binding.Source == ESlgSensorSource::Load
 			|| Binding.Source == ESlgSensorSource::Flow;
 		const FString Threshold = Binding.Threshold < 0
@@ -1571,6 +1879,10 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 	case ESlgActuatorKind::Sign:
 		return FString::Printf(TEXT(" -> sign %s (%d text%s with {v})"), *BuildingLabel(Binding.Target.Get()),
 			Binding.SignKeys.Num(), Binding.SignKeys.Num() == 1 ? TEXT("") : TEXT("s"));
+	case ESlgActuatorKind::LoadMode:
+		return FString::Printf(TEXT(" -> load mode of %s (loads when > 0, unloads with 0)"), *BuildingLabel(Binding.Target.Get()));
+	case ESlgActuatorKind::RailSwitch:
+		return FString::Printf(TEXT(" -> rail switch %s (position = signal: 0 first track, 1 second...)"), *BuildingLabel(Binding.Target.Get()));
 	}
 	return TEXT(" -> ?");
 }
@@ -2050,10 +2362,69 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Link.Source = Kind == TEXT("battery") ? ESlgSensorSource::Battery
 				: (Kind == TEXT("fuse") ? ESlgSensorSource::Fuse : ESlgSensorSource::Load);
 		}
+		else if (Kind == TEXT("docked") || Kind == TEXT("transfer") || Kind == TEXT("signal") || Kind == TEXT("railswitch"))
+		{
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (Kind == TEXT("docked") && !IsDockSite(Building))
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a train station, platform, truck station or drone port."), *BuildingLabel(Building)));
+				return Out;
+			}
+			if (Kind == TEXT("transfer") && !HasTransfer(Building))
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a freight platform, truck station or drone port."), *BuildingLabel(Building)));
+				return Out;
+			}
+			if (Kind == TEXT("signal") && !Building->IsA<AFGBuildableRailroadSignal>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a rail signal."), *BuildingLabel(Building)));
+				return Out;
+			}
+			if (Kind == TEXT("railswitch") && !Building->IsA<AFGBuildableRailroadSwitchControl>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a rail switch (look at the lever by the junction)."), *BuildingLabel(Building)));
+				return Out;
+			}
+			Link.Target = Building;
+			Link.Source = Kind == TEXT("docked") ? ESlgSensorSource::Docked
+				: (Kind == TEXT("transfer") ? ESlgSensorSource::Transfer
+					: (Kind == TEXT("signal") ? ESlgSensorSource::RailSignal : ESlgSensorSource::RailSwitch));
+		}
+		else if (Kind == TEXT("depot"))
+		{
+			int32 To = Args.Num();
+			int32 Threshold = -1;
+			bool bBelow = false;
+			if (To > 3 && ParseThreshold(Args[To - 1], Threshold, bBelow))
+			{
+				Link.Threshold = Threshold;
+				Link.bBelowThreshold = bBelow;
+				--To;
+			}
+			else if (To > 3 && (Args[To - 1].StartsWith(TEXT(">=")) || Args[To - 1].StartsWith(TEXT("<"))))
+			{
+				Out.Add(FString::Printf(TEXT("\"%s\": use >=N or <N with N a number of items."), *Args[To - 1]));
+				return Out;
+			}
+			const TSubclassOf<UFGItemDescriptor> Item = FindItemClass(Between(2, To), Error);
+			if (Item == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			Link.Item = Item;
+			Link.Source = ESlgSensorSource::Depot;
+		}
 		else
 		{
 			Out.Add(TEXT("Usage: /logic sensor fill [in|out] [building] [>=N|<N] | fluid [building] | running [building] | lever|power0|power1 [switch]"));
 			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building] | flow [pump or valve] [>=N%|<N%] | day | hour [>=H|<H]"));
+			Out.Add(TEXT("       /logic sensor docked|transfer [station or port] | signal [rail signal] | railswitch [switch] | depot <item> [>=N|<N]"));
 			Out.Add(TEXT("[building] is a /logic name, @n from /logic near, or nothing for the one you are looking at."));
 			return Out;
 		}
@@ -2203,6 +2574,38 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			Link.Target = Building;
 			Link.ActuatorKind = ESlgActuatorKind::FuseReset;
+		}
+		else if (Kind == TEXT("loadmode") || Kind == TEXT("railswitch"))
+		{
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (Kind == TEXT("loadmode") && !HasLoadMode(Building))
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a freight platform or truck station."), *BuildingLabel(Building)));
+				return Out;
+			}
+			if (Kind == TEXT("railswitch") && !Building->IsA<AFGBuildableRailroadSwitchControl>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a rail switch (look at the lever by the junction)."), *BuildingLabel(Building)));
+				return Out;
+			}
+			for (const FSlgBinding& Other : Bindings)
+			{
+				if (Other.Role == ESlgBindingRole::Actuator && Other.Target.Get() == Building
+					&& (Other.ActuatorKind == ESlgActuatorKind::LoadMode || Other.ActuatorKind == ESlgActuatorKind::RailSwitch))
+				{
+					// Two outputs on one platform or switch would flip it back and forth.
+					Out.Add(FString::Printf(TEXT("%s already has an output: #%lld. Use one per building and combine the signals with gates."),
+						*BuildingLabel(Building), Other.ComponentId));
+					return Out;
+				}
+			}
+			Link.Target = Building;
+			Link.ActuatorKind = Kind == TEXT("loadmode") ? ESlgActuatorKind::LoadMode : ESlgActuatorKind::RailSwitch;
 		}
 		else
 		{
