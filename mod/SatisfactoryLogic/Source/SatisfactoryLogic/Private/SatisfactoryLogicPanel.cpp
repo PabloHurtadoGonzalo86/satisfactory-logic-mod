@@ -171,7 +171,12 @@ namespace
 			USatisfactoryLogicRemoteCallObject* Link = Remote.Get();
 			if (Link == nullptr)
 			{
-				(bLive ? Live : Output)->SetText(FText::FromString(TEXT("Lost the link to the server; close the panel and run /logic ui again.")));
+				SatisfactoryLogicPanel::Close();
+				return;
+			}
+			if (Line.Len() > 1000)
+			{
+				Output->SetText(FText::FromString(TEXT("Command too long.")));
 				return;
 			}
 			if (!bLive)
@@ -282,6 +287,7 @@ namespace SatisfactoryLogicPanel
 		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		Controller->SetInputMode(Mode);
 		Controller->SetShowMouseCursor(true);
+		Controller->FlushPressedKeys();
 	}
 
 	void ShowReply(const TArray<FString>& Lines, bool bLive)
@@ -304,6 +310,7 @@ namespace SatisfactoryLogicPanel
 		{
 			Controller->SetInputMode(FInputModeGameOnly());
 			Controller->SetShowMouseCursor(false);
+			Controller->FlushPressedKeys();
 		}
 		GPanel.Reset();
 		GRoot.Reset();

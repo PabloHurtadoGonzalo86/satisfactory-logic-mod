@@ -5,6 +5,9 @@
 #include "SatisfactoryLogicSubsystem.h"
 #include "Engine/World.h"
 #include "FGPlayerController.h"
+#include "FGPlayerState.h"
+#include "SatisfactoryModLoader.h"
+#include "TimerManager.h"
 #include "Net/UnrealNetwork.h"
 
 namespace
@@ -12,6 +15,7 @@ namespace
 	constexpr int32 MaxRunsPerSecond = 8;
 	constexpr int32 MaxReplyLines = 120;
 	constexpr int32 MaxCommandLength = 1024;
+	constexpr int32 MaxReplyChars = 30000;
 }
 
 void USatisfactoryLogicRemoteCallObject::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -22,7 +26,8 @@ void USatisfactoryLogicRemoteCallObject::GetLifetimeReplicatedProps(TArray<FLife
 
 bool USatisfactoryLogicRemoteCallObject::Server_Run_Validate(const FString& CommandLine, bool bLive)
 {
-	return CommandLine.Len() <= MaxCommandLength;
+	// Never false: a false here drops the player's connection. Long lines are refused in the implementation.
+	return true;
 }
 
 void USatisfactoryLogicRemoteCallObject::Server_Run_Implementation(const FString& CommandLine, bool bLive)
@@ -31,6 +36,17 @@ void USatisfactoryLogicRemoteCallObject::Server_Run_Implementation(const FString
 	AFGPlayerController* Player = GetOwnerPlayerController();
 	if (World == nullptr || Player == nullptr)
 	{
+		return;
+	}
+	if (CommandLine.Len() > MaxCommandLength)
+	{
+		Client_Reply(TArray<FString>{FString(TEXT("Command too long."))}, false);
+		return;
+	}
+	// The panel obeys SML's DisabledChatCommands like the chat does.
+	if (FSatisfactoryModLoader::GetSMLConfiguration().DisabledChatCommands.Contains(TEXT("SatisfactoryLogic:logic")))
+	{
+		Client_Reply(TArray<FString>{FString(TEXT("This command has been disabled by server owner."))}, false);
 		return;
 	}
 	const double Now = World->GetRealTimeSeconds();
@@ -54,6 +70,8 @@ void USatisfactoryLogicRemoteCallObject::Server_Run_Implementation(const FString
 	{
 		Args.RemoveAt(0);
 	}
+	// Only the panel's own refresh ("values") is a quiet live poll; the client's bLive flag cannot hide anything else.
+	const bool bPoll = bLive && Args.Num() == 1 && Args[0].Equals(TEXT("values"), ESearchCase::IgnoreCase);
 	TArray<FString> Lines;
 	ASatisfactoryLogicSubsystem* Logic = ASatisfactoryLogicSubsystem::Get(World);
 	if (Logic == nullptr)
@@ -62,18 +80,26 @@ void USatisfactoryLogicRemoteCallObject::Server_Run_Implementation(const FString
 	}
 	else
 	{
-		if (!bLive)
+		if (!bPoll)
 		{
-			UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=PanelCommand args=%s"), *FString::Join(Args, TEXT(" ")));
+			const APlayerState* State = Player->GetPlayerState<APlayerState>();
+			UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=PanelCommand player=%s args=%s"),
+				State != nullptr ? *State->GetPlayerName() : TEXT("?"), *FString::Join(Args, TEXT(" ")));
 		}
 		Lines = Logic->ExecuteCommand(Args, Player);
 	}
-	if (Lines.Num() > MaxReplyLines)
+	int32 Chars = 0;
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
 	{
-		Lines.SetNum(MaxReplyLines);
-		Lines.Add(TEXT("... (cut)"));
+		Chars += Lines[Index].Len() + 1;
+		if (Index >= MaxReplyLines || Chars > MaxReplyChars)
+		{
+			Lines.SetNum(Index);
+			Lines.Add(TEXT("... (cut)"));
+			break;
+		}
 	}
-	Client_Reply(Lines, bLive);
+	Client_Reply(Lines, bPoll);
 }
 
 void USatisfactoryLogicRemoteCallObject::Client_Reply_Implementation(const TArray<FString>& Lines, bool bLive)
@@ -83,5 +109,9 @@ void USatisfactoryLogicRemoteCallObject::Client_Reply_Implementation(const TArra
 
 void USatisfactoryLogicRemoteCallObject::Client_OpenPanel_Implementation()
 {
-	SatisfactoryLogicPanel::Open(this);
+	// One tick later: in single player the chat box closes right after this and would take the input mode back.
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]() { SatisfactoryLogicPanel::Open(this); }));
+	}
 }
