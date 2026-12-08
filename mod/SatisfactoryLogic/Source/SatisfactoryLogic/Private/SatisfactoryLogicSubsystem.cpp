@@ -28,6 +28,8 @@
 #include "FGRailroadTrackConnectionComponent.h"
 #include "Buildables/FGBuildableElevator.h"
 #include "Buildables/FGBuildableElevatorFloorStop.h"
+#include "FGBuildableDoor.h"
+#include "Net/Core/PushModel/PushModel.h"
 #include "FGGamePhaseManager.h"
 #include "FGResourceSinkSubsystem.h"
 #include "GameFramework/GameStateBase.h"
@@ -38,6 +40,7 @@
 #include "Server/FGDSAuthenticationTypes.h"
 #include "FGRailroadSignalBlock.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 #include "CollisionQueryParams.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/HitResult.h"
@@ -280,6 +283,7 @@ namespace
 		case ESlgSensorSource::Phase: return TEXT("phase");
 		case ESlgSensorSource::Players: return TEXT("players");
 		case ESlgSensorSource::Elevator: return TEXT("elevator");
+		case ESlgSensorSource::Door: return TEXT("door");
 		}
 		return TEXT("?");
 	}
@@ -336,7 +340,60 @@ namespace
 			|| Building->IsA<AFGBuildableLightSource>() || Building->IsA<AFGBuildableLightsControlPanel>()
 			|| Building->IsA<AFGBuildableCircuitSwitch>() || Building->IsA<AFGBuildablePowerPole>()
 			|| Building->IsA<AFGBuildableWidgetSign>() || Building->IsA<AFGBuildableRailroadSignal>()
-			|| Building->IsA<AFGBuildableRailroadSwitchControl>();
+			|| Building->IsA<AFGBuildableRailroadSwitchControl>() || Building->IsA<AFGBuildableDoor>();
+	}
+
+	/**
+	 * 0.9: doors. The game has no public getter or setter for a door's state or configuration, so they are reached
+	 * by reflection on the UPROPERTYs (no access transformer, which would rebuild the whole SDK). The write repeats
+	 * what the game does when a player uses a door (seen in the CL 523335 server build): set mDoorConfiguration,
+	 * mark it dirty for push-model replication, call OnRep_DoorConfiguration (which opens or closes the door on the
+	 * server) and FlushNetDormancy.
+	 */
+	FProperty* DoorProperty(const TCHAR* Name)
+	{
+		FProperty* Property = FindFProperty<FProperty>(AFGBuildableDoor::StaticClass(), Name);
+		return Property != nullptr && Property->GetElementSize() == 1 ? Property : nullptr;
+	}
+
+	/** EDoorState: DS_Closed 0, DS_Closing 1, DS_Open 2, DS_Opening 3. False when the property is not found. */
+	bool ReadDoorOpen(const AFGBuildableDoor* Door, bool& bOutOpen)
+	{
+		static FProperty* const State = DoorProperty(TEXT("mDoorState"));
+		if (State == nullptr)
+		{
+			return false;
+		}
+		const uint8 Value = *State->ContainerPtrToValuePtr<uint8>(Door);
+		bOutOpen = Value == static_cast<uint8>(EDoorState::DS_Open) || Value == static_cast<uint8>(EDoorState::DS_Opening);
+		return true;
+	}
+
+	/** mCanBeLocked; true when the property is not found (the write then fails on its own if it must). */
+	bool DoorCanBeLocked(const AFGBuildableDoor* Door)
+	{
+		const FBoolProperty* CanLock = FindFProperty<FBoolProperty>(AFGBuildableDoor::StaticClass(), TEXT("mCanBeLocked"));
+		return CanLock == nullptr || CanLock->GetPropertyValue_InContainer(Door);
+	}
+
+	bool WriteDoorConfiguration(AFGBuildableDoor* Door, EDoorConfiguration Wanted)
+	{
+		static FProperty* const Configuration = DoorProperty(TEXT("mDoorConfiguration"));
+		static UFunction* const OnRep = AFGBuildableDoor::StaticClass()->FindFunctionByName(TEXT("OnRep_DoorConfiguration"));
+		if (Configuration == nullptr || OnRep == nullptr || OnRep->ParmsSize != 0)
+		{
+			return false;
+		}
+		uint8* Value = Configuration->ContainerPtrToValuePtr<uint8>(Door);
+		if (*Value == static_cast<uint8>(Wanted))
+		{
+			return true;
+		}
+		*Value = static_cast<uint8>(Wanted);
+		MARK_PROPERTY_DIRTY(Door, Configuration);
+		Door->ProcessEvent(OnRep, nullptr);
+		Door->FlushNetDormancy();
+		return true;
 	}
 
 	/** 0.5: train stations and platforms, truck stations and drone ports, where something docks. */
@@ -874,6 +931,10 @@ namespace
 		{
 			Parts.Add(TEXT("elevator"));
 		}
+		if (Building->IsA<AFGBuildableDoor>())
+		{
+			Parts.Add(TEXT("door"));
+		}
 		if (Building->IsA<AFGBuildableSplitterSmart>())
 		{
 			Parts.Add(TEXT("splitter"));
@@ -1027,6 +1088,7 @@ namespace
 			TEXT("/logic actuator loadmode [freight platform or truck station] (load > 0, unload 0) | railswitch [switch] (position)"),
 			TEXT("/logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N] | elevator [elevator]  (its floor)"),
 			TEXT("/logic actuator elevator [elevator]  -> sends the cabin to floor <signal> (0 the lowest) when the signal changes"),
+			TEXT("/logic sensor door [door] (15 = open) | actuator door [open] [door]  -> locked with 0, automatic (or held open) when > 0"),
 			TEXT("/logic sensor fill ... /N | depot <item> /N  -> one step every N items (0-15), for counts bigger than 15"),
 			TEXT("/logic export <name> | import <name> [args] | preset [<name> args] | templates  -> save and reuse circuits"),
 			TEXT("/logic permissions [everyone|owners|admins]  -> who may change the logic (admins change it)"),
@@ -1467,6 +1529,17 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			OutValue = static_cast<uint8>(FMath::Clamp(Floor, 0, 15));
 			return true;
 		}
+		case ESlgSensorSource::Door:
+		{
+			const AFGBuildableDoor* Door = Cast<AFGBuildableDoor>(Building);
+			bool bOpen = false;
+			if (Door == nullptr || !ReadDoorOpen(Door, bOpen))
+			{
+				return false;
+			}
+			OutValue = bOpen ? 15 : 0;
+			return true;
+		}
 		case ESlgSensorSource::RailSwitch:
 		{
 			const AFGBuildableRailroadSwitchControl* Switch = Cast<AFGBuildableRailroadSwitchControl>(Building);
@@ -1741,6 +1814,18 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		}
 		return true;
 	}
+	case ESlgActuatorKind::Door:
+	{
+		// 0.9: 0 locks the door; > 0 lets people through (automatic) or holds it open.
+		AFGBuildableDoor* Door = Cast<AFGBuildableDoor>(Building);
+		if (Door == nullptr)
+		{
+			return false;
+		}
+		const EDoorConfiguration Wanted = Value == 0 ? EDoorConfiguration::DC_Closed
+			: (Binding.bDoorStaysOpen ? EDoorConfiguration::DC_Open : EDoorConfiguration::DC_Auto);
+		return WriteDoorConfiguration(Door, Wanted);
+	}
 	default:
 		return false;
 	}
@@ -1991,6 +2076,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 		case ESlgSensorSource::Phase: return TEXT("sensor phase");
 		case ESlgSensorSource::Players: return TEXT("sensor players") + Threshold(TEXT(""));
 		case ESlgSensorSource::Elevator: return TEXT("sensor elevator") + NeedRef();
+		case ESlgSensorSource::Door: return TEXT("sensor door") + NeedRef();
 		}
 		bOutNamed = false;
 		return TEXT("sensor @unknown");
@@ -2008,6 +2094,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 	case ESlgActuatorKind::LoadMode: return TEXT("actuator loadmode") + NeedRef();
 	case ESlgActuatorKind::RailSwitch: return TEXT("actuator railswitch") + NeedRef();
 	case ESlgActuatorKind::ElevatorCall: return TEXT("actuator elevator") + NeedRef();
+	case ESlgActuatorKind::Door: return FString(Binding.bDoorStaysOpen ? TEXT("actuator door open") : TEXT("actuator door")) + NeedRef();
 	}
 	bOutNamed = false;
 	return TEXT("actuator @unknown");
@@ -2268,6 +2355,9 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 		return FString::Printf(TEXT(" -> rail switch %s (position = signal: 0 first track, 1 second...)"), *BuildingLabel(Binding.Target.Get()));
 	case ESlgActuatorKind::ElevatorCall:
 		return FString::Printf(TEXT(" -> elevator %s (goes to floor = signal, 0 the lowest)"), *BuildingLabel(Binding.Target.Get()));
+	case ESlgActuatorKind::Door:
+		return FString::Printf(TEXT(" -> door %s (locked with 0, %s when > 0)"), *BuildingLabel(Binding.Target.Get()),
+			Binding.bDoorStaysOpen ? TEXT("held open") : TEXT("automatic"));
 	}
 	return TEXT(" -> ?");
 }
@@ -2867,6 +2957,22 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Link.Target = Building;
 			Link.Source = ESlgSensorSource::Elevator;
 		}
+		else if (Kind == TEXT("door"))
+		{
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (!Building->IsA<AFGBuildableDoor>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a door."), *BuildingLabel(Building)));
+				return Out;
+			}
+			Link.Target = Building;
+			Link.Source = ESlgSensorSource::Door;
+		}
 		else if (Kind == TEXT("depot"))
 		{
 			int32 To = Args.Num();
@@ -2903,7 +3009,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(TEXT("Usage: /logic sensor fill [in|out] [building] [>=N|<N] | fluid [building] | running [building] | lever|power0|power1 [switch]"));
 			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building] | flow [pump or valve] [>=N%|<N%] | day | hour [>=H|<H]"));
 			Out.Add(TEXT("       /logic sensor docked|transfer [station or port] | signal [rail signal] | railswitch [switch] | depot <item> [>=N|<N]"));
-			Out.Add(TEXT("       /logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N] | elevator [elevator]"));
+			Out.Add(TEXT("       /logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N] | elevator [elevator] | door [door]"));
 			Out.Add(TEXT("[building] is a /logic name, @n from /logic near, or nothing for the one you are looking at."));
 			return Out;
 		}
@@ -3078,6 +3184,44 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			Link.Target = Building;
 			Link.ActuatorKind = ESlgActuatorKind::ElevatorCall;
+		}
+		else if (Kind == TEXT("door"))
+		{
+			int32 From = 2;
+			if (Args.Num() > 2 && (Args[2].Equals(TEXT("open"), ESearchCase::IgnoreCase) || Args[2].Equals(TEXT("auto"), ESearchCase::IgnoreCase)))
+			{
+				Link.bDoorStaysOpen = Args[2].Equals(TEXT("open"), ESearchCase::IgnoreCase);
+				From = 3;
+			}
+			AFGBuildable* Building = FindBuilding(Rest(From), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			const AFGBuildableDoor* Door = Cast<AFGBuildableDoor>(Building);
+			if (Door == nullptr)
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a door."), *BuildingLabel(Building)));
+				return Out;
+			}
+			if (!DoorCanBeLocked(Door))
+			{
+				Out.Add(FString::Printf(TEXT("%s cannot be locked, so the logic cannot drive it (a sensor door can still read it)."),
+					*BuildingLabel(Building)));
+				return Out;
+			}
+			for (const FSlgBinding& Other : Bindings)
+			{
+				if (Other.Role == ESlgBindingRole::Actuator && Other.Target.Get() == Building && Other.ActuatorKind == ESlgActuatorKind::Door)
+				{
+					Out.Add(FString::Printf(TEXT("%s already has an output: #%lld. Use one per door and combine the signals with gates."),
+						*BuildingLabel(Building), Other.ComponentId));
+					return Out;
+				}
+			}
+			Link.Target = Building;
+			Link.ActuatorKind = ESlgActuatorKind::Door;
 		}
 		else if (Kind == TEXT("loadmode") || Kind == TEXT("railswitch"))
 		{

@@ -85,7 +85,10 @@ enum class ESlgSensorSource : uint8
 	/** Players connected to the server, no building: the count saturated at 15, or 15/0 against N players. */
 	Players,
 	/** A personnel elevator: the floor its cabin is at, 0 the lowest, saturated at 15. */
-	Elevator
+	Elevator,
+	// The values below were added in 0.9; keep the order.
+	/** A door: 15 while it is open or opening, 0 while it is closed or closing. */
+	Door
 };
 
 /** What an actuator drives. Added in 0.2; a 0.1 save has no value and loads as PowerSwitch. */
@@ -111,7 +114,9 @@ enum class ESlgActuatorKind : uint8
 	/** 0.5: a rail switch goes to position min(signal, positions - 1): 0 the first track, 1 the second... */
 	RailSwitch,
 	/** 0.6: a personnel elevator is sent to floor min(signal, floors - 1), 0 the lowest, when the signal changes. */
-	ElevatorCall
+	ElevatorCall,
+	/** 0.9: a door that can be locked: locked with 0; with a signal > 0 automatic, or held open (bDoorStaysOpen). */
+	Door
 };
 
 /** 0.6: who may change the logic with /logic. Saved with the world; only a server admin changes it. */
@@ -231,6 +236,10 @@ struct FSlgBinding
 	/** 0.6, fill and depot sensors: > 0 reads items / Scale saturated at 15 (one step every Scale items). */
 	UPROPERTY(SaveGame)
 	int32 Scale = 0;
+
+	/** 0.9, door actuator: with a signal > 0 the door is held open instead of automatic. */
+	UPROPERTY(SaveGame)
+	bool bDoorStaysOpen = false;
 };
 
 /** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */
