@@ -45,6 +45,8 @@ jobs:
         run: python3 -I scripts/sync_core_into_mod.py --check
       - name: Every ContentLib JSON points at recipes and items that exist in the game (CRLF too)
         run: python3 -I scripts/check_contentlib_paths.py .
+      - name: Every built-in /logic preset only uses parts it has made and arguments it takes
+        run: python3 -I scripts/check_presets.py .
 
   # The core also compiles inside the Unreal plugin (mod/SatisfactoryLogic), where Unreal force-includes its shared
   # PCH and builds with clang + libc++ (Linux server) and MSVC (Windows client). These two jobs repeat that in a few
