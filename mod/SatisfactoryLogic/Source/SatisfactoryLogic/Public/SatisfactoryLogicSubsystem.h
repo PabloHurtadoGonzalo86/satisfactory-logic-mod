@@ -114,6 +114,36 @@ enum class ESlgActuatorKind : uint8
 	ElevatorCall
 };
 
+/** 0.6: who may change the logic with /logic. Saved with the world; only a server admin changes it. */
+UENUM()
+enum class ESlgPermission : uint8
+{
+	/** Every player (the only behaviour before 0.6). */
+	Everyone,
+	/** Every player adds parts; only a part's owner (or an admin) changes or removes it. */
+	Owners,
+	/** Only server admins change anything; everyone else can only look. */
+	Admins
+};
+
+/** 0.6: who made a part, for the Owners permission. */
+USTRUCT()
+struct FSlgPartOwner
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame)
+	int64 ComponentId = 0;
+
+	/** The player's unique net id as text (or the name when there is none). */
+	UPROPERTY(SaveGame)
+	FString OwnerId;
+
+	/** The player's name when the part was made, to show it. */
+	UPROPERTY(SaveGame)
+	FString OwnerName;
+};
+
 /** Links one sensor or actuator of the logic network to a vanilla building. Saved with the world. */
 USTRUCT()
 struct FSlgBinding
@@ -197,6 +227,10 @@ struct FSlgBinding
 	/** 0.5, depot sensor: the item it reads in the dimensional depot. */
 	UPROPERTY(SaveGame)
 	TSubclassOf<UFGItemDescriptor> Item = nullptr;
+
+	/** 0.6, fill and depot sensors: > 0 reads items / Scale saturated at 15 (one step every Scale items). */
+	UPROPERTY(SaveGame)
+	int32 Scale = 0;
 };
 
 /** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */
@@ -298,6 +332,21 @@ private:
 	/** One line about a binding for /logic list. */
 	FString DescribeBinding(const FSlgBinding& Binding) const;
 
+	/**
+	 * 0.6: the /logic sensor or actuator command that makes this binding again, for /logic export. The building is
+	 * written by its /logic name or name tag; bOutNamed is false when it has none (the line will not import).
+	 */
+	FString LinkCommand(const FSlgBinding& Binding, bool& bOutNamed) const;
+
+	/** 0.6: true for the server console, the host of a listen server and server admins. */
+	bool IsAdmin(AFGPlayerController* Player) const;
+
+	/** 0.6: records who made a part (for the Owners permission). */
+	void RecordOwner(int64 ComponentId, AFGPlayerController* Player);
+
+	/** 0.6: may this player change or remove the part. */
+	bool CanTouch(int64 ComponentId, AFGPlayerController* Player) const;
+
 	/** Version of this plugin's own saved data (the game's versions belong to the game, spec 02 section 6.5). */
 	UPROPERTY(SaveGame)
 	int32 LogicSaveVersion;
@@ -316,6 +365,14 @@ private:
 	/** 0.2: names given with /logic name. */
 	UPROPERTY(SaveGame)
 	TArray<FSlgBuildingName> BuildingNames;
+
+	/** 0.6: who may change the logic. */
+	UPROPERTY(SaveGame)
+	ESlgPermission Permission = ESlgPermission::Everyone;
+
+	/** 0.6: who made each part (parts from before 0.6 have no entry: only admins touch them in Owners mode). */
+	UPROPERTY(SaveGame)
+	TArray<FSlgPartOwner> PartOwners;
 
 	/** 0.2: splitters whose rules must be put back on the next factory tick (their actuator was removed). */
 	UPROPERTY(SaveGame)

@@ -1,10 +1,17 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.5.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.6.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
 añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**0.6 (8-dic-2026): rama `feat/v0.5-logistics`, sin compilar todavía; no instalada; sin probar en el juego.** Lleva
+todo lo de la 0.5 y añade (ver [Escala, plantillas y permisos](#escala-plantillas-y-permisos-06-sin-probar-en-el-juego)):
+el sumidero AWESOME (`sensor sink`, `sensor coupons`), la fase del juego (`sensor phase`), los jugadores conectados
+(`sensor players`), el ascensor de personas (`sensor elevator`, `actuator elevator`), escalas para contar más de 15
+(`fill ... /N`, `depot ... /N`), plantillas (`export`, `import`, `preset`, `templates`), permisos
+(`/logic permissions`) y un quinto hito de Tier 0 con el sumidero, su tienda y el ascensor.
 
 **0.5 (8-dic-2026): rama `feat/v0.5-logistics`, compilándose en CI; no instalada; sin probar en el juego.** Lleva
 todo lo de la 0.4 y añade logística (ver [Logística](#logística-05-sin-probar-en-el-juego)): las entradas `docked`
@@ -406,6 +413,63 @@ Un interruptor que se llame `loadmode` o `railswitch` se maneja con `/logic actu
 
 **Volver a una versión anterior.** Una partida guardada con entradas o salidas de la 0.5 en una 0.4 o anterior:
 esas entradas no leen nada y esas salidas no escriben; el resto sigue igual (y lo que ya avisan la 0.3 y la 0.4).
+
+## Escala, plantillas y permisos (0.6, sin probar en el juego)
+
+Entradas nuevas que no miran ningún edificio:
+
+- `sensor sink [>=N%|<N%]`: el **progreso hacia el siguiente cupón** del sumidero AWESOME (la pista normal, no la de
+  exploración), de 0 a 15, o 15/0 contra un %.
+- `sensor coupons [>=N|<N]`: los **cupones por imprimir**, hasta 15, o 15/0 contra N.
+- `sensor phase`: la **fase del juego** (ascensor espacial): 0 la primera, 1 la siguiente...
+- `sensor players [>=N|<N]`: los **jugadores conectados**, hasta 15, o 15/0 contra N.
+
+El ascensor de personas (mirando su hueco o la base de una planta):
+
+- `sensor elevator [ascensor]`: la **planta** en la que está la cabina, 0 la más baja (ordenadas por altura). Entre
+  plantas conserva el último valor.
+- `actuator elevator [ascensor]`: cuando la señal cambia, **llama a la cabina** a la planta de la señal (0 la más
+  baja; una señal mayor que el número de plantas va a la última), como un botón de llamada.
+
+**Escala** para contar más de 15: `sensor fill almacen /100` da un paso cada 100 objetos (0 con menos de 100, 1 con
+100–199... y 15 con 1500 o más); vale también en `sensor depot <objeto> /N`.
+
+**Plantillas.** `/logic export <nombre>` guarda en el servidor todas las piezas y conexiones como una lista de
+comandos (`Saved/SatisfactoryLogic/Templates/<nombre>.slg`); `/logic import <nombre>` las vuelve a crear en esa u
+otra partida del mismo servidor. Los edificios se escriben por su nombre de `/logic name` (o el rótulo del
+interruptor): en la otra partida tiene que haber edificios con esos nombres, y una entrada o salida cuyo edificio
+no tenga nombre no se puede importar (el `export` avisa). La importación es **todo o nada**: si una línea falla, se
+deshace lo que ya había hecho y dice por qué. En un archivo, `$1`... `$9` son los argumentos que van detrás del
+nombre (`/logic import mi-plantilla gen1 almacen`) y `%k` la k-ésima pieza que ha creado el archivo.
+
+`/logic preset` lista las plantillas que trae el mod, y `/logic preset <nombre> <argumentos>` crea una:
+
+- `hysteresis <edificio> <bajo> <alto> <interruptor>`: enciende el interruptor con menos de `bajo` objetos y lo apaga
+  con `alto` o más.
+- `battery-backup <poste o edificio> <bajo%> <alto%> <interruptor>`: la planta de reserva según las baterías.
+- `blinker <luz>`: parpadea una vez por segundo.
+- `night-lights <luz o panel>`: encendida de noche y apagada de día.
+- `unload-if-room <andén o estación de camiones> <contenedor> <máximo>`: la prueba de la 0.5 en una línea.
+
+Los argumentos van separados por espacios: los nombres con espacios no sirven aquí (ponles otro con `/logic name`).
+`/logic templates` lista las de serie y las guardadas.
+
+**Permisos.** `/logic permissions` dice quién puede cambiar la lógica; un **administrador del servidor** (quien
+entró con la contraseña de administrador, la consola del servidor o el anfitrión de una partida sin servidor) lo
+cambia con `everyone` (todos, lo de siempre y lo que viene por defecto), `owners` (todos añaden piezas, pero solo
+quien hizo una pieza, o un administrador, la cambia, conecta o quita; `clear`, `resync` y `unname` quedan para
+administradores) o `admins` (solo administradores; los demás solo miran: `list`, `status`, `near`, `look`...).
+Las piezas hechas antes de la 0.6 no tienen dueño: con `owners` solo las toca un administrador.
+
+El quinto hito de Tier 0, **«Satisfactory Logic: Sink & Elevators»** (10 de mineral de hierro), desbloquea el
+**sumidero AWESOME** (5), la **tienda AWESOME** (3), el **ascensor de personas** (2) y su **parada de planta** (2).
+
+Sin comprobar en el juego: que el servidor dedicado sepa quién es administrador (se mira el nivel de privilegio
+del jugador y su marca de administrador), que la llamada al ascensor desde el servidor funcione igual que un botón,
+el orden de las plantas en ascensores torcidos y que el progreso del sumidero sea el que muestra el juego.
+
+**Volver a una versión anterior.** Con piezas o permisos de la 0.6, una 0.5 ignora los permisos (vuelve a «todos»)
+y no lee ni escribe las entradas y salidas nuevas; las plantillas guardadas siguen en el servidor.
 
 ## Lo que hace por dentro
 
