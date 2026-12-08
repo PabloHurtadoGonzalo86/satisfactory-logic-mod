@@ -37,7 +37,15 @@ EExecutionStatus ASatisfactoryLogicChatCommand::ExecuteCommand_Implementation(UC
 	{
 		// The controller lets the subsystem find the building the player is looking at; the server console has none.
 		AFGPlayerController* Player = (Sender != nullptr && Sender->IsPlayerSender()) ? Sender->GetPlayer() : nullptr;
-		Lines = Logic->ExecuteCommand(Args, Player);
+		if (Sender != nullptr && Sender->IsPlayerSender() && Player == nullptr)
+		{
+			// A player without a controller must not pass for the server console (which counts as an admin).
+			Lines.Add(TEXT("Satisfactory Logic could not tell who you are; try again in a moment."));
+		}
+		else
+		{
+			Lines = Logic->ExecuteCommand(Args, Player);
+		}
 	}
 
 	for (const FString& Line : Lines)

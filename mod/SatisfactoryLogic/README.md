@@ -443,8 +443,10 @@ El ascensor de personas (mirando su hueco o la base de una planta):
 **Plantillas.** `/logic export <nombre>` guarda en el servidor todas las piezas y conexiones como una lista de
 comandos (`Saved/SatisfactoryLogic/Templates/<nombre>.slg`); `/logic import <nombre>` las vuelve a crear en esa u
 otra partida del mismo servidor. Los edificios se escriben por su nombre de `/logic name` (o el rótulo del
-interruptor): en la otra partida tiene que haber edificios con esos nombres, y una entrada o salida cuyo edificio
-no tenga nombre no se puede importar (el `export` avisa). La importación es **todo o nada**: si una línea falla, se
+interruptor): en la otra partida tiene que haber edificios con esos nombres. Si alguna entrada o salida está en un
+edificio sin nombre, el `export` no guarda nada y dice cuántas faltan. Para sustituir una plantilla que ya existe:
+`/logic export <nombre> confirm` (con permisos que no sean `everyone`, solo un administrador). El servidor guarda
+como mucho 200 plantillas, y una importación lee archivos de hasta 1 MB y 512 líneas. La importación es **todo o nada**: si una línea falla, se
 deshace lo que ya había hecho y dice por qué. En un archivo, `$1`... `$9` son los argumentos que van detrás del
 nombre (`/logic import mi-plantilla gen1 almacen`) y `%k` la k-ésima pieza que ha creado el archivo.
 
@@ -464,7 +466,8 @@ Los argumentos van separados por espacios: los nombres con espacios no sirven aq
 entró con la contraseña de administrador, la consola del servidor o el anfitrión de una partida sin servidor) lo
 cambia con `everyone` (todos, lo de siempre y lo que viene por defecto), `owners` (todos añaden piezas, pero solo
 quien hizo una pieza, o un administrador, la cambia, conecta o quita; `clear`, `resync` y `unname` quedan para
-administradores) o `admins` (solo administradores; los demás solo miran: `list`, `status`, `near`, `look`...).
+administradores) o `admins` (solo administradores; los demás solo miran: `list`, `status`, `near`, `look`...). Con `owners`,
+`/logic name` tampoco cambia el nombre que ya tiene un edificio (eso es de administradores).
 Las piezas hechas antes de la 0.6 no tienen dueño: con `owners` solo las toca un administrador.
 
 El quinto hito de Tier 0, **«Satisfactory Logic: Sink & Elevators»** (10 de mineral de hierro), desbloquea el

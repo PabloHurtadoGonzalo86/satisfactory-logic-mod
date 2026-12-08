@@ -102,6 +102,10 @@ namespace
 	constexpr double MaxAimDistance = 5000.0;
 	/** Half size of the box around the aimed point used to find a building drawn as instances (cm). */
 	constexpr double AimBoxHalfSize = 25.0;
+	/** 0.6: limits for templates on the server (a file is read whole; every line runs a full command). */
+	constexpr int32 MaxTemplates = 200;
+	constexpr int64 MaxTemplateBytes = 1024 * 1024;
+	constexpr int32 MaxTemplateLines = 512;
 	/** Last resort around the aimed point: the closest building pivot within this distance (cm). */
 	/** Fixed point of the per-slot fill average (one full slot). */
 	constexpr int64 FillScale = 1 << 20;
@@ -1137,19 +1141,19 @@ namespace
 			{ TEXT("hysteresis"), TEXT("<building> <low> <high> <switch>"),
 				TEXT("turns the switch on when the building holds fewer than <low> items and off at <high> or more"),
 				{ TEXT("sensor fill $1 <$2"), TEXT("sensor fill $1 >=$3"), TEXT("add latch"), TEXT("connect %1 %3.0"),
-				  TEXT("connect %2 %3.1"), TEXT("actuator switch $4"), TEXT("connect %3 %6.0") } },
+				  TEXT("connect %2 %3.1"), TEXT("actuator switch $4"), TEXT("connect %3 %4.0") } },
 			{ TEXT("battery-backup"), TEXT("<pole or building> <low%> <high%> <switch>"),
 				TEXT("turns the backup plant's switch on when the batteries fall below <low%> and off at <high%>"),
 				{ TEXT("sensor battery $1 <$2"), TEXT("sensor battery $1 >=$3"), TEXT("add latch"), TEXT("connect %1 %3.0"),
-				  TEXT("connect %2 %3.1"), TEXT("actuator switch $4"), TEXT("connect %3 %6.0") } },
+				  TEXT("connect %2 %3.1"), TEXT("actuator switch $4"), TEXT("connect %3 %4.0") } },
 			{ TEXT("blinker"), TEXT("<light>"), TEXT("blinks the light once a second"),
 				{ TEXT("add clock 10 5"), TEXT("actuator light $1"), TEXT("connect %1 %2.0") } },
 			{ TEXT("night-lights"), TEXT("<light or light panel>"), TEXT("turns the light on at night and off by day"),
-				{ TEXT("sensor day"), TEXT("add not"), TEXT("connect %1 %2.0"), TEXT("actuator light $1"), TEXT("connect %2 %4.0") } },
+				{ TEXT("sensor day"), TEXT("add not"), TEXT("connect %1 %2.0"), TEXT("actuator light $1"), TEXT("connect %2 %3.0") } },
 			{ TEXT("unload-if-room"), TEXT("<freight platform or truck station> <container> <max items>"),
 				TEXT("unloads while the container holds fewer than <max items>, else switches to loading"),
 				{ TEXT("sensor fill $2 <$3"), TEXT("add not"), TEXT("connect %1 %2.0"), TEXT("actuator loadmode $1"),
-				  TEXT("connect %2 %4.0") } },
+				  TEXT("connect %2 %3.0") } },
 		};
 		return List;
 	}
@@ -1157,7 +1161,7 @@ namespace
 	/** 0.6: a stable key for a player (unique net id, else the name) and the name to show. */
 	FString PlayerKey(const AFGPlayerController* Player)
 	{
-		const APlayerState* State = Player != nullptr ? Player->PlayerState.Get() : nullptr;
+		const APlayerState* State = Player != nullptr ? Player->GetPlayerState<APlayerState>() : nullptr;
 		if (State == nullptr)
 		{
 			return TEXT("(server)");
@@ -1168,7 +1172,7 @@ namespace
 
 	FString PlayerLabel(const AFGPlayerController* Player)
 	{
-		const APlayerState* State = Player != nullptr ? Player->PlayerState.Get() : nullptr;
+		const APlayerState* State = Player != nullptr ? Player->GetPlayerState<APlayerState>() : nullptr;
 		return State != nullptr ? State->GetPlayerName() : FString(TEXT("(server)"));
 	}
 
@@ -1741,6 +1745,13 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		return true;
 	}
 
+	if (Binding.ActuatorKind == ESlgActuatorKind::ChannelTx)
+	{
+		// 0.7: no building; the rx inputs read the value on the next frame.
+		Binding.ChannelValue = Value;
+		return true;
+	}
+
 	AFGBuildable* Building = Binding.Target.Get();
 	if (!IsValid(Building) || !Building->HasAuthority())
 	{
@@ -1962,12 +1973,9 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 			: (Binding.bDoorStaysOpen ? EDoorConfiguration::DC_Open : EDoorConfiguration::DC_Auto);
 		return WriteDoorConfiguration(Door, Wanted);
 	}
-	case ESlgActuatorKind::ChannelTx:
-		Binding.ChannelValue = Value;
-		return true;
 	case ESlgActuatorKind::Recipe:
 	{
-		// 0.9: SetRecipe leaves the items to the caller, so the change waits (deferred, not a failure) until the
+		// 0.7: SetRecipe leaves the items to the caller, so the change waits (deferred, not a failure) until the
 		// machine's input and output inventories are empty; it never throws items away.
 		AFGBuildableManufacturer* Machine = Cast<AFGBuildableManufacturer>(Building);
 		if (Machine == nullptr || Binding.Recipes.Num() == 0)
@@ -2143,7 +2151,7 @@ void ASatisfactoryLogicSubsystem::RemoveBindingsOf(int64 ComponentId)
 		}
 	}
 	Bindings.RemoveAll([ComponentId](const FSlgBinding& Binding) { return Binding.ComponentId == ComponentId; });
-	PartOwners.RemoveAll([ComponentId](const FSlgPartOwner& Owner) { return Owner.ComponentId == ComponentId; });
+	PartOwners.RemoveAll([ComponentId](const FSlgPartOwner& Entry) { return Entry.ComponentId == ComponentId; });
 }
 
 bool ASatisfactoryLogicSubsystem::IsAdmin(AFGPlayerController* Player) const
@@ -2162,11 +2170,11 @@ bool ASatisfactoryLogicSubsystem::IsAdmin(AFGPlayerController* Player) const
 
 void ASatisfactoryLogicSubsystem::RecordOwner(int64 ComponentId, AFGPlayerController* Player)
 {
-	FSlgPartOwner Owner;
-	Owner.ComponentId = ComponentId;
-	Owner.OwnerId = PlayerKey(Player);
-	Owner.OwnerName = PlayerLabel(Player);
-	PartOwners.Add(Owner);
+	FSlgPartOwner Entry;
+	Entry.ComponentId = ComponentId;
+	Entry.OwnerId = PlayerKey(Player);
+	Entry.OwnerName = PlayerLabel(Player);
+	PartOwners.Add(Entry);
 }
 
 bool ASatisfactoryLogicSubsystem::CanTouch(int64 ComponentId, AFGPlayerController* Player) const
@@ -2176,11 +2184,11 @@ bool ASatisfactoryLogicSubsystem::CanTouch(int64 ComponentId, AFGPlayerControlle
 		return true;
 	}
 	const FString Key = PlayerKey(Player);
-	for (const FSlgPartOwner& Owner : PartOwners)
+	for (const FSlgPartOwner& Entry : PartOwners)
 	{
-		if (Owner.ComponentId == ComponentId)
+		if (Entry.ComponentId == ComponentId)
 		{
-			return Owner.OwnerId == Key;
+			return Entry.OwnerId == Key;
 		}
 	}
 	return false; // made before 0.6 (no owner recorded): admins only
@@ -2237,7 +2245,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 				bOutNamed = false;
 				return TEXT("sensor depot @unknown-item");
 			}
-			return TEXT("sensor depot ") + ShortClassName(Binding.Item.Get()) + Threshold(TEXT(""));
+			return TEXT("sensor depot ") + Binding.Item.Get()->GetName() + Threshold(TEXT("")); // Desc_X_C: one item, always
 		case ESlgSensorSource::Sink: return TEXT("sensor sink") + Threshold(TEXT("%"));
 		case ESlgSensorSource::Coupons: return TEXT("sensor coupons") + Threshold(TEXT(""));
 		case ESlgSensorSource::Phase: return TEXT("sensor phase");
@@ -2633,11 +2641,11 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		{
 			return FString();
 		}
-		for (const FSlgPartOwner& Owner : PartOwners)
+		for (const FSlgPartOwner& Entry : PartOwners)
 		{
-			if (Owner.ComponentId == Id)
+			if (Entry.ComponentId == Id)
 			{
-				return FString::Printf(TEXT("#%lld belongs to %s: only they or an admin can change it."), Id, *Owner.OwnerName);
+				return FString::Printf(TEXT("#%lld belongs to %s: only they or an admin can change it."), Id, *Entry.OwnerName);
 			}
 		}
 		return FString::Printf(TEXT("#%lld was made before owners were recorded: only an admin can change it."), Id);
@@ -2906,6 +2914,19 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				return Out;
 			}
 		}
+		// 0.6: renaming a named building is an unname in disguise, which owners mode keeps for admins.
+		if (Permission == ESlgPermission::Owners && !IsAdmin(Player))
+		{
+			for (const FSlgBuildingName& Entry : BuildingNames)
+			{
+				if (Entry.Building.Get() == Building && !Entry.Name.Equals(NewName, ESearchCase::IgnoreCase))
+				{
+					Out.Add(FString::Printf(TEXT("%s is already called \"%s\"; only an admin can rename it while /logic permissions is owners."),
+						*BuildingLabel(Building), *Entry.Name));
+					return Out;
+				}
+			}
+		}
 		BuildingNames.RemoveAll([Building](const FSlgBuildingName& Entry) { return Entry.Building.Get() == Building; });
 		FSlgBuildingName NewEntry;
 		NewEntry.Name = NewName;
@@ -3165,7 +3186,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			if (!Building->IsA<AFGBuildableElevator>())
 			{
-				Out.Add(FString::Printf(TEXT("%s is not a personnel elevator (look at its shaft or a floor's base)."), *BuildingLabel(Building)));
+				Out.Add(FString::Printf(TEXT("%s is not a personnel elevator (look at its shaft)."), *BuildingLabel(Building)));
 				return Out;
 			}
 			Link.Target = Building;
@@ -3441,7 +3462,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			if (!Building->IsA<AFGBuildableElevator>())
 			{
-				Out.Add(FString::Printf(TEXT("%s is not a personnel elevator (look at its shaft or a floor's base)."), *BuildingLabel(Building)));
+				Out.Add(FString::Printf(TEXT("%s is not a personnel elevator (look at its shaft)."), *BuildingLabel(Building)));
 				return Out;
 			}
 			for (const FSlgBinding& Other : Bindings)
@@ -3900,7 +3921,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		const TCHAR* What = Permission == ESlgPermission::Everyone ? TEXT("every player can change any part")
 			: (Permission == ESlgPermission::Owners ? TEXT("every player adds parts; only a part's owner or an admin changes or removes it")
 				: TEXT("only server admins change the logic; everyone can look"));
-		Out.Add(FString::Printf(TEXT("Permissions: %s (%s). You are %s."), Names[static_cast<int32>(Permission)], What,
+		Out.Add(FString::Printf(TEXT("Permissions: %s (%s). You are %s."), Names[FMath::Clamp(static_cast<int32>(Permission), 0, 2)], What,
 			IsAdmin(Player) ? TEXT("an admin") : TEXT("not an admin")));
 		return Out;
 	}
@@ -3922,32 +3943,56 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 
 	if (Verb == TEXT("export"))
 	{
-		const FString Name = Args.Num() == 2 ? TemplateName(Args[1]) : FString();
-		if (Name.IsEmpty())
+		const FString Name = Args.Num() >= 2 && Args.Num() <= 3 ? TemplateName(Args[1]) : FString();
+		const bool bConfirm = Args.Num() == 3 && Args[2].Equals(TEXT("confirm"), ESearchCase::IgnoreCase);
+		if (Name.IsEmpty() || (Args.Num() == 3 && !bConfirm))
 		{
-			Out.Add(TEXT("Usage: /logic export <name>  (letters, digits, - and _; saves every part and connection on this server)"));
+			Out.Add(TEXT("Usage: /logic export <name> [confirm]  (letters, digits, - and _; saves every part and connection on this server)"));
 			return Out;
+		}
+		const FString Dir = TemplateDir();
+		const FString Path = FPaths::Combine(Dir, Name + TEXT(".slg"));
+		const bool bExists = IFileManager::Get().FileExists(*Path);
+		if (bExists && !bConfirm)
+		{
+			Out.Add(FString::Printf(TEXT("A template \"%s\" exists already. /logic export %s confirm replaces it."), *Name, *Name));
+			return Out;
+		}
+		if (bExists && Permission != ESlgPermission::Everyone && !IsAdmin(Player))
+		{
+			Out.Add(TEXT("Only an admin can replace a template while /logic permissions is not \"everyone\"."));
+			return Out;
+		}
+		if (!bExists)
+		{
+			TArray<FString> Saved;
+			IFileManager::Get().FindFiles(Saved, *FPaths::Combine(Dir, TEXT("*.slg")), true, false);
+			if (Saved.Num() >= MaxTemplates)
+			{
+				Out.Add(FString::Printf(TEXT("The server keeps at most %d templates. Replace one with /logic export <name> confirm."), MaxTemplates));
+				return Out;
+			}
 		}
 		TMap<uint32, int32> Order;
 		TArray<FString> Lines;
-		Lines.Add(TEXT("; Satisfactory Logic 0.6 template. One /logic command per line; %k is the k-th part this file makes."));
+		Lines.Add(TEXT("; Satisfactory Logic template. One /logic command per line; %k is the k-th part this file makes."));
 		int32 Unnamed = 0;
 		for (const auto& Entry : Sim.netlist().components())
 		{
-			Order.Add(static_cast<uint32>(Entry.first), Order.Num() + 1);
-			if (const FSlgBinding* Binding = FindBinding(static_cast<int64>(Entry.first)))
+			// The line first: a part that cannot be written gets no %k, so the numbers after it stay right.
+			const FSlgBinding* Binding = FindBinding(static_cast<int64>(Entry.first));
+			bool bNamed = true;
+			const FString Line = Binding != nullptr ? LinkCommand(*Binding, bNamed) : SpecCommand(Entry.second);
+			if (Line.IsEmpty())
 			{
-				bool bNamed = true;
-				Lines.Add(LinkCommand(*Binding, bNamed));
-				Unnamed += bNamed ? 0 : 1;
-				if (Binding->bPulse)
-				{
-					Lines.Add(FString::Printf(TEXT("pulse %%%d"), Order.Num()));
-				}
+				continue;
 			}
-			else
+			Unnamed += bNamed ? 0 : 1;
+			Lines.Add(Line);
+			Order.Add(static_cast<uint32>(Entry.first), Order.Num() + 1);
+			if (Binding != nullptr && Binding->bPulse)
 			{
-				Lines.Add(SpecCommand(Entry.second));
+				Lines.Add(FString::Printf(TEXT("pulse %%%d"), Order.Num()));
 			}
 		}
 		for (const slg::Wire& Wire : Sim.netlist().wires())
@@ -3964,9 +4009,14 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(TEXT("There is nothing to export yet."));
 			return Out;
 		}
-		const FString Dir = TemplateDir();
+		if (Unnamed > 0)
+		{
+			// Import is all or nothing, so a line without a building name would make the whole template fail.
+			Out.Add(FString::Printf(TEXT("%d input/output buildings have no /logic name, so the template could not be imported. Name them and export again. Nothing was saved."),
+				Unnamed));
+			return Out;
+		}
 		IFileManager::Get().MakeDirectory(*Dir, true);
-		const FString Path = FPaths::Combine(Dir, Name + TEXT(".slg"));
 		if (!FFileHelper::SaveStringToFile(FString::Join(Lines, TEXT("\n")) + TEXT("\n"), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 		{
 			Out.Add(TEXT("Could not write the template on the server."));
@@ -3974,10 +4024,6 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		}
 		Out.Add(FString::Printf(TEXT("Saved \"%s\": %d parts, %d lines. Load it in any world of this server with /logic import %s"),
 			*Name, Order.Num(), Lines.Num() - 1, *Name));
-		if (Unnamed > 0)
-		{
-			Out.Add(FString::Printf(TEXT("%d input/output buildings have no /logic name: those lines will not import. Name them and export again."), Unnamed));
-		}
 		return Out;
 	}
 
@@ -4007,14 +4053,20 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		else
 		{
 			const FString Name = Args.Num() >= 2 ? TemplateName(Args[1]) : FString();
+			const FString Path = FPaths::Combine(TemplateDir(), Name + TEXT(".slg"));
 			FString Text;
-			if (Name.IsEmpty() || !FFileHelper::LoadFileToString(Text, *FPaths::Combine(TemplateDir(), Name + TEXT(".slg"))))
+			if (Name.IsEmpty() || IFileManager::Get().FileSize(*Path) > MaxTemplateBytes || !FFileHelper::LoadFileToString(Text, *Path))
 			{
-				Out.Add(TEXT("Usage: /logic import <name> [arguments]  (/logic templates lists the saved ones)"));
+				Out.Add(TEXT("Usage: /logic import <name> [arguments]  (/logic templates lists the saved ones; at most 1 MB)"));
 				return Out;
 			}
 			Text.ParseIntoArrayLines(Lines, true);
 			Source = TEXT("template ") + Name;
+		}
+		if (Lines.Num() > MaxTemplateLines)
+		{
+			Out.Add(FString::Printf(TEXT("%s has %d lines; at most %d run in one import."), *Source, Lines.Num(), MaxTemplateLines));
+			return Out;
 		}
 		// $1..$9 are the arguments after the name; %k the id of the k-th part made so far. All or nothing.
 		TArray<int64> Made;
@@ -4054,9 +4106,34 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 					Line = Line.Replace(*Key, *Args[Arg + 1]);
 				}
 			}
-			for (int32 K = Made.Num(); K >= 1; --K)
+			// %k in one pass: % and all the digits after it; an unknown k leaves the line unresolved.
+			bool bUnresolved = false;
 			{
-				Line = Line.Replace(*FString::Printf(TEXT("%%%d"), K), *FString::Printf(TEXT("#%lld"), Made[K - 1]));
+				FString Resolved;
+				for (int32 Index = 0; Index < Line.Len(); ++Index)
+				{
+					if (Line[Index] != TEXT('%') || Index + 1 >= Line.Len() || !FChar::IsDigit(Line[Index + 1]))
+					{
+						Resolved.AppendChar(Line[Index]);
+						continue;
+					}
+					int32 End = Index + 1;
+					while (End < Line.Len() && FChar::IsDigit(Line[End]))
+					{
+						++End;
+					}
+					const int32 K = End - Index - 1 <= 6 ? FCString::Atoi(*Line.Mid(Index + 1, End - Index - 1)) : 0;
+					if (K >= 1 && K <= Made.Num())
+					{
+						Resolved += FString::Printf(TEXT("#%lld"), Made[K - 1]);
+					}
+					else
+					{
+						bUnresolved = true; // a part the template has not made (yet)
+					}
+					Index = End - 1;
+				}
+				Line = Resolved;
 			}
 			TArray<FString> LineArgs;
 			Line.ParseIntoArrayWS(LineArgs);
@@ -4068,29 +4145,20 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			const bool bMakes = LineVerb == TEXT("add") || LineVerb == TEXT("sensor") || LineVerb == TEXT("actuator");
 			const bool bAllowed = bMakes || LineVerb == TEXT("connect") || LineVerb == TEXT("pulse") || LineVerb == TEXT("level")
 				|| LineVerb == TEXT("set");
-			bool bUnresolved = false; // a %k left over: a part the template has not made (yet)
-			for (int32 Index = 0; Index + 1 < Line.Len(); ++Index)
-			{
-				bUnresolved = bUnresolved || (Line[Index] == TEXT('%') && FChar::IsDigit(Line[Index + 1]));
-			}
 			if (!bAllowed || bUnresolved)
 			{
 				Undo();
 				Out.Add(FString::Printf(TEXT("%s: this line cannot run here, nothing was made: %s"), *Source, *RawLine));
 				return Out;
 			}
+			// A made part is seen in the netlist, not in the reply text: its id is the next id before the line.
+			const slg::ComponentId NextBefore = Sim.netlist().nextId();
 			const TArray<FString> Reply = ExecuteCommand(LineArgs, Player);
-			int64 NewId = 0;
-			bool bDone = !bMakes;
+			const bool bGrew = Sim.netlist().nextId() != NextBefore;
+			const int64 NewId = bMakes && bGrew ? static_cast<int64>(NextBefore) : 0;
+			bool bDone = bMakes ? NewId > 0 : true;
 			for (const FString& ReplyLine : Reply)
 			{
-				FString Left;
-				FString Right;
-				if (bMakes && ReplyLine.StartsWith(TEXT("#")) && ReplyLine.Split(TEXT(" = "), &Left, &Right))
-				{
-					NewId = FCString::Atoi64(*Left.RightChop(1));
-					bDone = NewId > 0;
-				}
 				if (!bMakes && (ReplyLine.StartsWith(TEXT("Refused")) || ReplyLine.StartsWith(TEXT("Usage"))
 					|| ReplyLine.Contains(TEXT("belongs to")) || ReplyLine.Contains(TEXT("only an admin"))
 					|| ReplyLine.Contains(TEXT("is not a const")) || ReplyLine.StartsWith(TEXT("Only server admins"))))
