@@ -397,8 +397,9 @@ que tener energía (la estación de tren la conecta).
 
 Sin comprobar en el juego: que el estado de atraque de una estación vuelva a reposo cuando el tren se va (si no,
 `docked` en una estación se quedaría en 15; en un andén de mercancías se mira el vagón atracado y no pasa), que el
-nombre de los objetos esté disponible en el servidor dedicado, que el límite del depósito sea el que muestra el
-juego, y que cambiar el modo de carga con un vehículo atracado haga lo mismo que el botón del menú.
+nombre de los objetos esté disponible en el servidor dedicado, que se encuentren todos los objetos (el mod busca
+entre los que el servidor tiene cargados en memoria; uno que no use ninguna receta ni edificio cargado podría salir
+como «No item called...» aunque el nombre esté bien), que el límite del depósito sea el que muestra el juego, y que cambiar el modo de carga con un vehículo atracado haga lo mismo que el botón del menú.
 
 Un interruptor que se llame `loadmode` o `railswitch` se maneja con `/logic actuator switch <nombre>`.
 
