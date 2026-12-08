@@ -39,6 +39,8 @@ public class SatisfactoryLogic : ModuleRules
 			"CinematicCamera",
 			"Foliage",
 			"NetCore",
+			// 0.6: FUniqueNetIdRepl::ToString (owner ids for /logic permissions) lives in CoreOnline.
+			"CoreOnline",
 			"GameplayTags",
 			"Json", "JsonUtilities"
 		});
