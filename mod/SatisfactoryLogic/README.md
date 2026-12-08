@@ -1,4 +1,4 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.4.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.5.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
@@ -6,7 +6,16 @@ añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energ�
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
 
-**0.4 (8-dic-2026): rama `feat/v0.4-energy`, compilándose en CI; no instalada; sin probar en el juego.** Lleva todo
+**0.5 (8-dic-2026): rama `feat/v0.5-logistics`, compilándose en CI; no instalada; sin probar en el juego.** Lleva
+todo lo de la 0.4 y añade logística (ver [Logística](#logística-05-sin-probar-en-el-juego)): las entradas `docked`
+(un tren, camión o dron atracado), `transfer` (cargando o descargando), `signal` (señal de vía en verde), `railswitch`
+(posición de un desvío) y `depot` (un objeto del depósito dimensional), las salidas `actuator loadmode` (cargar o
+descargar en un andén de mercancías o una estación de camiones) y `actuator railswitch` (mover un desvío), y un
+cuarto hito de Tier 0 con vías, estaciones, andenes, señales, locomotora, vagón, estación de camiones, camión, puerto
+y dron, y el cargador del depósito dimensional.
+
+**0.4 (8-dic-2026): compila en CI e instalada en el servidor del propietario el 8-dic a las 08:26 UTC; sin probar en
+el juego.** Lleva todo
 lo de la 0.3 y añade energía y fluidos (ver [Energía y fluidos](#energía-y-fluidos-04-sin-probar-en-el-juego)): las
 entradas `battery` (carga de las baterías del circuito), `load` (consumo contra capacidad), `fuse` (fusible fundido) y
 `flow` (caudal de una bomba o válvula), las salidas `actuator fuse` (rearma el fusible) y `actuator valve` (abre la
@@ -311,7 +320,7 @@ Un interruptor que se llame `fuse`, `valve` o `sign` se maneja con `/logic actua
 ### Reloj y carteles (0.4, sin probar en el juego)
 
 - `sensor day`: **15 de día y 0 de noche**, según el reloj del mundo. No mira ningún edificio.
-- `sensor hour`: la **hora del día dividida entre 2** (0–11: 7 son las 14 y las 15). Con `>=H` o `<H` (0–24) da 15
+- `sensor hour`: la **hora del día dividida entre 2** (0–11: 7 son las 14 y las 15). Con `>=H` o `<H` (0–23) da 15
   o 0 comparando la hora: `hour >=20` es «de las 20:00 a medianoche».
 - `actuator sign [cartel]`: el cartel como **pantalla**. Escribe antes en el cartel, con su menú de siempre, el texto
   con `{v}` donde va el número (por ejemplo `Carbón {v}`); al crear la salida el mod guarda los textos que tienen
@@ -327,6 +336,74 @@ Ejemplo, lo lleno de carbón que está un generador, en un cartel: `/logic senso
 **Volver a una versión anterior.** Una partida guardada con entradas o salidas de la 0.4 (energía, fluidos, reloj,
 cartel) en una 0.3 o 0.2: esas entradas no leen nada y esas salidas no escriben (cuentan como escrituras fallidas en
 `status`); el resto sigue igual, salvo lo que ya avisa la 0.3 sobre las piezas del núcleo v2.
+
+## Logística (0.5, sin probar en el juego)
+
+Entradas, en el edificio que elijas (mirándolo, con un nombre de `/logic name` o con `@n`):
+
+- `sensor docked [estación, andén, estación de camiones o puerto de drones]`: **15 mientras hay algo atracado**, si no
+  0. En un andén de mercancías y en una estación de camiones mira el vehículo atracado; en una estación de tren o un
+  andén vacío, que su estado de atraque no esté en reposo (el tren llega, espera o carga); en un puerto de drones,
+  que su dron esté atracado, cargando o descargando.
+- `sensor transfer [andén de mercancías, estación de camiones o puerto]`: **15 mientras carga o descarga**.
+- `sensor signal [señal de vía]`: **15 con la señal en verde** (vía libre) y 0 en rojo, en amarillo (la señal de
+  entrada a una estación) o si no vigila ningún bloque. Vale para señales de bloque y de ruta.
+- `sensor railswitch [desvío]`: la **posición** del desvío (0 la primera vía, 1 la segunda...). El desvío es la
+  palanca que el juego pone junto al cruce.
+- `sensor depot <objeto> [>=N|<N]`: el **depósito dimensional**. Sin umbral, lo lleno que está ese objeto contra
+  su límite de subida (0–15); con `>=N` o `<N`, 15 o 0 según el número de objetos. El objeto se escribe como lo
+  muestra el juego en inglés (`Iron Plate`; el servidor dedicado probablemente no conoce los nombres en español) o por su clase
+  (`IronPlate`); si el nombre vale para varios, el comando dice cuáles. No mira ningún edificio.
+
+Las entradas de llenado de siempre también valen aquí: `fill [estación de camiones]` es su carga, `fill in [puerto]`
+lo que el puerto envía y `fill out [puerto]` lo que le traen sus drones; `fill [andén de mercancías]` ya funcionaba.
+
+Salidas:
+
+- `actuator loadmode [andén de mercancías o estación de camiones]`: con la señal **mayor que 0 carga** y con **0
+  descarga** (lo mismo que el botón de su menú). Escribe solo cuando la señal cambia, así que a mano se puede
+  cambiar y se queda así hasta el siguiente cambio.
+- `actuator railswitch [desvío]`: pone el desvío en la **posición de la señal**: 0 la primera vía, 1 la segunda, y
+  una señal más alta que el número de vías se queda en la última (en un desvío de dos vías, 15 es la segunda). Los
+  trenes automáticos siguen moviendo los desvíos de su ruta como siempre; la lógica solo escribe cuando su señal
+  cambia, así que no se pelea con ellos, pero un tren automático puede dejar el desvío distinto de lo que marca la
+  lógica.
+
+Un andén, una estación de camiones o un desvío solo admiten una salida de la lógica: dos se pisarían. Para combinar
+varias condiciones, usa puertas.
+
+Ejemplo (la prueba de la 0.5): un andén que **solo descarga si hay sitio** en el contenedor que lo vacía:
+
+```
+/logic name anden      (mirando el andén de mercancías)
+/logic name almacen    (mirando el contenedor que sale del andén)
+/logic sensor fill almacen <2000          -> #1 (15 mientras quedan menos de 2000 objetos)
+/logic actuator loadmode anden            -> #2
+/logic add not                             -> #3
+/logic connect #1 #3.0
+/logic connect #3 #2.0
+```
+
+Con sitio, `#1` da 15, `not` da 0 y el andén descarga; lleno, `#1` da 0, `not` da 15 y el andén pasa a cargar, así
+que el tren no deja más (ojo: en modo carga se lleva lo que haya en el andén).
+
+El cuarto hito de Tier 0, **«Satisfactory Logic: Logistics»** (10 de mineral de hierro, 5 s,
+`ContentLib/Schematics/Schematic_HUB_SatisfactoryLogic_Logistics.json`), desbloquea en mineral de hierro: vía (1),
+estación de tren (5), andén de mercancías (5), andén de fluidos (5), andén vacío (3), tope de vía (1), señal de
+bloque (2), señal de ruta (2), locomotora eléctrica (5), vagón de mercancías (3), estación de camiones (5), camión
+(5), puerto de drones (5), dron (3) y cargador del depósito dimensional (5). Las rutas están en el índice del juego y
+la CI las revisa. El tractor ya viene desbloqueado en el juego y no se toca. Para que la locomotora ande, la vía tiene
+que tener energía (la estación de tren la conecta).
+
+Sin comprobar en el juego: que el estado de atraque de una estación vuelva a reposo cuando el tren se va (si no,
+`docked` en una estación se quedaría en 15; en un andén de mercancías se mira el vagón atracado y no pasa), que el
+nombre de los objetos esté disponible en el servidor dedicado, que el límite del depósito sea el que muestra el
+juego, y que cambiar el modo de carga con un vehículo atracado haga lo mismo que el botón del menú.
+
+Un interruptor que se llame `loadmode` o `railswitch` se maneja con `/logic actuator switch <nombre>`.
+
+**Volver a una versión anterior.** Una partida guardada con entradas o salidas de la 0.5 en una 0.4 o anterior:
+esas entradas no leen nada y esas salidas no escriben; el resto sigue igual (y lo que ya avisan la 0.3 y la 0.4).
 
 ## Lo que hace por dentro
 

@@ -40,8 +40,10 @@ bien. Base: [investigación de publicación](research/publishing-and-policy.md) 
 > Satisfactory Logic adds server-side digital logic with signals 0–15, stepped every 0.1 s by the factory tick.
 > There are no new buildings: inputs read vanilla buildings (power switch levers and power, how full a machine,
 > generator, container or fluid buffer is, whether a machine is producing, the battery charge, load and fuse of a
-> power circuit, the flow through a pump or valve, day and hour) and outputs drive power switches, machine standby,
-> smart and programmable splitter rules, lights, fuse resets, valve openings (0–15) and numbers on signs.
+> power circuit, the flow through a pump or valve, day and hour, docked and transferring trains, trucks and drones,
+> rail signals and switches, items in the dimensional depot) and outputs drive power switches, machine standby,
+> smart and programmable splitter rules, lights, fuse resets, valve openings (0–15), numbers on signs, the load or
+> unload mode of freight platforms and truck stations, and rail switches.
 >
 > Parts: constants, NOT/AND/OR/XOR/NAND/NOR/XNOR (up to 8 inputs), delays, comparators, latches, toggles, clocks,
 > edge detectors, retriggerable pulses, up/down counters, a deterministic random source, D latches and bit
@@ -50,9 +52,10 @@ bien. Base: [investigación de publicación](research/publishing-and-policy.md) 
 > Example: keep 8 coal generators fed and send the extra coal elsewhere only when all of them hold 80 or more, and
 > back as soon as one drops below 60.
 >
-> Unlocks: three Tier 0 HUB milestones (10 Iron Ore each) make the power switch, smart and programmable splitters,
-> lights, fluid buffers, power storage, the priority power switch, valves, pipeline pumps and three signs cost 1–5
-> Iron Ore.
+> Unlocks: four Tier 0 HUB milestones (10 Iron Ore each) make the power switch, smart and programmable splitters,
+> lights, fluid buffers, power storage, the priority power switch, valves, pipeline pumps, three signs, railways,
+> train stations, platforms, signals, the electric locomotive, freight cars, truck stations, trucks, drone ports,
+> drones and the dimensional depot uploader cost 1–5 Iron Ore.
 >
 > Server and every client need the mod (same version). Not affiliated with or endorsed by Coffee Stain Studios.
 
