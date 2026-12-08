@@ -41,21 +41,26 @@ bien. Base: [investigación de publicación](research/publishing-and-policy.md) 
 > There are no new buildings: inputs read vanilla buildings (power switch levers and power, how full a machine,
 > generator, container or fluid buffer is, whether a machine is producing, the battery charge, load and fuse of a
 > power circuit, the flow through a pump or valve, day and hour, docked and transferring trains, trucks and drones,
-> rail signals and switches, items in the dimensional depot) and outputs drive power switches, machine standby,
-> smart and programmable splitter rules, lights, fuse resets, valve openings (0–15), numbers on signs, the load or
-> unload mode of freight platforms and truck stations, and rail switches.
+> rail signals and switches, items in the dimensional depot, AWESOME Sink progress and coupons, the game phase,
+> players online, the floor of a personnel elevator, whether a door is open, the recipe a machine makes, the warning
+> of a nuclear plant) and outputs drive power switches, machine standby, smart and programmable splitter rules,
+> lights, fuse resets, valve openings (0–15), numbers on signs, the load or unload mode of freight platforms and truck
+> stations, rail switches, elevator calls, door locks and machine recipes.
 >
 > Parts: constants, NOT/AND/OR/XOR/NAND/NOR/XNOR (up to 8 inputs), delays, comparators, latches, toggles, clocks,
 > edge detectors, retriggerable pulses, up/down counters, a deterministic random source, D latches and bit
-> extractors. Circuits are built and wired with the `/logic` chat command and are saved with the world.
+> extractors, plus named wireless channels. Circuits are built and wired with the `/logic` chat command and are
+> saved with the world; they can be exported as templates and imported in other worlds of the same server, and a
+> server admin can limit who may change them.
 >
 > Example: keep 8 coal generators fed and send the extra coal elsewhere only when all of them hold 80 or more, and
 > back as soon as one drops below 60.
 >
-> Unlocks: four Tier 0 HUB milestones (10 Iron Ore each) make the power switch, smart and programmable splitters,
+> Unlocks: six Tier 0 HUB milestones (10 Iron Ore each) make the power switch, smart and programmable splitters,
 > lights, fluid buffers, power storage, the priority power switch, valves, pipeline pumps, three signs, railways,
 > train stations, platforms, signals, the electric locomotive, freight cars, truck stations, trucks, drone ports,
-> drones and the dimensional depot uploader cost 1–5 Iron Ore.
+> drones, the dimensional depot uploader, the AWESOME Sink and Shop, personnel elevators, door walls and the
+> automated gate cost 1–5 Iron Ore.
 >
 > Server and every client need the mod (same version). Not affiliated with or endorsed by Coffee Stain Studios.
 
