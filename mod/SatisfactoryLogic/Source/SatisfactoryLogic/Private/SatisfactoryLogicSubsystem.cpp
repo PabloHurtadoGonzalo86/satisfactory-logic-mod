@@ -29,6 +29,8 @@
 #include "Buildables/FGBuildableElevator.h"
 #include "Buildables/FGBuildableElevatorFloorStop.h"
 #include "FGBuildableDoor.h"
+#include "FGRecipe.h"
+#include "FGRecipeManager.h"
 #include "Net/Core/PushModel/PushModel.h"
 #include "FGGamePhaseManager.h"
 #include "FGResourceSinkSubsystem.h"
@@ -284,6 +286,8 @@ namespace
 		case ESlgSensorSource::Players: return TEXT("players");
 		case ESlgSensorSource::Elevator: return TEXT("elevator");
 		case ESlgSensorSource::Door: return TEXT("door");
+		case ESlgSensorSource::Nuclear: return TEXT("nuclear warning");
+		case ESlgSensorSource::Recipe: return TEXT("recipe");
 		}
 		return TEXT("?");
 	}
@@ -394,6 +398,39 @@ namespace
 		Door->ProcessEvent(OnRep, nullptr);
 		Door->FlushNetDormancy();
 		return true;
+	}
+
+	/** 0.9: a nuclear plant's warning (EGeneratorNuclearWarning), by reflection: its getter is protected. */
+	bool ReadNuclearWarning(const AFGBuildableGeneratorNuclear* Plant, uint8& OutValue)
+	{
+		static FProperty* const Warning = []() -> FProperty*
+		{
+			FProperty* Property = FindFProperty<FProperty>(AFGBuildableGeneratorNuclear::StaticClass(), TEXT("mCurrentGeneratorNuclearWarning"));
+			return Property != nullptr && Property->GetElementSize() == 1 ? Property : nullptr;
+		}();
+		if (Warning == nullptr)
+		{
+			return false;
+		}
+		OutValue = FMath::Min<uint8>(*Warning->ContainerPtrToValuePtr<uint8>(Plant), 15);
+		return true;
+	}
+
+	/** 0.9: the class name of a recipe without "_C" ("Recipe_IronPlate"), as export writes it. */
+	FString RecipeToken(const UClass* Recipe)
+	{
+		if (Recipe == nullptr)
+		{
+			return TEXT("@unknown-recipe");
+		}
+		FString Name = Recipe->GetName();
+		Name.RemoveFromEnd(TEXT("_C"));
+		return Name;
+	}
+
+	FString RecipeLabel(const UClass* Recipe)
+	{
+		return Recipe != nullptr ? UFGRecipe::GetRecipeName(const_cast<UClass*>(Recipe)).ToString() : FString(TEXT("(recipe missing)"));
 	}
 
 	/** 0.5: train stations and platforms, truck stations and drone ports, where something docks. */
@@ -564,6 +601,63 @@ namespace
 		}
 		OutError = FString::Printf(TEXT("\"%s\" matches %d items: %s%s. Be more precise."), *Query, Found.Num(),
 			*FString::Join(Names, TEXT(", ")), Found.Num() > 6 ? TEXT(", ...") : TEXT(""));
+		return nullptr;
+	}
+
+	/**
+	 * 0.9: a recipe this machine can use now (unlocked), by its in-game name with or without spaces ("Iron Plate",
+	 * "CoatedIronPlate", a unique part of it) or its class name ("Recipe_IronPlate"). Null with the reason in OutError.
+	 */
+	TSubclassOf<UFGRecipe> FindRecipeFor(AFGBuildableManufacturer* Machine, const FString& Query, FString& OutError)
+	{
+		const FString Wanted = NormalizeItemName(Query);
+		AFGRecipeManager* Manager = AFGRecipeManager::Get(Machine->GetWorld());
+		if (Wanted.IsEmpty() || Manager == nullptr)
+		{
+			OutError = TEXT("Name the recipe, e.g. IronPlate or CoatedIronPlate (no spaces).");
+			return nullptr;
+		}
+		TArray<TSubclassOf<UFGRecipe>> Available;
+		Manager->GetAvailableRecipesForProducer(Machine->GetClass(), Available);
+		TArray<TSubclassOf<UFGRecipe>> Exact;
+		TArray<TSubclassOf<UFGRecipe>> Partial;
+		for (const TSubclassOf<UFGRecipe>& Recipe : Available)
+		{
+			if (Recipe.Get() == nullptr)
+			{
+				continue;
+			}
+			const FString Token = RecipeToken(Recipe.Get());
+			FString Bare = Token;
+			Bare.RemoveFromStart(TEXT("Recipe_"));
+			const FString Display = NormalizeItemName(RecipeLabel(Recipe.Get()));
+			if (NormalizeItemName(Token) == Wanted || NormalizeItemName(Bare) == Wanted || Display == Wanted)
+			{
+				Exact.Add(Recipe);
+			}
+			else if (!Display.IsEmpty() && Display.Contains(Wanted))
+			{
+				Partial.Add(Recipe);
+			}
+		}
+		const TArray<TSubclassOf<UFGRecipe>>& Found = Exact.Num() > 0 ? Exact : Partial;
+		if (Found.Num() == 1)
+		{
+			return Found[0];
+		}
+		const TArray<TSubclassOf<UFGRecipe>>& Listed = Found.Num() == 0 ? Available : Found;
+		TArray<FString> Names;
+		for (int32 Index = 0; Index < Listed.Num() && Names.Num() < 8; ++Index)
+		{
+			if (Listed[Index].Get() != nullptr)
+			{
+				Names.Add(RecipeLabel(Listed[Index].Get()).Replace(TEXT(" "), TEXT("")));
+			}
+		}
+		const FString List = FString::Join(Names, TEXT(", ")) + (Listed.Num() > 8 ? TEXT(", ...") : TEXT(""));
+		OutError = Found.Num() == 0
+			? FString::Printf(TEXT("This machine has no unlocked recipe \"%s\". It can make: %s"), *Query, *List)
+			: FString::Printf(TEXT("\"%s\" matches %d recipes: %s. Be more precise."), *Query, Found.Num(), *List);
 		return nullptr;
 	}
 
@@ -935,6 +1029,14 @@ namespace
 		{
 			Parts.Add(TEXT("door"));
 		}
+		if (Building->IsA<AFGBuildableManufacturer>())
+		{
+			Parts.Add(TEXT("recipe"));
+		}
+		if (Building->IsA<AFGBuildableGeneratorNuclear>())
+		{
+			Parts.Add(TEXT("nuclear"));
+		}
 		if (Building->IsA<AFGBuildableSplitterSmart>())
 		{
 			Parts.Add(TEXT("splitter"));
@@ -1089,6 +1191,8 @@ namespace
 			TEXT("/logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N] | elevator [elevator]  (its floor)"),
 			TEXT("/logic actuator elevator [elevator]  -> sends the cabin to floor <signal> (0 the lowest) when the signal changes"),
 			TEXT("/logic sensor door [door] (15 = open) | actuator door [open] [door]  -> locked with 0, automatic (or held open) when > 0"),
+			TEXT("/logic sensor recipe <recipe> [machine] (15 = makes it) | nuclear [plant] (0 ok, 1 waste full, 2 fuel and waste differ)"),
+			TEXT("/logic actuator recipe <r0>,<r1>,... [machine]  -> recipe number <signal>, set once the machine is empty (no spaces)"),
 			TEXT("/logic sensor fill ... /N | depot <item> /N  -> one step every N items (0-15), for counts bigger than 15"),
 			TEXT("/logic export <name> | import <name> [args] | preset [<name> args] | templates  -> save and reuse circuits"),
 			TEXT("/logic permissions [everyone|owners|admins]  -> who may change the logic (admins change it)"),
@@ -1540,6 +1644,21 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			OutValue = bOpen ? 15 : 0;
 			return true;
 		}
+		case ESlgSensorSource::Nuclear:
+		{
+			const AFGBuildableGeneratorNuclear* Plant = Cast<AFGBuildableGeneratorNuclear>(Building);
+			return Plant != nullptr && ReadNuclearWarning(Plant, OutValue);
+		}
+		case ESlgSensorSource::Recipe:
+		{
+			const AFGBuildableManufacturer* Machine = Cast<AFGBuildableManufacturer>(Building);
+			if (Machine == nullptr || Binding.Recipes.Num() == 0 || Binding.Recipes[0].Get() == nullptr)
+			{
+				return false;
+			}
+			OutValue = Machine->GetCurrentRecipe().Get() == Binding.Recipes[0].Get() ? 15 : 0;
+			return true;
+		}
 		case ESlgSensorSource::RailSwitch:
 		{
 			const AFGBuildableRailroadSwitchControl* Switch = Cast<AFGBuildableRailroadSwitchControl>(Building);
@@ -1826,6 +1945,34 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 			: (Binding.bDoorStaysOpen ? EDoorConfiguration::DC_Open : EDoorConfiguration::DC_Auto);
 		return WriteDoorConfiguration(Door, Wanted);
 	}
+	case ESlgActuatorKind::Recipe:
+	{
+		// 0.9: SetRecipe leaves the items to the caller, so the change waits (deferred, not a failure) until the
+		// machine's input and output inventories are empty; it never throws items away.
+		AFGBuildableManufacturer* Machine = Cast<AFGBuildableManufacturer>(Building);
+		if (Machine == nullptr || Binding.Recipes.Num() == 0)
+		{
+			return false;
+		}
+		UClass* Wanted = Binding.Recipes[FMath::Clamp(static_cast<int32>(Value), 0, Binding.Recipes.Num() - 1)].Get();
+		if (Wanted == nullptr)
+		{
+			return false;
+		}
+		if (Machine->GetCurrentRecipe().Get() == Wanted)
+		{
+			return true;
+		}
+		const UFGInventoryComponent* Input = Machine->GetInputInventory();
+		const UFGInventoryComponent* Output = Machine->GetOutputInventory();
+		if ((Input != nullptr && !Input->IsEmpty()) || (Output != nullptr && !Output->IsEmpty()))
+		{
+			Binding.bDeferred = true;
+			return false;
+		}
+		Machine->SetRecipe(Wanted);
+		return true;
+	}
 	default:
 		return false;
 	}
@@ -2077,6 +2224,13 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 		case ESlgSensorSource::Players: return TEXT("sensor players") + Threshold(TEXT(""));
 		case ESlgSensorSource::Elevator: return TEXT("sensor elevator") + NeedRef();
 		case ESlgSensorSource::Door: return TEXT("sensor door") + NeedRef();
+		case ESlgSensorSource::Nuclear: return TEXT("sensor nuclear") + NeedRef();
+		case ESlgSensorSource::Recipe:
+			if (Binding.Recipes.Num() == 0 || Binding.Recipes[0].Get() == nullptr)
+			{
+				bOutNamed = false;
+			}
+			return TEXT("sensor recipe ") + RecipeToken(Binding.Recipes.Num() > 0 ? Binding.Recipes[0].Get() : nullptr) + NeedRef();
 		}
 		bOutNamed = false;
 		return TEXT("sensor @unknown");
@@ -2095,6 +2249,19 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 	case ESlgActuatorKind::RailSwitch: return TEXT("actuator railswitch") + NeedRef();
 	case ESlgActuatorKind::ElevatorCall: return TEXT("actuator elevator") + NeedRef();
 	case ESlgActuatorKind::Door: return FString(Binding.bDoorStaysOpen ? TEXT("actuator door open") : TEXT("actuator door")) + NeedRef();
+	case ESlgActuatorKind::Recipe:
+	{
+		TArray<FString> Tokens;
+		for (const TSubclassOf<UFGRecipe>& Recipe : Binding.Recipes)
+		{
+			if (Recipe.Get() == nullptr)
+			{
+				bOutNamed = false;
+			}
+			Tokens.Add(RecipeToken(Recipe.Get()));
+		}
+		return TEXT("actuator recipe ") + FString::Join(Tokens, TEXT(",")) + NeedRef();
+	}
 	}
 	bOutNamed = false;
 	return TEXT("actuator @unknown");
@@ -2319,6 +2486,15 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 				: FString::Printf(TEXT(" <- dimensional depot: %s %s%d items"), *ItemName, Binding.bBelowThreshold ? TEXT("<") : TEXT(">="),
 					Binding.Threshold);
 		}
+		if (Binding.Source == ESlgSensorSource::Recipe)
+		{
+			return FString::Printf(TEXT(" <- %s makes %s (15 yes, 0 no)"), *BuildingLabel(Binding.Target.Get()),
+				*RecipeLabel(Binding.Recipes.Num() > 0 ? Binding.Recipes[0].Get() : nullptr));
+		}
+		if (Binding.Source == ESlgSensorSource::Nuclear)
+		{
+			return FString::Printf(TEXT(" <- warning of %s (0 none, 1 waste full, 2 fuel and waste differ)"), *BuildingLabel(Binding.Target.Get()));
+		}
 		const bool bPercent = Binding.Source == ESlgSensorSource::Battery || Binding.Source == ESlgSensorSource::Load
 			|| Binding.Source == ESlgSensorSource::Flow;
 		const FString Threshold = Binding.Scale > 0
@@ -2358,6 +2534,16 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 	case ESlgActuatorKind::Door:
 		return FString::Printf(TEXT(" -> door %s (locked with 0, %s when > 0)"), *BuildingLabel(Binding.Target.Get()),
 			Binding.bDoorStaysOpen ? TEXT("held open") : TEXT("automatic"));
+	case ESlgActuatorKind::Recipe:
+	{
+		TArray<FString> Names;
+		for (int32 Index = 0; Index < Binding.Recipes.Num(); ++Index)
+		{
+			Names.Add(FString::Printf(TEXT("%d = %s"), Index, *RecipeLabel(Binding.Recipes[Index].Get())));
+		}
+		return FString::Printf(TEXT(" -> recipe of %s (%s; changes once the machine is empty)"), *BuildingLabel(Binding.Target.Get()),
+			*FString::Join(Names, TEXT(", ")));
+	}
 	}
 	return TEXT(" -> ?");
 }
@@ -2973,6 +3159,51 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Link.Target = Building;
 			Link.Source = ESlgSensorSource::Door;
 		}
+		else if (Kind == TEXT("nuclear"))
+		{
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			if (!Building->IsA<AFGBuildableGeneratorNuclear>())
+			{
+				Out.Add(FString::Printf(TEXT("%s is not a nuclear power plant."), *BuildingLabel(Building)));
+				return Out;
+			}
+			Link.Target = Building;
+			Link.Source = ESlgSensorSource::Nuclear;
+		}
+		else if (Kind == TEXT("recipe"))
+		{
+			if (Args.Num() < 3)
+			{
+				Out.Add(TEXT("Usage: /logic sensor recipe <recipe> [machine]  e.g. /logic sensor recipe IronPlate (no spaces in the recipe)"));
+				return Out;
+			}
+			AFGBuildable* Building = FindBuilding(Rest(3), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			AFGBuildableManufacturer* Machine = Cast<AFGBuildableManufacturer>(Building);
+			if (Machine == nullptr)
+			{
+				Out.Add(FString::Printf(TEXT("%s has no recipe to choose (only constructors, assemblers, refineries... do)."), *BuildingLabel(Building)));
+				return Out;
+			}
+			const TSubclassOf<UFGRecipe> Recipe = FindRecipeFor(Machine, Args[2], Error);
+			if (Recipe.Get() == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			Link.Target = Building;
+			Link.Recipes = {Recipe};
+			Link.Source = ESlgSensorSource::Recipe;
+		}
 		else if (Kind == TEXT("depot"))
 		{
 			int32 To = Args.Num();
@@ -3010,6 +3241,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(TEXT("       /logic sensor battery|load [building] [>=N%|<N%] | fuse [building] | flow [pump or valve] [>=N%|<N%] | day | hour [>=H|<H]"));
 			Out.Add(TEXT("       /logic sensor docked|transfer [station or port] | signal [rail signal] | railswitch [switch] | depot <item> [>=N|<N]"));
 			Out.Add(TEXT("       /logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N] | elevator [elevator] | door [door]"));
+			Out.Add(TEXT("       /logic sensor recipe <recipe> [machine] | nuclear [plant]"));
 			Out.Add(TEXT("[building] is a /logic name, @n from /logic near, or nothing for the one you are looking at."));
 			return Out;
 		}
@@ -3222,6 +3454,53 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			Link.Target = Building;
 			Link.ActuatorKind = ESlgActuatorKind::Door;
+		}
+		else if (Kind == TEXT("recipe"))
+		{
+			if (Args.Num() < 3)
+			{
+				Out.Add(TEXT("Usage: /logic actuator recipe <recipe for 0>,<recipe for 1>,... [machine]  e.g. IronPlate,CoatedIronPlate"));
+				return Out;
+			}
+			AFGBuildable* Building = FindBuilding(Rest(3), Player, Error);
+			if (Building == nullptr)
+			{
+				Out.Add(Error);
+				return Out;
+			}
+			AFGBuildableManufacturer* Machine = Cast<AFGBuildableManufacturer>(Building);
+			if (Machine == nullptr)
+			{
+				Out.Add(FString::Printf(TEXT("%s has no recipe to choose (only constructors, assemblers, refineries... do)."), *BuildingLabel(Building)));
+				return Out;
+			}
+			TArray<FString> Names;
+			Args[2].ParseIntoArray(Names, TEXT(","), true);
+			if (Names.Num() == 0 || Names.Num() > 16)
+			{
+				Out.Add(TEXT("Give 1 to 16 recipes separated by commas, one for each signal value from 0."));
+				return Out;
+			}
+			for (const FString& Name : Names)
+			{
+				const TSubclassOf<UFGRecipe> Recipe = FindRecipeFor(Machine, Name, Error);
+				if (Recipe.Get() == nullptr)
+				{
+					Out.Add(Error);
+					return Out;
+				}
+				Link.Recipes.Add(Recipe);
+			}
+			for (const FSlgBinding& Other : Bindings)
+			{
+				if (Other.Role == ESlgBindingRole::Actuator && Other.Target.Get() == Building && Other.ActuatorKind == ESlgActuatorKind::Recipe)
+				{
+					Out.Add(FString::Printf(TEXT("%s already has a recipe output: #%lld. Use one per machine."), *BuildingLabel(Building), Other.ComponentId));
+					return Out;
+				}
+			}
+			Link.Target = Building;
+			Link.ActuatorKind = ESlgActuatorKind::Recipe;
 		}
 		else if (Kind == TEXT("loadmode") || Kind == TEXT("railswitch"))
 		{
