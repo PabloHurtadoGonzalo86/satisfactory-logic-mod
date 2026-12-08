@@ -87,7 +87,7 @@ enum class ESlgSensorSource : uint8
 	Players,
 	/** A personnel elevator: the floor its cabin is at, 0 the lowest, saturated at 15. */
 	Elevator,
-	// The values below were added in 0.9; keep the order.
+	// The values below were added in 0.7; keep the order.
 	/** A door: 15 while it is open or opening, 0 while it is closed or closing. */
 	Door,
 	/** A nuclear power plant's warning: 0 none, 1 waste full, 2 the fuel does not match the waste inside. */
@@ -122,9 +122,9 @@ enum class ESlgActuatorKind : uint8
 	RailSwitch,
 	/** 0.6: a personnel elevator is sent to floor min(signal, floors - 1), 0 the lowest, when the signal changes. */
 	ElevatorCall,
-	/** 0.9: a door that can be locked: locked with 0; with a signal > 0 automatic, or held open (bDoorStaysOpen). */
+	/** 0.7: a door that can be locked: locked with 0; with a signal > 0 automatic, or held open (bDoorStaysOpen). */
 	Door,
-	/** 0.9: a manufacturer is set to Recipes[min(signal, count - 1)] once its input and output inventories are empty. */
+	/** 0.7: a manufacturer is set to Recipes[min(signal, count - 1)] once its input and output inventories are empty. */
 	Recipe,
 	/** 0.7: sends the signal on a named wireless channel (FSlgBinding::Channel), read by the rx inputs. */
 	ChannelTx
@@ -248,11 +248,11 @@ struct FSlgBinding
 	UPROPERTY(SaveGame)
 	int32 Scale = 0;
 
-	/** 0.9, door actuator: with a signal > 0 the door is held open instead of automatic. */
+	/** 0.7, door actuator: with a signal > 0 the door is held open instead of automatic. */
 	UPROPERTY(SaveGame)
 	bool bDoorStaysOpen = false;
 
-	/** 0.9, recipe sensor (one recipe) and actuator (the recipe for signal 0, 1, ...). */
+	/** 0.7, recipe sensor (one recipe) and actuator (the recipe for signal 0, 1, ...). */
 	UPROPERTY(SaveGame)
 	TArray<TSubclassOf<UFGRecipe>> Recipes;
 
@@ -260,7 +260,8 @@ struct FSlgBinding
 	UPROPERTY(SaveGame)
 	FString Channel;
 
-	/** Not saved, tx actuator: the value it sends now (a fresh driver after a load writes every actuator again). */
+	/** 0.7, tx actuator: the value it sends now. Saved: after a load the driver does not write actuators again. */
+	UPROPERTY(SaveGame)
 	uint8 ChannelValue = 0;
 };
 

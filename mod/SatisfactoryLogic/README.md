@@ -495,7 +495,7 @@ Recetas de las máquinas (constructoras, ensambladoras, refinerías...):
 - `actuator recipe <receta0>,<receta1>,... [máquina]`: la máquina pasa a la receta número **señal** (0 la primera;
   una señal mayor que la lista usa la última). **Solo cambia cuando la máquina está vacía** (sin nada en la entrada
   ni en la salida): mientras tanto espera, sin tirar ni mover objetos. Para cambiar a tiempo, corta antes la
-  entrada (por ejemplo con un divisor inteligente) y deja que la salida se vacíe.
+  entrada (por ejemplo con un divisor inteligente) y deja que la salida se vacíe. Una máquina que sigue recibiendo por la cinta no cambia nunca.
 
 La receta se escribe **sin espacios**: el nombre del juego juntando las palabras (`IronPlate`, `CoatedIronPlate`),
 un trozo que solo tenga una receta, o el nombre de la clase (`Recipe_IronPlate`). Solo valen las recetas

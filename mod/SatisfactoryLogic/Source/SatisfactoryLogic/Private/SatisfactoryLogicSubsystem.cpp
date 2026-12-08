@@ -31,7 +31,7 @@
 #include "FGBuildableDoor.h"
 #include "FGRecipe.h"
 #include "FGRecipeManager.h"
-#include "Net/Core/PushModel/PushModel.h"
+#include "Net/NetPushModelHelpers.h"
 #include "FGGamePhaseManager.h"
 #include "FGResourceSinkSubsystem.h"
 #include "GameFramework/GameStateBase.h"
@@ -353,10 +353,10 @@ namespace
 	}
 
 	/**
-	 * 0.9: doors. The game has no public getter or setter for a door's state or configuration, so they are reached
+	 * 0.7: doors. The game has no public getter or setter for a door's state or configuration, so they are reached
 	 * by reflection on the UPROPERTYs (no access transformer, which would rebuild the whole SDK). The write repeats
 	 * what the game does when a player uses a door (seen in the CL 523335 server build): set mDoorConfiguration,
-	 * mark it dirty for push-model replication, call OnRep_DoorConfiguration (which opens or closes the door on the
+	 * mark it dirty for push-model replication (UNetPushModelHelpers), call OnRep_DoorConfiguration (which opens or closes the door on the
 	 * server) and FlushNetDormancy.
 	 */
 	FProperty* DoorProperty(const TCHAR* Name)
@@ -399,13 +399,14 @@ namespace
 			return true;
 		}
 		*Value = static_cast<uint8>(Wanted);
-		MARK_PROPERTY_DIRTY(Door, Configuration);
+		// The engine helper finds the rep index by name, so the macro's argument form does not matter here.
+		UNetPushModelHelpers::MarkPropertyDirty(Door, Configuration->GetFName());
 		Door->ProcessEvent(OnRep, nullptr);
 		Door->FlushNetDormancy();
 		return true;
 	}
 
-	/** 0.9: a nuclear plant's warning (EGeneratorNuclearWarning), by reflection: its getter is protected. */
+	/** 0.7: a nuclear plant's warning (EGeneratorNuclearWarning), by reflection: its getter is protected. */
 	bool ReadNuclearWarning(const AFGBuildableGeneratorNuclear* Plant, uint8& OutValue)
 	{
 		static FProperty* const Warning = []() -> FProperty*
@@ -421,7 +422,7 @@ namespace
 		return true;
 	}
 
-	/** 0.9: the class name of a recipe without "_C" ("Recipe_IronPlate"), as export writes it. */
+	/** 0.7: the class name of a recipe without "_C" ("Recipe_IronPlate"), as export writes it. */
 	FString RecipeToken(const UClass* Recipe)
 	{
 		if (Recipe == nullptr)
@@ -610,7 +611,7 @@ namespace
 	}
 
 	/**
-	 * 0.9: a recipe this machine can use now (unlocked), by its in-game name with or without spaces ("Iron Plate",
+	 * 0.7: a recipe this machine can use now (unlocked), by its in-game name with or without spaces ("Iron Plate",
 	 * "CoatedIronPlate", a unique part of it) or its class name ("Recipe_IronPlate"). Null with the reason in OutError.
 	 */
 	TSubclassOf<UFGRecipe> FindRecipeFor(AFGBuildableManufacturer* Machine, const FString& Query, FString& OutError)
@@ -1963,7 +1964,7 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 	}
 	case ESlgActuatorKind::Door:
 	{
-		// 0.9: 0 locks the door; > 0 lets people through (automatic) or holds it open.
+		// 0.7: 0 locks the door; > 0 lets people through (automatic) or holds it open.
 		AFGBuildableDoor* Door = Cast<AFGBuildableDoor>(Building);
 		if (Door == nullptr)
 		{
