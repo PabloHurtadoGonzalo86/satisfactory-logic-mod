@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Module/GameInstanceModule.h"
 #include "Module/GameWorldModule.h"
 #include "SatisfactoryLogicModules.generated.h"
 
@@ -13,4 +14,13 @@ class SATISFACTORYLOGIC_API USatisfactoryLogicWorldModule : public UGameWorldMod
 	GENERATED_BODY()
 public:
 	USatisfactoryLogicWorldModule();
+};
+
+/** 0.8: the native root game instance module. It registers the remote call object that carries the logic panel. */
+UCLASS()
+class SATISFACTORYLOGIC_API USatisfactoryLogicGameInstanceModule : public UGameInstanceModule
+{
+	GENERATED_BODY()
+public:
+	USatisfactoryLogicGameInstanceModule();
 };

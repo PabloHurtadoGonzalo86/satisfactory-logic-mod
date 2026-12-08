@@ -6,7 +6,7 @@ DEFINE_LOG_CATEGORY(LogSatisfactoryLogic);
 
 void FSatisfactoryLogicModule::StartupModule()
 {
-	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=StartupModule version=0.7.0 dedicated_server=%d"),
+	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=StartupModule version=0.8.0 dedicated_server=%d"),
 		IsRunningDedicatedServer() ? 1 : 0);
 }
 

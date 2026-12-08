@@ -2,6 +2,7 @@
 
 #include "SatisfactoryLogic.h"
 #include "SatisfactoryLogicTickHandler.h"
+#include "SatisfactoryLogicRemoteCallObject.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableCircuitSwitch.h"
 #include "Buildables/FGBuildablePipelinePump.h"
@@ -1180,7 +1181,8 @@ namespace
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 0.7.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("Satisfactory Logic 0.8.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("/logic ui  -> the logic panel on screen (buttons, live values, a command box) | values  -> every part's value now"),
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
 			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),
@@ -2621,6 +2623,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 	// 0.6: who may change what (/logic permissions). Looking is always allowed.
 	const bool bLookOnly = Verb == TEXT("status") || Verb == TEXT("switches") || Verb == TEXT("buildings")
 		|| Verb == TEXT("near") || Verb == TEXT("look") || Verb == TEXT("list") || Verb == TEXT("templates")
+		|| Verb == TEXT("values") || Verb == TEXT("ui") || Verb == TEXT("panel")
 		|| ((Verb == TEXT("permissions") || Verb == TEXT("preset")) && Args.Num() < 2);
 	if (!bLookOnly && !IsAdmin(Player))
 	{
@@ -3829,6 +3832,68 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Mutable->LastReading = -1;
 		}
 		Out.Add(FString::Printf(TEXT("#%d reads as %s."), Id, *Verb));
+		return Out;
+	}
+
+	// 0.8: the logic panel (SatisfactoryLogicPanel.cpp) opens on the player's own screen through their remote call object.
+	if (Verb == TEXT("ui") || Verb == TEXT("panel"))
+	{
+		USatisfactoryLogicRemoteCallObject* Remote = Player != nullptr
+			? Player->GetRemoteCallObjectOfClass<USatisfactoryLogicRemoteCallObject>() : nullptr;
+		if (Remote == nullptr)
+		{
+			Out.Add(TEXT("The logic panel needs a player with the mod installed (the server console has no screen)."));
+			return Out;
+		}
+		Remote->Client_OpenPanel();
+		Out.Add(TEXT("Logic panel opened. Esc or Close shuts it."));
+		return Out;
+	}
+
+	// 0.8: every part's value at this moment: what each sensor reads and what each output part sends.
+	if (Verb == TEXT("values"))
+	{
+		int32 Lines = 0;
+		bool bCut = false;
+		for (const FSlgBinding& Binding : Bindings)
+		{
+			if (Binding.Role != ESlgBindingRole::Sensor)
+			{
+				continue;
+			}
+			if (++Lines > MaxListedLines)
+			{
+				bCut = true;
+				break;
+			}
+			uint8 Reading = 0;
+			const bool bRead = ReadSensor(Binding, Reading);
+			Out.Add(bRead
+				? FString::Printf(TEXT("#%lld in %u%s"), Binding.ComponentId, static_cast<uint32>(Reading), *DescribeBinding(Binding))
+				: FString::Printf(TEXT("#%lld in ?%s (nothing to read)"), Binding.ComponentId, *DescribeBinding(Binding)));
+		}
+		const std::span<const slg::ComponentId> ActuatorIds = Sim.actuatorIds();
+		const std::span<const slg::Signal> Commands = Sim.commands();
+		for (size_t Index = 0; !bCut && Index < ActuatorIds.size() && Index < Commands.size(); ++Index)
+		{
+			if (++Lines > MaxListedLines)
+			{
+				bCut = true;
+				break;
+			}
+			const int64 Id = static_cast<int64>(ActuatorIds[Index]);
+			const FSlgBinding* Binding = FindBinding(Id);
+			Out.Add(FString::Printf(TEXT("#%lld out %u%s"), Id, static_cast<uint32>(Commands[Index]),
+				Binding != nullptr ? *DescribeBinding(*Binding) : TEXT(" (not connected)")));
+		}
+		if (bCut)
+		{
+			Out.Add(TEXT("... (values cut)"));
+		}
+		if (Out.Num() == 0)
+		{
+			Out.Add(TEXT("No sensors or outputs yet. /logic help"));
+		}
 		return Out;
 	}
 
