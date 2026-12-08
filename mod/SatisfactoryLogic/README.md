@@ -1,10 +1,15 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.7.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.8.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
 añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**0.8 (8-dic-2026): sin compilar todavía; no instalada; sin probar en el juego.** Lleva todo lo de la 0.7 y añade
+un panel en pantalla (ver [Panel en pantalla](#panel-en-pantalla-08-sin-probar-en-el-juego)): `/logic ui` abre una
+ventana con botones, los valores de cada pieza en vivo y una caja para escribir órdenes sin el chat; `/logic values`
+da esos valores por chat.
 
 **0.7 (8-dic-2026): sin compilar todavía; no instalada; sin probar en el juego.** Lleva todo lo de la 0.6 y añade
 (ver [Puertas, recetas y aviso nuclear](#puertas-recetas-y-aviso-nuclear-07-sin-probar-en-el-juego)): puertas
@@ -533,6 +538,30 @@ clientes, y los valores del aviso nuclear.
 no se ve cómo llega el color a los clientes) y los totales del grupo de circuitos (no son propiedades de Unreal; el
 `sensor load` ya da el consumo de un circuito).
 
+## Panel en pantalla (0.8, sin probar en el juego)
+
+`/logic ui` abre el **panel de lógica** en la pantalla del jugador que lo escribe (en el servidor dedicado no hay
+pantalla: el panel se dibuja en el PC de cada jugador):
+
+- **Botones** `List`, `Status`, `Near`, `Look`, `Templates` y `Help`: lo mismo que esas órdenes por chat.
+- **Valores en vivo**: cada segundo, lo que lee cada entrada (`#3 in 15 ...`) y lo que manda cada salida
+  (`#7 out 0 ...`).
+- **Salida**: la respuesta de la última orden.
+- **Caja de órdenes**: cualquier orden de `/logic` sin escribir `/logic` (`add and 2`, `connect #1 #3.0`, ...);
+  Enter la ejecuta. `Esc` o `Close` cierran el panel y devuelven el teclado y el ratón al juego.
+
+`/logic values` da los mismos valores en vivo por chat (60 líneas como mucho).
+
+Por dentro: el panel es Slate en C++ (sin assets) y habla con el servidor con un *remote call object* (RCO) de SML,
+como pide la documentación de SML para mods multijugador: el cliente manda la línea de la orden al servidor, el
+servidor la ejecuta con los mismos permisos que el chat (`/logic permissions`) y devuelve las líneas. El servidor
+acepta como mucho 8 órdenes por segundo y jugador y órdenes de hasta 1024 caracteres.
+
+Sin comprobar en el juego: que el panel se abra en un cliente conectado al servidor dedicado, que el ratón y el
+teclado vuelvan bien al juego al cerrarlo, y el aspecto con distintas resoluciones.
+
+**Volver a una versión anterior.** El panel no guarda nada en la partida: una 0.7 carga igual.
+
 ## Lo que hace por dentro
 
 - `ASatisfactoryLogicSubsystem` (subsistema de SML, solo en el servidor) crea `slg::Simulator` y
@@ -564,5 +593,5 @@ windows-and-linux` (cliente y servidor) o `linux-server` (solo servidor, más r�
 ## Lo que no hace todavía
 
 - Edificios propios de puertas y cables (necesitan modelos, iconos, recetas y el editor de Unreal).
-- Interfaz gráfica: todo es por chat.
+- Editor gráfico de conexiones: el panel de la 0.8 manda órdenes de texto y enseña valores, pero no dibuja el circuito.
 - Servidor dedicado de Windows (`WindowsServer`): solo se empaquetan el cliente de Windows y el servidor Linux.
