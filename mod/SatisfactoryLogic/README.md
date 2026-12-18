@@ -1,10 +1,14 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.8.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.9.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
 añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**0.9 (18-dic-2026): sin compilar todavía; no instalada; sin probar en el juego.** Lleva todo lo de la 0.8 y añade el
+primer edificio propio, el **Terminal lógico** (ver [Terminal lógico](#terminal-lógico-09-sin-probar-en-el-juego)):
+un bloque con la malla del interruptor inteligente del juego; al pulsar «usar» sobre él se abre el panel de la 0.8.
 
 **0.8 (8-dic-2026): sin compilar todavía; no instalada; sin probar en el juego.** Lleva todo lo de la 0.7 y añade
 un panel en pantalla (ver [Panel en pantalla](#panel-en-pantalla-08-sin-probar-en-el-juego)): `/logic ui` abre una
@@ -561,6 +565,21 @@ Sin comprobar en el juego: que el panel se abra en un cliente conectado al servi
 teclado vuelvan bien al juego al cerrarlo, y el aspecto con distintas resoluciones.
 
 **Volver a una versión anterior.** El panel no guarda nada en la partida: una 0.7 carga igual.
+
+## Terminal lógico (0.9, sin probar en el juego)
+
+Primer edificio propio del mod, escrito solo en C++ (sin Blueprints ni editor). Todo lo que lo forma es nativo: el
+edificio, su descriptor, su receta y su pestaña del menú de construcción («Logic»). La malla es la del interruptor
+inteligente del juego (`SM_SmartPowerSwitch_01`), que se busca por su ruta al arrancar: el mod no copia ningún recurso del juego.
+
+- **Cómo se desbloquea:** el hito de Tier 0 «Satisfactory Logic: Terminal» (10 de mena de hierro) da la receta, que
+  cuesta 5 de mena de hierro.
+- **Qué hace:** mira el Terminal y pulsa «usar»: se abre el panel de `/logic ui` (en el PC del jugador que lo usa).
+- **Qué no hace todavía:** no es una puerta lógica ni un cable; es solo la entrada al panel. Las puertas con malla
+  propia (el resto de la 0.9) vendrán después de comprobar este en el juego.
+- **Lo que hay que mirar en el juego:** que aparezca la pestaña «Logic», que el holograma se coloque, que se pueda
+  construir y desmontar, que sobreviva a guardar y cargar, y que «usar» abra el panel. Sin icono propio (el menú
+  lo muestra vacío) y sin el aviso de desbloqueo en la pantalla del hito (limitación conocida de los desbloqueos nativos).
 
 ## Lo que hace por dentro
 

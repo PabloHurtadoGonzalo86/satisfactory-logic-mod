@@ -25,7 +25,13 @@ def load_index(root):
     return lists[-1].name, paths, classes
 
 
+# 0.9: classes the mod itself defines in C++ have no asset, so they are not in the game's object list.
+NATIVE_PREFIX = "/Script/SatisfactoryLogic."
+
+
 def known(ref, paths, classes):
+    if ref.startswith(NATIVE_PREFIX):
+        return len(ref) > len(NATIVE_PREFIX)
     if ref.startswith("/"):
         return ref in paths
     return ref in classes or ref + "_C" in classes
