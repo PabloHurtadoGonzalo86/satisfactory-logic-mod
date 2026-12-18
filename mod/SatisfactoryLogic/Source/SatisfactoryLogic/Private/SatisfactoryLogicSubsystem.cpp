@@ -1181,7 +1181,7 @@ namespace
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 0.9.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("Satisfactory Logic 0.9.1 - signals are 0..15, one logic step every 0.1 s."),
 			TEXT("/logic ui  -> the logic panel on screen (buttons, live values, a command box) | values  -> every part's value now"),
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),

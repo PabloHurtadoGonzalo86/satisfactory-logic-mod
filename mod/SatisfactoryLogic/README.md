@@ -1,4 +1,4 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.9.0)
+# SatisfactoryLogic (plugin de Unreal, versión 0.9.1)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
@@ -6,7 +6,10 @@ añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energ�
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
 
-**0.9 (18-dic-2026): sin compilar todavía; no instalada; sin probar en el juego.** Lleva todo lo de la 0.8 y añade el
+**0.9.1 (18-dic-2026): sin compilar todavía; no instalada; sin probar en el juego.** Añade a la 0.9 ocho **puertas
+lógicas como edificios** (ver [Puertas como edificios](#puertas-como-edificios-091-sin-probar-en-el-juego)).
+
+**0.9 (18-dic-2026): compilada e instalada en el servidor; sin probar en el juego; sin probar en el juego.** Lleva todo lo de la 0.8 y añade el
 primer edificio propio, el **Terminal lógico** (ver [Terminal lógico](#terminal-lógico-09-sin-probar-en-el-juego)):
 un bloque con la malla del interruptor inteligente del juego; al pulsar «usar» sobre él se abre el panel de la 0.8.
 
@@ -580,6 +583,20 @@ inteligente del juego (`SM_SmartPowerSwitch_01`), que se busca por su ruta al ar
 - **Lo que hay que mirar en el juego:** que aparezca la pestaña «Logic», que el holograma se coloque, que se pueda
   construir y desmontar, que sobreviva a guardar y cargar, y que «usar» abra el panel. Sin icono propio (el menú
   lo muestra vacío) y sin el aviso de desbloqueo en la pantalla del hito (limitación conocida de los desbloqueos nativos).
+
+## Puertas como edificios (0.9.1, sin probar en el juego)
+
+Ocho edificios nuevos en la pestaña «Logic»: **AND, OR, NOT, XOR, NAND, NOR** (con la malla del interruptor del juego) y
+**Latch** y **Toggle** (con la del panel de luces). Se desbloquean con el hito de Tier 0 «Satisfactory Logic: Gates»
+(10 de mena de hierro); cada uno cuesta 2 de mena de hierro.
+
+- **Colocar** uno crea la pieza en el núcleo, igual que `/logic add and 2`. Su número sale al mirarlo («AND Gate #12»).
+- **Desmontar** uno quita la pieza y todas sus conexiones. El número se guarda con el edificio.
+- **Cablear:** de momento por orden o por el panel: `/logic connect #12 #15`. Cables físicos entre edificios, no todavía.
+- **«Usar»** sobre una puerta abre el panel, como el Terminal.
+- Las piezas colocadas así pertenecen al «servidor» (la consola): con `/logic permissions owners` solo un administrador
+  puede tocarlas por chat; desmontar el edificio funciona siempre.
+- Limitaciones: puertas de 2 entradas fijas; sin icono; el aviso de desbloqueo del hito no sale (limitación de lo nativo).
 
 ## Lo que hace por dentro
 
