@@ -53,6 +53,10 @@ bien. Base: [investigación de publicación](research/publishing-and-policy.md) 
 > saved with the world; they can be exported as templates and imported in other worlds of the same server, and a
 > server admin can limit who may change them.
 >
+> `/logic ui` opens an on-screen panel (Slate, no assets) with buttons, the live value of every input and output
+> refreshed each second, and a box to type commands without the chat; it talks to the server through a Remote Call
+> Object and obeys the same permissions as the chat command.
+>
 > Example: keep 8 coal generators fed and send the extra coal elsewhere only when all of them hold 80 or more, and
 > back as soon as one drops below 60.
 >
