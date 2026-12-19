@@ -64,6 +64,8 @@ markdown_extensions:
 nav:
   - Inicio: index.md
   - Estado del proyecto: estado.md
+  - Hoja de ruta: roadmap.md
+  - Publicar en ficsit.app: publicar-ficsit-app.md
   - Teoría:
       - Guía de lectura: theory/README.md
       - 1. Numeración binaria y hexadecimal: theory/01-numeracion-binaria-hex.md
