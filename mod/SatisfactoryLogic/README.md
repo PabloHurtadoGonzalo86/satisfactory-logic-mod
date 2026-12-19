@@ -1,12 +1,14 @@
-# SatisfactoryLogic (plugin de Unreal, versión 0.9.1)
+# SatisfactoryLogic (plugin de Unreal, versión 1.0.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
-(el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. No
-añade edificios ni modelos 3D nuevos: las entradas leen interruptores de energía, máquinas, generadores, contenedores
+(el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. Desde la 0.9
+aporta además un Terminal y ocho puertas como edificios, con mallas del propio juego (sin modelos 3D nuevos): las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
 
-**0.9.1 (18-dic-2026): sin compilar todavía; no instalada; sin probar en el juego.** Añade a la 0.9 ocho **puertas
+**1.0.0 (19-dic-2026): versión de publicación en ficsit.app** (`Version` 1, `SemVersion` 1.0.0, ya no beta). Mismo código que la 0.9.1 (compilada e instalada en el servidor el 19-dic-2026), solo cambian los números de versión; el Terminal y las puertas siguen **sin probar en el juego**.
+
+**0.9.1 (19-dic-2026): compilada e instalada en el servidor; sin probar en el juego.** Añade a la 0.9 ocho **puertas
 lógicas como edificios** (ver [Puertas como edificios](#puertas-como-edificios-091-sin-probar-en-el-juego)).
 
 **0.9 (18-dic-2026): compilada e instalada en el servidor; sin probar en el juego; sin probar en el juego.** Lleva todo lo de la 0.8 y añade el

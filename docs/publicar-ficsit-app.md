@@ -38,7 +38,8 @@ bien. Base: [investigación de publicación](research/publishing-and-policy.md) 
 **Description**
 
 > Satisfactory Logic adds server-side digital logic with signals 0–15, stepped every 0.1 s by the factory tick.
-> There are no new buildings: inputs read vanilla buildings (power switch levers and power, how full a machine,
+> Circuits are driven with the /logic chat command; a Logic Terminal and eight gate buildings (AND, OR, NOT, XOR,
+> NAND, NOR, Latch, Toggle) reuse vanilla models and open the panel. Inputs read vanilla buildings (power switch levers and power, how full a machine,
 > generator, container or fluid buffer is, whether a machine is producing, the battery charge, load and fuse of a
 > power circuit, the flow through a pump or valve, day and hour, docked and transferring trains, trucks and drones,
 > rail signals and switches, items in the dimensional depot, AWESOME Sink progress and coupons, the game phase,
@@ -60,7 +61,7 @@ bien. Base: [investigación de publicación](research/publishing-and-policy.md) 
 > Example: keep 8 coal generators fed and send the extra coal elsewhere only when all of them hold 80 or more, and
 > back as soon as one drops below 60.
 >
-> Unlocks: six Tier 0 HUB milestones (10 Iron Ore each) make the power switch, smart and programmable splitters,
+> Unlocks: eight Tier 0 HUB milestones (10 Iron Ore each) make the Logic Terminal and the gate buildings (2–5 Iron Ore) and the power switch, smart and programmable splitters,
 > lights, fluid buffers, power storage, the priority power switch, valves, pipeline pumps, three signs, railways,
 > train stations, platforms, signals, the electric locomotive, freight cars, truck stations, trucks, drone ports,
 > drones, the dimensional depot uploader, the AWESOME Sink and Shop, personnel elevators, door walls and the
