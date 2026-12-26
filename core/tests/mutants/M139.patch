@@ -1,0 +1,13 @@
+# kills: T15
+# M139: resync(id) no ve un actuador creado a espaldas del driver
+--- a/core/src/host/frame_driver.cpp
++++ b/core/src/host/frame_driver.cpp
+@@ -130,7 +130,7 @@
+ }
+ 
+ void FrameDriver::resync(ComponentId actuator) {
+-  syncIfStale();
++
+   const auto it = std::lower_bound(actuators_.begin(), actuators_.end(), actuator,
+                                    [](const ActuatorState& a, ComponentId key) { return a.id < key; });
+   if (it != actuators_.end() && it->id == actuator) it->confirmed = kUnconfirmed;

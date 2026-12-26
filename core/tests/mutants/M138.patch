@@ -1,0 +1,13 @@
+# kills: T15
+# M138: resync(id) de un id que no es un actuador olvida el siguiente
+--- a/core/src/host/frame_driver.cpp
++++ b/core/src/host/frame_driver.cpp
+@@ -133,7 +133,7 @@
+   syncIfStale();
+   const auto it = std::lower_bound(actuators_.begin(), actuators_.end(), actuator,
+                                    [](const ActuatorState& a, ComponentId key) { return a.id < key; });
+-  if (it != actuators_.end() && it->id == actuator) it->confirmed = kUnconfirmed;
++  if (it != actuators_.end()) it->confirmed = kUnconfirmed;
+ }
+ 
+ void FrameDriver::offer(ComponentId sensor, Signal reading) {

@@ -187,6 +187,25 @@ void runScenarioGolden(Ctx& ctx, const GoldenFile& g) {
     ctx.note("no .ltrace next to this scenario: checked the Simulator against the reference only");
   }
 
+  // outputOf() against the states of the trace, on every tick and after the edits of that tick.
+  auto probed = simF->make(Limits{}, 0);
+  if (probed->apply(opsForModel(sc.net)) != Status::Ok) {
+    SLG_FAIL(ctx, "outputOf: the net does not load");
+    return;
+  }
+  ScenarioCursor cursor(sc);
+  for (std::size_t i = 0; i < simRows.size(); ++i) {
+    Status applied = Status::Ok;
+    const std::vector<Signal> samples = cursor.begin(*probed, u32(i), &applied);
+    for (const BlobComp& c : simRows[i].st) {
+      SLG_CHECK_MSG(ctx, probed->outputOf(c.id) == outputFromState(c), cat("row ", i, ": outputOf(", c.id, ") is not what its state in the trace gives"));
+    }
+    for (const auto& [id, command] : simRows[i].cmd) {
+      SLG_CHECK_MSG(ctx, probed->outputOf(id) == command, cat("row ", i, ": outputOf(", id, ") is not the command of the trace"));
+    }
+    if (i + 1 < simRows.size()) probed->step(samples);
+  }
+
   std::string blob;
   if (readFile(g.base + ".slgc", blob)) {
     const std::vector<std::uint8_t> want(blob.begin(), blob.end());

@@ -1,0 +1,13 @@
+# kills: T15
+# M144: los circuitos separados se dibujan unos encima de otros
+--- a/core/src/layout.cpp
++++ b/core/src/layout.cpp
+@@ -149,7 +149,7 @@
+   std::size_t begin = 0;
+   while (begin < count) {
+     const std::size_t head = order[begin];
+-    if (begin == 0 || band[order[begin - 1]] != band[head]) bandTop = nextTop;
++    if (begin == 0 || band[order[begin - 1]] != band[head]) bandTop = 0;
+     std::size_t end = begin;
+     while (end < count && band[order[end]] == band[head] && cells[order[end]].column == cells[head].column) ++end;
+     std::stable_sort(order.begin() + static_cast<std::ptrdiff_t>(begin), order.begin() + static_cast<std::ptrdiff_t>(end),

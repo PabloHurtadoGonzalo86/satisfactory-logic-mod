@@ -20,6 +20,7 @@ unsigned restSeedOf(const Spec&) { return 0; }
 std::vector<FactoryCase> factoryCases() { return {}; }
 Status analyze(const Model&, const Limits&, FeedbackReport&) { return Status::BadSpec; }
 Status settlingBounds(const Model&, const Limits&, std::vector<std::optional<std::uint32_t>>&) { return Status::BadSpec; }
+std::vector<LayoutCell> layoutCircuit(const std::vector<ComponentId>&, const std::vector<LayoutEdge>&) { return {}; }
 std::unique_ptr<Pacer> makePacer(std::uint32_t, std::uint32_t) { return nullptr; }
 std::unique_ptr<Pacer> makePacerForHost(std::uint32_t, std::uint32_t) { return nullptr; }
 std::uint32_t effectiveStepMicros(std::uint32_t) { return 0; }

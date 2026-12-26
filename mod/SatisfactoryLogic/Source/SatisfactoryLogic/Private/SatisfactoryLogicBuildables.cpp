@@ -1,12 +1,16 @@
-#include "SatisfactoryLogicBuildables.h"
+﻿#include "SatisfactoryLogicBuildables.h"
 
-#include "SatisfactoryLogicPanel.h"
-#include "SatisfactoryLogicRemoteCallObject.h"
+#include "SatisfactoryLogicCable.h"
+#include "SatisfactoryLogicPieceHologram.h"
+#include "SatisfactoryLogicPieceParts.h"
 #include "SatisfactoryLogicSubsystem.h"
+#include "SatisfactoryLogicText.h"
+#include "SatisfactoryLogicWindow.h"
 #include "Net/UnrealNetwork.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "FactoryGame.h"
 #include "FGCharacterPlayer.h"
 #include "FGPlayerController.h"
 #include "FGUseableInterface.h"
@@ -16,65 +20,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/SoftObjectPath.h"
 
-namespace
-{
-	// Paths of vanilla assets, read from the game's own container index (FactoryGame-LinuxServer.utoc, CL 523335).
-	// The mod never copies them: it only asks the game for them by name.
-	const TCHAR* const VanillaMeshPath =
-		TEXT("/Game/FactoryGame/Buildable/Factory/SmartPowerSwitch/Mesh/SM_SmartPowerSwitch_01.SM_SmartPowerSwitch_01");
-	const TCHAR* const VanillaIronOrePath =
-		TEXT("/Game/FactoryGame/Resource/RawResources/OreIron/Desc_OreIron.Desc_OreIron_C");
-	const TCHAR* const VanillaBuildGunPath =
-		TEXT("/Game/FactoryGame/Equipment/BuildGun/BP_BuildGun.BP_BuildGun_C");
-
-	// 0.9.1: the light control panel, for the gates that remember.
-	const TCHAR* const VanillaPanelMeshPath =
-		TEXT("/Game/FactoryGame/Buildable/Factory/LightsControlPanel/Mesh/SM_LightControlPanel_01.SM_LightControlPanel_01");
-
-	/** A mesh is looked up once per path: the engine runs the constructor for every placed building, not only the first. */
-	UStaticMesh* GetVanillaMesh(const TCHAR* Path)
-	{
-		static TMap<FString, TStrongObjectPtr<UStaticMesh>> Cache;
-		TStrongObjectPtr<UStaticMesh>& Slot = Cache.FindOrAdd(Path);
-		if (!Slot.IsValid())
-		{
-			Slot.Reset(LoadObject<UStaticMesh>(nullptr, Path));
-		}
-		return Slot.Get();
-	}
-
-	/** Opens the logic panel on the screen of the player who pressed use (their own machine only). */
-	void OpenPanelFor(AActor* Context, AFGCharacterPlayer* byCharacter)
-	{
-		// The game calls OnUse on the server and on the client; the panel is a screen, so only the player's own machine acts.
-		if (byCharacter == nullptr || !byCharacter->IsLocallyControlled() || IsRunningDedicatedServer())
-		{
-			return;
-		}
-		AFGPlayerController* Controller = Cast<AFGPlayerController>(byCharacter->GetController());
-		USatisfactoryLogicRemoteCallObject* Remote = Controller != nullptr
-			? Controller->GetRemoteCallObjectOfClass<USatisfactoryLogicRemoteCallObject>() : nullptr;
-		UWorld* World = Context != nullptr ? Context->GetWorld() : nullptr;
-		if (Remote == nullptr || World == nullptr)
-		{
-			return;
-		}
-		// One tick later, as Client_OpenPanel does: the use key press must be over before the panel takes the input mode.
-		World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Remote, [Remote]()
-		{
-			SatisfactoryLogicPanel::Open(Remote);
-		}));
-	}
-
-	/** Ingredients of every gate: two pieces of Iron Ore. */
-	void AddGateIngredients(TArray<FItemAmount>& Ingredients)
-	{
-		if (UClass* IronOre = LoadClass<UFGItemDescriptor>(nullptr, VanillaIronOrePath))
-		{
-			Ingredients.Add(FItemAmount(IronOre, 2));
-		}
-	}
-}
+using namespace SlgPieceParts;
 
 USatisfactoryLogicBuildCategory::USatisfactoryLogicBuildCategory()
 {
@@ -100,8 +46,8 @@ ASatisfactoryLogicTerminal::ASatisfactoryLogicTerminal()
 
 	// A build gun without a hologram class crashes on selection, so the stock factory hologram is set here.
 	mHologramClass = AFGFactoryHologram::StaticClass();
-	mDisplayName = FText::FromString(TEXT("Logic Terminal"));
-	mDescription = FText::FromString(TEXT("Press the use key on it to open the logic panel: build, wire and watch logic circuits with no chat."));
+	mDisplayName = FText::FromString(TEXT("Terminal lógico / Logic Terminal"));
+	mDescription = FText::FromString(TEXT("Press the use key: every part of the circuit with its live state. | Pulsa la tecla de usar: todas las piezas del circuito y su estado."));
 }
 
 void ASatisfactoryLogicTerminal::UpdateUseState_Implementation(AFGCharacterPlayer* byCharacter, const FVector& atLocation,
@@ -117,12 +63,16 @@ bool ASatisfactoryLogicTerminal::IsUseable_Implementation() const
 
 FText ASatisfactoryLogicTerminal::GetLookAtDecription_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state) const
 {
-	return FText::FromString(TEXT("Open the logic panel"));
+	return SlgText::Get(ESlgText::LookTerminal);
 }
 
 void ASatisfactoryLogicTerminal::OnUse_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state)
 {
-	OpenPanelFor(this, byCharacter);
+	// The game calls OnUse on the server and on the client; a window belongs to the player's own machine only.
+	if (AFGPlayerController* Controller = LocalControllerOf(byCharacter))
+	{
+		SatisfactoryLogicUi::OpenTerminal(Controller);
+	}
 }
 
 USatisfactoryLogicDescTerminal::USatisfactoryLogicDescTerminal()
@@ -153,78 +103,225 @@ ASatisfactoryLogicGate::ASatisfactoryLogicGate()
 	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
 	RootComponent = Mesh;
 	Mesh->SetMobility(EComponentMobility::Static);
-	mHologramClass = AFGFactoryHologram::StaticClass();
+	// A build gun without a hologram class crashes on selection, so it is always set here.
+	mHologramClass = ASatisfactoryLogicPieceHologram::StaticClass();
+	// Vanilla buildings sleep on the network until something wakes them; a piece changes on its own at any time.
+	NetDormancy = ENetDormancy::DORM_Awake;
+	mToggleDormancyOnInteraction = false;
 }
 
-void ASatisfactoryLogicGate::ConfigureGate(const TCHAR* Title, const TCHAR* Description, const TCHAR* InAddLine, const TCHAR* MeshPath)
+void ASatisfactoryLogicGate::ConfigureGate(const TCHAR* Title, const TCHAR* Description, ESlgPieceKind InKind, const TCHAR* MeshPath)
 {
-	AddLine = InAddLine;
+	Kind = InKind;
 	mDisplayName = FText::FromString(Title);
 	mDescription = FText::FromString(Description);
 	if (UStaticMesh* GateMesh = GetVanillaMesh(MeshPath))
 	{
 		Mesh->SetStaticMesh(GateMesh);
 	}
+
+	// Movable although the body is static: their visibility changes, and a hologram copies them.
+	int32 Index = 0;
+	for (const FSlgPortDef& Port : PortsOf(Kind))
+	{
+		UStaticMeshComponent* Marker = CreateDefaultSubobject<UStaticMeshComponent>(
+			FName(*FString::Printf(TEXT("PortMarker%d"), Index)));
+		Marker->SetupAttachment(Mesh);
+		Marker->SetMobility(EComponentMobility::Movable);
+		Marker->SetStaticMesh(GetVanillaMesh(Port.bOutput ? SphereMeshPath : CubeMeshPath));
+		Marker->SetRelativeLocation(Port.LocalPos);
+		Marker->SetRelativeScale3D(FVector(PortMarkerScale));
+		Marker->SetCollisionProfileName(CollisionProfileBuildingMesh);
+		PortMarkers.Add(Marker);
+		++Index;
+	}
+
+	Lamp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Lamp"));
+	Lamp->SetupAttachment(Mesh);
+	Lamp->SetMobility(EComponentMobility::Movable);
+	Lamp->SetStaticMesh(GetVanillaMesh(SphereMeshPath));
+	Lamp->SetRelativeLocation(LampLocation);
+	Lamp->SetRelativeScale3D(FVector(LampScale));
+	Lamp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Lamp->SetVisibility(false);
 }
 
 void ASatisfactoryLogicGate::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ASatisfactoryLogicGate, PartId);
+	DOREPLIFETIME(ASatisfactoryLogicGate, View);
+	DOREPLIFETIME(ASatisfactoryLogicGate, SuggestedTarget);
 }
 
 void ASatisfactoryLogicGate::BeginPlay()
 {
 	Super::BeginPlay();
-	// A saved gate already has its part (the core restores it); only a newly placed one makes a part.
-	if (HasAuthority() && PartId == 0 && !AddLine.IsEmpty())
+	if (HasAuthority())
 	{
-		CreatePart();
+		SetNetDormancy(DORM_Awake);
+		RegisterWithSubsystem();
 	}
+	RefreshLamp();
 }
 
-void ASatisfactoryLogicGate::CreatePart()
+void ASatisfactoryLogicGate::RegisterWithSubsystem()
 {
-	ASatisfactoryLogicSubsystem* Subsystem = ASatisfactoryLogicSubsystem::Get(GetWorld());
-	if (Subsystem != nullptr)
+	if (ASatisfactoryLogicSubsystem* Subsystem = ASatisfactoryLogicSubsystem::Get(GetWorld()))
 	{
-		TArray<FString> Args;
-		Args.Add(TEXT("add"));
-		TArray<FString> Words;
-		AddLine.ParseIntoArrayWS(Words);
-		Args.Append(Words);
-		// The server console path of ExecuteCommand: no player, so the part belongs to "(server)".
-		for (const FString& Line : Subsystem->ExecuteCommand(Args, nullptr))
+		Subsystem->RegisterPiece(this);
+		return;
+	}
+	// Right after a world starts the subsystem may not be there yet.
+	GetWorldTimerManager().SetTimer(RetryTimer, this, &ASatisfactoryLogicGate::RegisterWithSubsystem, 1.0f, false);
+}
+
+void ASatisfactoryLogicGate::EndPlay(const EEndPlayReason::Type endPlayReason)
+{
+	GetWorldTimerManager().ClearTimer(RetryTimer);
+	if (HasAuthority())
+	{
+		if (ASatisfactoryLogicSubsystem* Subsystem = ASatisfactoryLogicSubsystem::Get(GetWorld()))
 		{
-			int32 Hash = INDEX_NONE;
-			if (Line.FindChar(TEXT('#'), Hash))
-			{
-				PartId = FCString::Atoi(*Line.Mid(Hash + 1));
-				break;
-			}
+			Subsystem->UnregisterPiece(this);
 		}
 	}
-	if (PartId == 0 && ++CreateAttempts < 30)
-	{
-		// The core may not be running yet right after a world starts: try again in a second.
-		GetWorldTimerManager().SetTimer(RetryTimer, this, &ASatisfactoryLogicGate::CreatePart, 1.0f, false);
-	}
+	Super::EndPlay(endPlayReason);
 }
 
 void ASatisfactoryLogicGate::Dismantle_Implementation()
 {
-	if (HasAuthority() && PartId > 0)
+	if (HasAuthority())
 	{
 		if (ASatisfactoryLogicSubsystem* Subsystem = ASatisfactoryLogicSubsystem::Get(GetWorld()))
 		{
-			TArray<FString> Args;
-			Args.Add(TEXT("remove"));
-			Args.Add(FString::Printf(TEXT("#%d"), PartId));
-			Subsystem->ExecuteCommand(Args, nullptr);
+			Subsystem->OnPieceDismantled(this);
 		}
-		PartId = 0;
 	}
 	Super::Dismantle_Implementation();
+}
+
+void ASatisfactoryLogicGate::GetChildDismantleActors_Implementation(TArray<AActor*>& out_ChildDismantleActors) const
+{
+	Super::GetChildDismantleActors_Implementation(out_ChildDismantleActors);
+	// The game gathers the refund of every child before it dismantles anything, so the ore of the cables comes back too.
+	for (ASatisfactoryLogicCable* Cable : GetCables())
+	{
+		out_ChildDismantleActors.AddUnique(Cable);
+	}
+}
+
+void ASatisfactoryLogicGate::PostSerializedFromBlueprint(bool isBlueprintWorld)
+{
+	Super::PostSerializedFromBlueprint(isBlueprintWorld);
+	// The number belongs to the original; a pasted piece gets a part of its own when it begins play.
+	PartId = 0;
+}
+
+TConstArrayView<FSlgPortDef> ASatisfactoryLogicGate::GetPorts() const
+{
+	return PortsOf(Kind);
+}
+
+const FSlgPortDef* ASatisfactoryLogicGate::FindPort(uint8 Pin) const
+{
+	for (const FSlgPortDef& Port : GetPorts())
+	{
+		if (Port.Pin == Pin)
+		{
+			return &Port;
+		}
+	}
+	return nullptr;
+}
+
+FVector ASatisfactoryLogicGate::GetPortLocation(uint8 Pin) const
+{
+	const FSlgPortDef* Port = FindPort(Pin);
+	return Port != nullptr ? GetActorTransform().TransformPosition(Port->LocalPos) : GetActorLocation();
+}
+
+int32 ASatisfactoryLogicGate::FindNearestPort(const FVector& World, TOptional<bool> bWantOutput) const
+{
+	const FVector Local = GetActorTransform().InverseTransformPosition(World);
+	const TConstArrayView<FSlgPortDef> Ports = GetPorts();
+	int32 Best = INDEX_NONE;
+	double BestDistance = 0.0;
+	for (int32 Index = 0; Index < Ports.Num(); ++Index)
+	{
+		if (bWantOutput.IsSet() && Ports[Index].bOutput != bWantOutput.GetValue())
+		{
+			continue;
+		}
+		const double Distance = FVector::DistSquared(Ports[Index].LocalPos, Local);
+		if (Best == INDEX_NONE || Distance < BestDistance)
+		{
+			Best = Index;
+			BestDistance = Distance;
+		}
+	}
+	return Best;
+}
+
+void ASatisfactoryLogicGate::SetPartId(int32 InPartId)
+{
+	if (PartId != InPartId)
+	{
+		PartId = InPartId;
+		ForceNetUpdate();
+		OnViewChanged.Broadcast();
+	}
+}
+
+void ASatisfactoryLogicGate::SetView(const FSlgPieceView& InView)
+{
+	const bool bValueChanged = View.Value != InView.Value || View.Status != InView.Status;
+	View = InView;
+	if (bValueChanged)
+	{
+		ForceNetUpdate();
+	}
+	// OnRep functions run on clients only; the host of a listen server and single player see the lamp through this.
+	OnRep_View();
+}
+
+void ASatisfactoryLogicGate::OnRep_View()
+{
+	RefreshLamp();
+	OnViewChanged.Broadcast();
+}
+
+void ASatisfactoryLogicGate::RefreshLamp()
+{
+	if (Lamp != nullptr)
+	{
+		Lamp->SetVisibility(View.Value > 0);
+	}
+}
+
+void ASatisfactoryLogicGate::AddCable(ASatisfactoryLogicCable* Cable)
+{
+	AttachedCables.RemoveAll([](const TWeakObjectPtr<ASatisfactoryLogicCable>& Entry) { return !Entry.IsValid(); });
+	AttachedCables.AddUnique(Cable);
+}
+
+void ASatisfactoryLogicGate::RemoveCable(ASatisfactoryLogicCable* Cable)
+{
+	AttachedCables.Remove(Cable);
+}
+
+TArray<ASatisfactoryLogicCable*> ASatisfactoryLogicGate::GetCables() const
+{
+	TArray<ASatisfactoryLogicCable*> Live;
+	for (const TWeakObjectPtr<ASatisfactoryLogicCable>& Entry : AttachedCables)
+	{
+		ASatisfactoryLogicCable* Cable = Entry.Get();
+		if (IsValid(Cable) && !Cable->GetIsDismantled())
+		{
+			Live.Add(Cable);
+		}
+	}
+	return Live;
 }
 
 void ASatisfactoryLogicGate::UpdateUseState_Implementation(AFGCharacterPlayer* byCharacter, const FVector& atLocation,
@@ -240,17 +337,22 @@ bool ASatisfactoryLogicGate::IsUseable_Implementation() const
 
 FText ASatisfactoryLogicGate::GetLookAtDecription_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state) const
 {
-	return FText::FromString(FString::Printf(TEXT("%s #%d - open the logic panel"), *mDisplayName.ToString(), PartId));
+	return SlgText::DescribePiece(Kind, View);
 }
 
 void ASatisfactoryLogicGate::OnUse_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state)
 {
-	OpenPanelFor(this, byCharacter);
+	if (AFGPlayerController* Controller = LocalControllerOf(byCharacter))
+	{
+		SatisfactoryLogicUi::OpenPiece(this, Controller);
+	}
 }
 
 ASatisfactoryLogicGateAnd::ASatisfactoryLogicGateAnd()
 {
-	ConfigureGate(TEXT("AND Gate"), TEXT("Output is 15 when both inputs are on (a signal above 0), else 0."), TEXT("and 2"), VanillaMeshPath);
+	ConfigureGate(TEXT("Puerta AND / AND Gate"),
+		TEXT("ON only while both inputs are ON. | ON solo mientras las dos entradas están ON."),
+		ESlgPieceKind::And, VanillaMeshPath);
 }
 
 USatisfactoryLogicDescGateAnd::USatisfactoryLogicDescGateAnd()
@@ -271,7 +373,9 @@ USatisfactoryLogicRecipeGateAnd::USatisfactoryLogicRecipeGateAnd()
 
 ASatisfactoryLogicGateOr::ASatisfactoryLogicGateOr()
 {
-	ConfigureGate(TEXT("OR Gate"), TEXT("Output is 15 when either input is on, else 0."), TEXT("or 2"), VanillaMeshPath);
+	ConfigureGate(TEXT("Puerta OR / OR Gate"),
+		TEXT("ON while any input is ON. | ON mientras alguna entrada está ON."),
+		ESlgPieceKind::Or, VanillaMeshPath);
 }
 
 USatisfactoryLogicDescGateOr::USatisfactoryLogicDescGateOr()
@@ -292,7 +396,9 @@ USatisfactoryLogicRecipeGateOr::USatisfactoryLogicRecipeGateOr()
 
 ASatisfactoryLogicGateNot::ASatisfactoryLogicGateNot()
 {
-	ConfigureGate(TEXT("NOT Gate"), TEXT("Output is 15 when the input is off, 0 when it is on."), TEXT("not"), VanillaMeshPath);
+	ConfigureGate(TEXT("Puerta NOT / NOT Gate"),
+		TEXT("The opposite of its input: ON while it is OFF. | Lo contrario de su entrada: ON mientras está OFF."),
+		ESlgPieceKind::Not, VanillaMeshPath);
 }
 
 USatisfactoryLogicDescGateNot::USatisfactoryLogicDescGateNot()
@@ -313,7 +419,9 @@ USatisfactoryLogicRecipeGateNot::USatisfactoryLogicRecipeGateNot()
 
 ASatisfactoryLogicGateXor::ASatisfactoryLogicGateXor()
 {
-	ConfigureGate(TEXT("XOR Gate"), TEXT("Output is 15 when exactly one input is on, else 0."), TEXT("xor 2"), VanillaMeshPath);
+	ConfigureGate(TEXT("Puerta XOR / XOR Gate"),
+		TEXT("ON while exactly one input is ON. | ON mientras solo una de las entradas está ON."),
+		ESlgPieceKind::Xor, VanillaMeshPath);
 }
 
 USatisfactoryLogicDescGateXor::USatisfactoryLogicDescGateXor()
@@ -334,7 +442,9 @@ USatisfactoryLogicRecipeGateXor::USatisfactoryLogicRecipeGateXor()
 
 ASatisfactoryLogicGateNand::ASatisfactoryLogicGateNand()
 {
-	ConfigureGate(TEXT("NAND Gate"), TEXT("Output is 0 only when both inputs are on."), TEXT("nand 2"), VanillaMeshPath);
+	ConfigureGate(TEXT("Puerta NAND / NAND Gate"),
+		TEXT("OFF only while both inputs are ON. | OFF solo mientras las dos entradas están ON."),
+		ESlgPieceKind::Nand, VanillaMeshPath);
 }
 
 USatisfactoryLogicDescGateNand::USatisfactoryLogicDescGateNand()
@@ -355,7 +465,9 @@ USatisfactoryLogicRecipeGateNand::USatisfactoryLogicRecipeGateNand()
 
 ASatisfactoryLogicGateNor::ASatisfactoryLogicGateNor()
 {
-	ConfigureGate(TEXT("NOR Gate"), TEXT("Output is 15 only when both inputs are off."), TEXT("nor 2"), VanillaMeshPath);
+	ConfigureGate(TEXT("Puerta NOR / NOR Gate"),
+		TEXT("ON only while both inputs are OFF. | ON solo mientras las dos entradas están OFF."),
+		ESlgPieceKind::Nor, VanillaMeshPath);
 }
 
 USatisfactoryLogicDescGateNor::USatisfactoryLogicDescGateNor()
@@ -376,7 +488,9 @@ USatisfactoryLogicRecipeGateNor::USatisfactoryLogicRecipeGateNor()
 
 ASatisfactoryLogicGateLatch::ASatisfactoryLogicGateLatch()
 {
-	ConfigureGate(TEXT("Logic Latch"), TEXT("Remembers: set turns the output on, reset turns it off."), TEXT("latch"), VanillaPanelMeshPath);
+	ConfigureGate(TEXT("Memoria / Latch"),
+		TEXT("Remembers: one input turns it ON, the other OFF. | Recuerda: una entrada la pone ON y la otra OFF."),
+		ESlgPieceKind::Latch, VanillaPanelMeshPath);
 }
 
 USatisfactoryLogicDescGateLatch::USatisfactoryLogicDescGateLatch()
@@ -397,7 +511,9 @@ USatisfactoryLogicRecipeGateLatch::USatisfactoryLogicRecipeGateLatch()
 
 ASatisfactoryLogicGateToggle::ASatisfactoryLogicGateToggle()
 {
-	ConfigureGate(TEXT("Logic Toggle"), TEXT("Flips its output on every rising edge of the input."), TEXT("toggle"), VanillaPanelMeshPath);
+	ConfigureGate(TEXT("Conmutador / Toggle"),
+		TEXT("Changes between ON and OFF each time its input turns ON. | Cambia entre ON y OFF cada vez que su entrada pasa a ON."),
+		ESlgPieceKind::Toggle, VanillaPanelMeshPath);
 }
 
 USatisfactoryLogicDescGateToggle::USatisfactoryLogicDescGateToggle()

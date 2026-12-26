@@ -1,6 +1,7 @@
 #include "SatisfactoryLogicModules.h"
 
 #include "SatisfactoryLogicChatCommand.h"
+#include "SatisfactoryLogicNet.h"
 #include "SatisfactoryLogicRemoteCallObject.h"
 #include "SatisfactoryLogicSubsystem.h"
 
@@ -15,4 +16,5 @@ USatisfactoryLogicGameInstanceModule::USatisfactoryLogicGameInstanceModule()
 {
 	bRootModule = true;
 	RemoteCallObjects.Add(USatisfactoryLogicRemoteCallObject::StaticClass());
+	RemoteCallObjects.Add(USatisfactoryLogicNet::StaticClass());
 }

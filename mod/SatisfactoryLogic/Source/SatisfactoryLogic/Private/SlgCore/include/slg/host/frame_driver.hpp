@@ -45,6 +45,8 @@ class FrameDriver {
   Status apply(const EditBatch& batch);  // WrongPhase between runCall and endCall
   void setSensorMode(ComponentId sensor, SensorMode mode);  // a change of mode forgets the retained reading
   void resync();                                    // forget acknowledged values
+  // Forget the acknowledged value of one actuator, so that only its target is written again; any other id does nothing.
+  void resync(ComponentId actuator);
   void offer(ComponentId sensor, Signal reading);   // only for successful reads; above 15 saturates to 15
   // ONE sample, `steps` steps. elapsedMicros is informational: no decision depends on it. runCall(0, ...) runs no
   // step and credits no timeout; it retains Level readings and drops Pulse readings, but it still opens the call
@@ -53,6 +55,10 @@ class FrameDriver {
   std::span<const ActuatorChange> changes() const noexcept { return changes_; }  // final values only
   void acknowledge(ComponentId actuator);           // the world accepted the write
   void endCall();
+
+  // The value a sensor is held at: its last good Level reading that met a runCall. 0 before the first one and always 0
+  // for a Pulse; nullopt when `sensor` is not a sensor of the simulator as it is now.
+  std::optional<Signal> reading(ComponentId sensor) const noexcept;
 
   // Blob v1 (02 section 7.5). decode() accepts only the blob of the simulator this driver is bound to, as it is now.
   std::vector<std::uint8_t> encode() const;

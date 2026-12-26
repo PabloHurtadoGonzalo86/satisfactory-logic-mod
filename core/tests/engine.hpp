@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,8 @@ class Engine {
   virtual std::vector<ComponentId> sensorIds() const = 0;
   virtual std::vector<ComponentId> actuatorIds() const = 0;
   virtual std::vector<Signal> commands() const = 0;
+  // The output of a part in the current state, or the command of an actuator; nullopt for a sensor or an unknown id.
+  virtual std::optional<Signal> outputOf(ComponentId id) const = 0;
   virtual std::uint64_t stateHash() const = 0;
   virtual std::uint64_t structureHash() const = 0;
   virtual std::vector<std::uint8_t> encode() const = 0;

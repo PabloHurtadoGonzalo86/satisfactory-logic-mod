@@ -13,8 +13,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TimerManager.h"
 #include "Buildables/FGBuildableSplitterSmart.h"
 #include "FGSaveInterface.h"
+#include "SatisfactoryLogicTypes.h"
 #include "Subsystem/ModSubsystem.h"
 #include "SatisfactoryLogicSubsystem.generated.h"
 
@@ -22,113 +24,12 @@ class AFGBuildable;
 class AFGBuildableCircuitSwitch;
 class AFGBuildableSubsystem;
 class AFGPlayerController;
+class ASatisfactoryLogicCable;
+class ASatisfactoryLogicGate;
 class UFGItemDescriptor;
 class UFGRecipe;
 class USatisfactoryLogicTickHandler;
 struct FSlgRuntime;
-
-UENUM()
-enum class ESlgBindingRole : uint8
-{
-	Sensor,
-	Actuator
-};
-
-UENUM()
-enum class ESlgSensorSource : uint8
-{
-	/** The switch's own lever: on = 15, off = 0. A player flips it by hand. */
-	Lever,
-	/** Power on the circuit connected to side 0 of the switch: 15 with power, 0 without. */
-	PowerSide0,
-	/** Same for side 1. */
-	PowerSide1,
-	// The values below were added in 0.2; keep the order (saves store the number).
-	/** Fullness 0..15 of the input inventory (the fuel slot of a fuel generator, the storage of a container). */
-	FillInput,
-	/** Fullness 0..15 of the output inventory (machines and miners). */
-	FillOutput,
-	/** Fullness 0..15 of a fluid buffer (content against capacity). */
-	Fluid,
-	/** 15 while the building is producing, else 0. */
-	Running,
-	// The values below were added in 0.4; keep the order.
-	/** Charge 0..15 of all batteries on the building's power circuit (0 without batteries), or 15/0 against a percent. */
-	Battery,
-	/** 15 while the fuse of the building's power circuit is blown, else 0. */
-	Fuse,
-	/** Consumption against production capacity of the building's power circuit, 0..15, or 15/0 against a percent. */
-	Load,
-	/** Flow through a pipeline pump or valve against its maximum, 0..15, or 15/0 against a percent. */
-	Flow,
-	/** The world's clock, no building: 15 by day, 0 by night. */
-	Day,
-	/** The world's clock, no building: the hour 0..23 halved (0..11), or 15/0 against an hour. */
-	Hour,
-	// The values below were added in 0.5; keep the order.
-	/** 15 while a train, truck or drone is docked at the station, platform, truck station or drone port, else 0. */
-	Docked,
-	/** 15 while a freight platform, truck station or drone port is loading or unloading, else 0. */
-	Transfer,
-	/** A rail signal: 15 while it shows clear (green), else 0. */
-	RailSignal,
-	/** A rail switch: its position (0 = first track), saturated at 15. */
-	RailSwitch,
-	/** The dimensional depot, no building: how full one item is against its limit (0..15), or 15/0 against N items. */
-	Depot,
-	// The values below were added in 0.6; keep the order.
-	/** The AWESOME Sink, no building: progress towards the next coupon 0..15, or 15/0 against a percent. */
-	Sink,
-	/** The AWESOME Sink, no building: coupons to print, saturated at 15, or 15/0 against N coupons. */
-	Coupons,
-	/** The game phase (space elevator), no building: 0 for the first phase, 1 for the next... saturated at 15. */
-	Phase,
-	/** Players connected to the server, no building: the count saturated at 15, or 15/0 against N players. */
-	Players,
-	/** A personnel elevator: the floor its cabin is at, 0 the lowest, saturated at 15. */
-	Elevator,
-	// The values below were added in 0.7; keep the order.
-	/** A door: 15 while it is open or opening, 0 while it is closed or closing. */
-	Door,
-	/** A nuclear power plant's warning: 0 none, 1 waste full, 2 the fuel does not match the waste inside. */
-	Nuclear,
-	/** A manufacturer: 15 while its recipe is Recipes[0], else 0. */
-	Recipe,
-	/** A named wireless channel, no building: the highest value sent on it by the tx outputs, one frame later. */
-	ChannelRx
-};
-
-/** What an actuator drives. Added in 0.2; a 0.1 save has no value and loads as PowerSwitch. */
-UENUM()
-enum class ESlgActuatorKind : uint8
-{
-	/** Switch on with a signal > 0, off with 0. Uses FSlgBinding::Switch. */
-	PowerSwitch,
-	/** A factory building runs with a signal > 0 and is put in standby (production paused) with 0. */
-	Standby,
-	/** A smart or programmable splitter: with a signal > 0 every sort rule points at one output; with 0 the rules it had are put back. */
-	Splitter,
-	/** A light or a light control panel: on with a signal > 0, off with 0. */
-	Light,
-	/** 0.4: when the signal goes from 0 to > 0, reset the blown fuse of the building's power circuit. */
-	FuseReset,
-	/** 0.4: the flow limit of a pipeline valve or pump: 0 closed, 15 fully open, n = n/15 of its maximum. */
-	Valve,
-	/** 0.4: a sign as a display: the value replaces {v} in the sign texts saved when the output was made. */
-	Sign,
-	/** 0.5: a freight platform or truck station loads with a signal > 0 and unloads with 0. */
-	LoadMode,
-	/** 0.5: a rail switch goes to position min(signal, positions - 1): 0 the first track, 1 the second... */
-	RailSwitch,
-	/** 0.6: a personnel elevator is sent to floor min(signal, floors - 1), 0 the lowest, when the signal changes. */
-	ElevatorCall,
-	/** 0.7: a door that can be locked: locked with 0; with a signal > 0 automatic, or held open (bDoorStaysOpen). */
-	Door,
-	/** 0.7: a manufacturer is set to Recipes[min(signal, count - 1)] once its input and output inventories are empty. */
-	Recipe,
-	/** 0.7: sends the signal on a named wireless channel (FSlgBinding::Channel), read by the rx inputs. */
-	ChannelTx
-};
 
 /** 0.6: who may change the logic with /logic. Saved with the world; only a server admin changes it. */
 UENUM()
@@ -278,6 +179,13 @@ struct FSlgBuildingName
 	TObjectPtr<AFGBuildable> Building = nullptr;
 };
 
+/** 1.1, not saved: the splitter and side of a part whose splitter another part took over, for the way back. */
+struct FSlgReleasedSide
+{
+	TWeakObjectPtr<AFGBuildable> Splitter;
+	int32 Output = -1;
+};
+
 UCLASS()
 class SATISFACTORYLOGIC_API ASatisfactoryLogicSubsystem : public AModSubsystem, public IFGSaveInterface
 {
@@ -298,6 +206,65 @@ public:
 
 	/** Called by the tick handler from PreFactoryTick. Spec 02 section 7.1. */
 	void OnPreFactoryTick(AFGBuildableSubsystem* BuildableSubsystem, float DeltaSeconds);
+
+	// 1.1: the API of the placed pieces, the cables and the windows (SatisfactoryLogicApi.cpp). Game thread, server,
+	// outside the factory tick. A null Player is the server itself and passes every permission, so never pass null on
+	// behalf of a real player.
+
+	/** From BeginPlay of a piece. Its part is made or found again in the next drain. */
+	void RegisterPiece(ASatisfactoryLogicGate* Piece);
+	/** From EndPlay; the core is not edited (the world may only be closing). */
+	void UnregisterPiece(ASatisfactoryLogicGate* Piece);
+	void RegisterCable(ASatisfactoryLogicCable* Cable);
+	void UnregisterCable(ASatisfactoryLogicCable* Cable);
+
+	/** Removes the part and the wires of its cables. Safe to call twice. */
+	void OnPieceDismantled(ASatisfactoryLogicGate* Piece);
+	/** Removes the wire of the cable. Safe to call twice. */
+	void OnCableDismantled(ASatisfactoryLogicCable* Cable);
+
+	/** The full judgement of a new cable; the ends may come in any order. The core has the last word when it is linked. */
+	ESlgResult CheckCable(const ASatisfactoryLogicGate* A, uint8 PinA, const ASatisfactoryLogicGate* B, uint8 PinB,
+		AFGPlayerController* Player) const;
+	/** Builds the cable actor the build gun would build, and charges the player for it. */
+	ESlgResult SpawnCable(ASatisfactoryLogicGate* From, ASatisfactoryLogicGate* To, uint8 InPin, AFGPlayerController* Player,
+		ASatisfactoryLogicCable** OutCable = nullptr);
+	/** Frees one input, whether a cable or a /logic command wired it. */
+	ESlgResult Disconnect(int64 PartId, uint8 InPin, AFGPlayerController* Player);
+	/** OutDetail: the part in the way (TargetBusy), or another output on the same machine (Ok, a warning). */
+	ESlgResult ConfigureLink(int64 PartId, const FSlgLinkSettings& Settings, bool bTakeOver, AFGPlayerController* Player,
+		int64& OutDetail);
+	ESlgResult SetLever(int64 PartId, bool bOn, AFGPlayerController* Player);
+	/** The use key on a lever: the other state, one player at a time and at most a few times a second. */
+	ESlgResult FlipLever(ASatisfactoryLogicGate* Lever, AFGPlayerController* Player);
+	/** Only for a part no building owns. */
+	ESlgResult DeleteLoosePart(int64 PartId, AFGPlayerController* Player);
+	/** May this player build or change logic at all. */
+	ESlgResult CheckPermission(AFGPlayerController* Player) const;
+
+	/** The machines within 50 m that have something for this role, the nearest first. */
+	void ListTargetsNear(const FVector& Centre, ESlgBindingRole InRole, TArray<FSlgTargetInfo>& OutTargets) const;
+
+	/** Ok, Frozen or NotRunning: why a snapshot can be empty although nothing is lost. */
+	ESlgResult GetRunState() const;
+	void BuildSnapshot(AFGPlayerController* Player, TArray<FSlgPartInfo>& OutParts, TArray<FSlgWireInfo>& OutWires) const;
+	/** One value per part, ascending id: the order of BuildSnapshot. */
+	void BuildValues(TArray<uint8>& OutValues) const;
+	/** Changes when a snapshot would differ in more than values; the states of the parts are looked at only while watched. */
+	int32 GetViewRevision() const { return ViewRevision; }
+	/** The placed piece of a part, or null. */
+	ASatisfactoryLogicGate* FindPiece(int64 PartId) const;
+
+	/** Fires after each refresh of the views (4 times a second); the network objects that watch the circuit listen. */
+	FSimpleMulticastDelegate OnViewsUpdated;
+
+	/** Console command SatLogic.SelfTest: spawns pieces and cables through this API, checks the rules and removes everything again. */
+	TArray<FString> RunSelfTest();
+	/**
+	 * The part of the self-test that needs a save and a restart in the middle: first with bFinish false (leaves three pieces
+	 * and two cables high in the air), then with bFinish true (checks that they came back once, and removes them).
+	 */
+	TArray<FString> RunSaveTest(bool bFinish);
 
 	//~ Begin IFGSaveInterface
 	virtual void PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override;
@@ -327,14 +294,41 @@ private:
 	void TryRegisterHandler();
 	void UnregisterHandler();
 
-	/** Reads one sensor binding. False when there is nothing to read (building gone, circuit not found). */
-	bool ReadSensor(const FSlgBinding& Binding, uint8& OutValue) const;
+	/**
+	 * Reads one sensor binding. False when there is nothing to read (building gone, circuit not found). OutRaw is the
+	 * number behind the signal (items, percent, hour...), for the windows; it is left alone when there is none.
+	 */
+	bool ReadSensor(const FSlgBinding& Binding, uint8& OutValue, int64* OutRaw = nullptr) const;
 
 	/** Writes one actuator value. False when it could not be written (building gone, no authority). */
 	bool WriteActuator(FSlgBinding& Binding, uint8 Value);
 
 	/** Puts back the sort rules of every splitter released by remove/clear. Called from PreFactoryTick. */
 	void ApplyPendingRestores();
+
+	/** 1.1: gives waiting pieces their part and waiting cables their wire, and notices wires a command removed. */
+	void DrainPending();
+	void EnsurePart(ASatisfactoryLogicGate* Piece);
+	/** False: ask again in the next drain (an end is not ready). */
+	bool LinkCable(ASatisfactoryLogicCable* Cable);
+	/** What the core would say to this cable now. Both ends must be there. bOutWireThere: its wire already exists. */
+	ESlgResult JudgeCable(const ASatisfactoryLogicCable* Cable, bool& bOutWireThere) const;
+	/**
+	 * Follows every edit of the netlist that did not come through a cable or a piece. Returns how many cables lost their
+	 * wire. Player: who ran the command that did it, to give the ore back; bOutGivenBack says whether that worked.
+	 */
+	int32 ReconcileStructure(AFGPlayerController* Player = nullptr, bool* bOutGivenBack = nullptr);
+	/** Dismantles the cables that lost their wire; never from inside the factory tick. */
+	void DestroyDoomedCables();
+	void UpdateViews();
+	/** Forgets the acknowledged value when the part is an output, so its machine follows the logic at once. */
+	void ResyncIfActuator(int64 PartId);
+	/** Removes only the link of a part: the part, its wires and its owner stay. */
+	void RemoveLinkOnly(int64 PartId);
+	ESlgResult CheckEdit(int64 PartId, AFGPlayerController* Player) const;
+	ESlgPieceStatus StatusOf(int64 PartId, uint8 WiredInputs) const;
+	/** What the cables cost, to the player; once per cable. False when there is nobody to give it to. */
+	bool GiveBackCables(const TArray<ASatisfactoryLogicCable*>& Returned, AFGPlayerController* Player) const;
 
 	const FSlgBinding* FindBinding(int64 ComponentId) const;
 	FSlgBinding* FindBindingMutable(int64 ComponentId);
@@ -426,4 +420,19 @@ private:
 
 	int64 FactoryCalls = 0;
 	int64 FailedWrites = 0;
+
+	/** 1.1, none of it saved: the pieces and cables register again when the world loads. */
+	TArray<TWeakObjectPtr<ASatisfactoryLogicGate>> Pieces;
+	TArray<TWeakObjectPtr<ASatisfactoryLogicGate>> PendingPieces;
+	TMap<int64, TWeakObjectPtr<ASatisfactoryLogicGate>> PieceByPart;
+	TArray<TWeakObjectPtr<ASatisfactoryLogicCable>> Cables;
+	TArray<TWeakObjectPtr<ASatisfactoryLogicCable>> PendingCables;
+	TArray<TWeakObjectPtr<ASatisfactoryLogicCable>> DoomedCables;
+	TMap<int64, FSlgReleasedSide> ReleasedSides;
+	int32 ViewRevision = 1;
+	uint32 LastStatusHash = 0;
+	double NextStatusSeconds = 0.0;
+	uint64 LastStructureHash = 0;
+	double NextPartRetrySeconds = 0.0;
+	FTimerHandle ViewTimer;
 };

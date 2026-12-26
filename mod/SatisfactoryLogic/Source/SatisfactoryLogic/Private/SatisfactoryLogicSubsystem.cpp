@@ -63,1164 +63,19 @@
 #include "Resources/FGNoneDescriptor.h"
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
+#include "SatisfactoryLogicBuildables.h"
+#include "SatisfactoryLogicInternal.h"
+#include "SatisfactoryLogicCable.h"
+#include "SatisfactoryLogicKinds.h"
 
-#include "slg/host/frame_driver.hpp"
-#include "slg/host/fullness.hpp"
-#include "slg/host/step_pacer.hpp"
-#include "slg/simulator.hpp"
-#include "slg/types.hpp"
-
-#include <cstdint>
-#include <optional>
-#include <span>
-#include <vector>
-
-// The core and the driver that is bound to it for its whole life (spec 02 section 7.6). Heap-allocated and never
-// moved, because the driver keeps a pointer to the simulator.
-struct FSlgRuntime
-{
-	slg::Simulator Sim;
-	std::optional<slg::host::FrameDriver> Driver;
-	std::optional<slg::host::StepPacer> Pacer;
-
-	FSlgRuntime() : Sim(slg::Limits{}, slg::host::kDefaultStepMicros) {}
-
-	void Attach()
-	{
-		Driver.emplace(Sim);
-		Pacer.emplace(slg::host::StepPacer::forHostStep(Sim.hostStepMicros()));
-	}
-};
-
-namespace
-{
-	/** About 10 s at 60 frames per second before giving up on the buildable subsystem. */
-	constexpr int32 MaxRegisterAttempts = 600;
-	/** 1: 0.1 (power switches only). 2: 0.2 (any building, names, splitter restores); a 1 loads as it is. */
-	constexpr int32 CurrentLogicSaveVersion = 2;
-	constexpr int32 MaxListedLines = 60;
-	/** How far a player can aim at a building, in cm. */
-	constexpr double MaxAimDistance = 5000.0;
-	/** Half size of the box around the aimed point used to find a building drawn as instances (cm). */
-	constexpr double AimBoxHalfSize = 25.0;
-	/** 0.6: limits for templates on the server (a file is read whole; every line runs a full command). */
-	constexpr int32 MaxTemplates = 200;
-	constexpr int64 MaxTemplateBytes = 1024 * 1024;
-	constexpr int32 MaxTemplateLines = 512;
-	/** Last resort around the aimed point: the closest building pivot within this distance (cm). */
-	/** Fixed point of the per-slot fill average (one full slot). */
-	constexpr int64 FillScale = 1 << 20;
-
-	const TCHAR* StatusName(slg::Status Status)
-	{
-		switch (Status)
-		{
-		case slg::Status::Ok: return TEXT("Ok");
-		case slg::Status::BadSpec: return TEXT("BadSpec");
-		case slg::Status::BadPin: return TEXT("BadPin");
-		case slg::Status::UnknownComponent: return TEXT("UnknownComponent");
-		case slg::Status::DuplicateId: return TEXT("DuplicateId");
-		case slg::Status::RetiredId: return TEXT("RetiredId");
-		case slg::Status::UnknownWire: return TEXT("UnknownWire");
-		case slg::Status::DuplicateWire: return TEXT("DuplicateWire");
-		case slg::Status::StaleBatch: return TEXT("StaleBatch");
-		case slg::Status::LimitExceeded: return TEXT("LimitExceeded");
-		case slg::Status::BadFrame: return TEXT("BadFrame");
-		case slg::Status::WrongPhase: return TEXT("WrongPhase");
-		case slg::Status::FormatCorrupt: return TEXT("FormatCorrupt");
-		case slg::Status::FormatTooNew: return TEXT("FormatTooNew");
-		}
-		return TEXT("Unknown");
-	}
-
-	std::span<const std::uint8_t> AsSpan(const TArray<uint8>& Bytes)
-	{
-		return std::span<const std::uint8_t>(Bytes.GetData(), static_cast<std::size_t>(Bytes.Num()));
-	}
-
-	TArray<uint8> ToArray(const std::vector<std::uint8_t>& Bytes)
-	{
-		TArray<uint8> Out;
-		Out.Append(Bytes.data(), static_cast<int32>(Bytes.size()));
-		return Out;
-	}
-
-	FString DescribeSpec(const slg::Spec& Spec)
-	{
-		switch (Spec.kind)
-		{
-		case slg::Kind::Const: return FString::Printf(TEXT("const %u"), static_cast<uint32>(Spec.p0));
-		case slg::Kind::Sensor: return TEXT("sensor");
-		case slg::Kind::Actuator: return TEXT("actuator");
-		case slg::Kind::Gate:
-		{
-			const TCHAR* Op = Spec.p0 == 0 ? TEXT("and") : (Spec.p0 == 1 ? TEXT("or") : TEXT("xor"));
-			if (Spec.p0 == 1 && Spec.p1 == 1 && Spec.p2 == 1)
-			{
-				return TEXT("not");
-			}
-			if (Spec.p0 == 2 && Spec.p1 != 0)
-			{
-				return FString::Printf(TEXT("xnor %u inputs"), static_cast<uint32>(Spec.p2));
-			}
-			return FString::Printf(TEXT("%s%s %u inputs"), Spec.p1 != 0 ? TEXT("n") : TEXT(""), Op,
-				static_cast<uint32>(Spec.p2));
-		}
-		case slg::Kind::Delay: return FString::Printf(TEXT("delay %u"), static_cast<uint32>(Spec.p0));
-		case slg::Kind::Compare: return Spec.p0 == 0 ? TEXT("compare (in 0 = A, in 1 = B: A if B <= A, else 0)") : TEXT("subtract (in 0 = A, in 1 = B: max(A - B, 0))");
-		case slg::Kind::Latch: return TEXT("latch (in 0 = set, in 1 = reset; reset wins)");
-		case slg::Kind::Toggle: return TEXT("toggle (flips on each rising edge of in 0)");
-		case slg::Kind::Clock:
-			return FString::Printf(TEXT("clock period %u high %u"), static_cast<uint32>(Spec.p0), static_cast<uint32>(Spec.p1));
-		case slg::Kind::Edge:
-		{
-			const TCHAR* Mode = Spec.p0 == 0 ? TEXT("rising") : (Spec.p0 == 1 ? TEXT("falling") : TEXT("both"));
-			return FString::Printf(TEXT("edge %s (15 for one step when in 0 %s)"), Mode,
-				Spec.p0 == 0 ? TEXT("goes from 0 to > 0") : (Spec.p0 == 1 ? TEXT("goes from > 0 to 0") : TEXT("changes between 0 and > 0")));
-		}
-		case slg::Kind::Pulse:
-			return FString::Printf(TEXT("pulse %u steps (15 for %u steps after in 0 rises; a new rise restarts it)"),
-				static_cast<uint32>(Spec.p0), static_cast<uint32>(Spec.p0));
-		case slg::Kind::Counter:
-			return FString::Printf(TEXT("counter 0..%u %s (in 0 = up, in 1 = down, in 2 = reset; counts rising edges)"),
-				static_cast<uint32>(Spec.p0), Spec.p1 == 0 ? TEXT("clamp") : TEXT("wrap"));
-		case slg::Kind::Random: return TEXT("random (in 0 = advance: a new value 0-15 every step while in 0 > 0)");
-		case slg::Kind::DLatch: return TEXT("dlatch (in 0 = D, in 1 = enable: copies D while enable > 0, else holds)");
-		case slg::Kind::Bit:
-			return FString::Printf(TEXT("bit %u (15 if bit %u of in 0 is set, else 0)"), static_cast<uint32>(Spec.p0),
-				static_cast<uint32>(Spec.p0));
-		}
-		return TEXT("?");
-	}
-
-	bool ParseInt(const FString& Text, int32 Min, int32 Max, int32& Out)
-	{
-		if (Text.IsEmpty() || !Text.IsNumeric() || Text.Contains(TEXT(".")) || Text.Contains(TEXT("-")))
-		{
-			return false;
-		}
-		const int64 Value = FCString::Atoi64(*Text);
-		if (Value < Min || Value > Max)
-		{
-			return false;
-		}
-		Out = static_cast<int32>(Value);
-		return true;
-	}
-
-	/** A part id, written "#7" (as the chat shows it) or "7". */
-	bool ParseId(const FString& Text, int32& Out)
-	{
-		return ParseInt(Text.StartsWith(TEXT("#")) ? Text.RightChop(1) : Text, 1, 2147483647, Out);
-	}
-
-	/** "#12" or "#12.out" is the output of part 12; "#12.0" .. "#12.7" are its inputs. The "#" is optional. */
-	bool ParsePin(const FString& RawText, slg::Pin& Out)
-	{
-		const FString Text = RawText.StartsWith(TEXT("#")) ? RawText.RightChop(1) : RawText;
-		FString Left = Text;
-		FString Right;
-		if (Text.Split(TEXT("."), &Left, &Right))
-		{
-			Right = Right.ToLower();
-		}
-		int32 Id = 0;
-		if (!ParseInt(Left, 1, 2147483647, Id))
-		{
-			return false;
-		}
-		Out.component = static_cast<slg::ComponentId>(Id);
-		if (Right.IsEmpty() || Right == TEXT("out") || Right == TEXT("o"))
-		{
-			Out.index = slg::kOut;
-			return true;
-		}
-		int32 Index = 0;
-		if (!ParseInt(Right, 0, 7, Index))
-		{
-			return false;
-		}
-		Out.index = static_cast<std::uint8_t>(Index);
-		return true;
-	}
-
-	FString DescribePin(const slg::Pin& Pin)
-	{
-		return Pin.index == slg::kOut
-			? FString::Printf(TEXT("#%u"), static_cast<uint32>(Pin.component))
-			: FString::Printf(TEXT("#%u.%u"), static_cast<uint32>(Pin.component), static_cast<uint32>(Pin.index));
-	}
-
-	FString SwitchLabel(AFGBuildableCircuitSwitch* Switch)
-	{
-		if (!IsValid(Switch))
-		{
-			return TEXT("(switch missing)");
-		}
-		const FString Tag = IFGBuildingTagInterface::Execute_HasBuildingTag(Switch)
-			? IFGBuildingTagInterface::Execute_GetBuildingTag(Switch)
-			: FString();
-		return Tag.IsEmpty() ? FString::Printf(TEXT("[%s]"), *Switch->GetName()) : FString::Printf(TEXT("\"%s\""), *Tag);
-	}
-
-	const TCHAR* SourceName(ESlgSensorSource Source)
-	{
-		switch (Source)
-		{
-		case ESlgSensorSource::Lever: return TEXT("lever");
-		case ESlgSensorSource::PowerSide0: return TEXT("power0");
-		case ESlgSensorSource::PowerSide1: return TEXT("power1");
-		case ESlgSensorSource::FillInput: return TEXT("fill in");
-		case ESlgSensorSource::FillOutput: return TEXT("fill out");
-		case ESlgSensorSource::Fluid: return TEXT("fluid");
-		case ESlgSensorSource::Running: return TEXT("running");
-		case ESlgSensorSource::Battery: return TEXT("battery");
-		case ESlgSensorSource::Fuse: return TEXT("fuse");
-		case ESlgSensorSource::Load: return TEXT("load");
-		case ESlgSensorSource::Flow: return TEXT("flow");
-		case ESlgSensorSource::Day: return TEXT("day");
-		case ESlgSensorSource::Hour: return TEXT("hour");
-		case ESlgSensorSource::Docked: return TEXT("docked");
-		case ESlgSensorSource::Transfer: return TEXT("transfer");
-		case ESlgSensorSource::RailSignal: return TEXT("signal");
-		case ESlgSensorSource::RailSwitch: return TEXT("railswitch");
-		case ESlgSensorSource::Depot: return TEXT("depot");
-		case ESlgSensorSource::Sink: return TEXT("sink");
-		case ESlgSensorSource::Coupons: return TEXT("coupons");
-		case ESlgSensorSource::Phase: return TEXT("phase");
-		case ESlgSensorSource::Players: return TEXT("players");
-		case ESlgSensorSource::Elevator: return TEXT("elevator");
-		case ESlgSensorSource::Door: return TEXT("door");
-		case ESlgSensorSource::Nuclear: return TEXT("nuclear warning");
-		case ESlgSensorSource::Recipe: return TEXT("recipe");
-		case ESlgSensorSource::ChannelRx: return TEXT("channel");
-		}
-		return TEXT("?");
-	}
-
-	/** True when some wire touches input 0 of the component. */
-	bool HasInputWire(const slg::Simulator& Sim, slg::ComponentId Id)
-	{
-		for (const slg::Wire& Wire : Sim.netlist().wires())
-		{
-			if ((Wire.a.component == Id && Wire.a.index == 0) || (Wire.b.component == Id && Wire.b.index == 0))
-			{
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/** One line of /logic near or /logic buildings: the @n index and the distance to the player (cm). */
-	struct FSlgListedBuilding
-	{
-		int32 Index = 0;
-		double Distance = 0.0;
-	};
-
-	bool UsesSwitch(const FSlgBinding& Binding)
-	{
-		return Binding.Role == ESlgBindingRole::Sensor
-			? (Binding.Source == ESlgSensorSource::Lever || Binding.Source == ESlgSensorSource::PowerSide0
-				|| Binding.Source == ESlgSensorSource::PowerSide1)
-			: Binding.ActuatorKind == ESlgActuatorKind::PowerSwitch;
-	}
-
-	/** "Build_GeneratorCoal_C" -> "GeneratorCoal"; "Desc_Coal_C" -> "Coal". */
-	FString ShortClassName(const UClass* Class)
-	{
-		if (Class == nullptr)
-		{
-			return TEXT("none");
-		}
-		FString ClassName = Class->GetName();
-		ClassName.RemoveFromStart(TEXT("Build_"));
-		ClassName.RemoveFromStart(TEXT("Desc_"));
-		ClassName.RemoveFromEnd(TEXT("_C"));
-		return ClassName;
-	}
-
-	/**
-	 * The buildings the sensors and actuators know how to use (0.4: power poles and wall outlets, for their circuit;
-	 * 0.5: rail signals and switches; stations, platforms, truck stations and drone ports are factories already).
-	 */
-	bool IsUsableBuilding(const AFGBuildable* Building)
-	{
-		return Building->IsA<AFGBuildableFactory>() || Building->IsA<AFGBuildableSplitterSmart>()
-			|| Building->IsA<AFGBuildableLightSource>() || Building->IsA<AFGBuildableLightsControlPanel>()
-			|| Building->IsA<AFGBuildableCircuitSwitch>() || Building->IsA<AFGBuildablePowerPole>()
-			|| Building->IsA<AFGBuildableWidgetSign>() || Building->IsA<AFGBuildableRailroadSignal>()
-			|| Building->IsA<AFGBuildableRailroadSwitchControl>() || Building->IsA<AFGBuildableDoor>();
-	}
-
-	/**
-	 * 0.7: doors. The game has no public getter or setter for a door's state or configuration, so they are reached
-	 * by reflection on the UPROPERTYs (no access transformer, which would rebuild the whole SDK). The write repeats
-	 * what the game does when a player uses a door (seen in the CL 523335 server build): set mDoorConfiguration,
-	 * mark it dirty for push-model replication (UNetPushModelHelpers), call OnRep_DoorConfiguration (which opens or closes the door on the
-	 * server) and FlushNetDormancy.
-	 */
-	FProperty* DoorProperty(const TCHAR* Name)
-	{
-		FProperty* Property = FindFProperty<FProperty>(AFGBuildableDoor::StaticClass(), Name);
-		return Property != nullptr && Property->GetElementSize() == 1 ? Property : nullptr;
-	}
-
-	/** EDoorState: DS_Closed 0, DS_Closing 1, DS_Open 2, DS_Opening 3. False when the property is not found. */
-	bool ReadDoorOpen(const AFGBuildableDoor* Door, bool& bOutOpen)
-	{
-		static FProperty* const State = DoorProperty(TEXT("mDoorState"));
-		if (State == nullptr)
-		{
-			return false;
-		}
-		const uint8 Value = *State->ContainerPtrToValuePtr<uint8>(Door);
-		bOutOpen = Value == static_cast<uint8>(EDoorState::DS_Open) || Value == static_cast<uint8>(EDoorState::DS_Opening);
-		return true;
-	}
-
-	/** mCanBeLocked; true when the property is not found (the write then fails on its own if it must). */
-	bool DoorCanBeLocked(const AFGBuildableDoor* Door)
-	{
-		const FBoolProperty* CanLock = FindFProperty<FBoolProperty>(AFGBuildableDoor::StaticClass(), TEXT("mCanBeLocked"));
-		return CanLock == nullptr || CanLock->GetPropertyValue_InContainer(Door);
-	}
-
-	bool WriteDoorConfiguration(AFGBuildableDoor* Door, EDoorConfiguration Wanted)
-	{
-		static FProperty* const Configuration = DoorProperty(TEXT("mDoorConfiguration"));
-		static UFunction* const OnRep = AFGBuildableDoor::StaticClass()->FindFunctionByName(TEXT("OnRep_DoorConfiguration"));
-		if (Configuration == nullptr || OnRep == nullptr || OnRep->ParmsSize != 0)
-		{
-			return false;
-		}
-		uint8* Value = Configuration->ContainerPtrToValuePtr<uint8>(Door);
-		if (*Value == static_cast<uint8>(Wanted))
-		{
-			return true;
-		}
-		*Value = static_cast<uint8>(Wanted);
-		// The engine helper finds the rep index by name, so the macro's argument form does not matter here.
-		UNetPushModelHelpers::MarkPropertyDirty(Door, Configuration->GetFName());
-		Door->ProcessEvent(OnRep, nullptr);
-		Door->FlushNetDormancy();
-		return true;
-	}
-
-	/** 0.7: a nuclear plant's warning (EGeneratorNuclearWarning), by reflection: its getter is protected. */
-	bool ReadNuclearWarning(const AFGBuildableGeneratorNuclear* Plant, uint8& OutValue)
-	{
-		static FProperty* const Warning = []() -> FProperty*
-		{
-			FProperty* Property = FindFProperty<FProperty>(AFGBuildableGeneratorNuclear::StaticClass(), TEXT("mCurrentGeneratorNuclearWarning"));
-			return Property != nullptr && Property->GetElementSize() == 1 ? Property : nullptr;
-		}();
-		if (Warning == nullptr)
-		{
-			return false;
-		}
-		OutValue = FMath::Min<uint8>(*Warning->ContainerPtrToValuePtr<uint8>(Plant), 15);
-		return true;
-	}
-
-	/** 0.7: the class name of a recipe without "_C" ("Recipe_IronPlate"), as export writes it. */
-	FString RecipeToken(const UClass* Recipe)
-	{
-		if (Recipe == nullptr)
-		{
-			return TEXT("@unknown-recipe");
-		}
-		FString Name = Recipe->GetName();
-		Name.RemoveFromEnd(TEXT("_C"));
-		return Name;
-	}
-
-	FString RecipeLabel(const UClass* Recipe)
-	{
-		return Recipe != nullptr ? UFGRecipe::GetRecipeName(const_cast<UClass*>(Recipe)).ToString() : FString(TEXT("(recipe missing)"));
-	}
-
-	/** 0.5: train stations and platforms, truck stations and drone ports, where something docks. */
-	bool IsDockSite(const AFGBuildable* Building)
-	{
-		return Building->IsA<AFGBuildableTrainPlatform>() || Building->IsA<AFGBuildableDockingStation>()
-			|| Building->IsA<AFGBuildableDroneStation>();
-	}
-
-	/** 0.5: the ones that move cargo in or out of what docks: freight platforms, truck stations and drone ports. */
-	bool HasTransfer(const AFGBuildable* Building)
-	{
-		return Building->IsA<AFGBuildableTrainPlatformCargo>() || Building->IsA<AFGBuildableDockingStation>()
-			|| Building->IsA<AFGBuildableDroneStation>();
-	}
-
-	/** 0.5: the ones the player switches between loading and unloading. */
-	bool HasLoadMode(const AFGBuildable* Building)
-	{
-		return Building->IsA<AFGBuildableTrainPlatformCargo>() || Building->IsA<AFGBuildableDockingStation>();
-	}
-
-	/**
-	 * 0.5: is something docked. A freight platform and a truck station know the docked vehicle; a train station or an
-	 * empty platform only its docking status (not None while a train docks, waits or transfers); a drone port the
-	 * drone docked at it right now (its own or another port's).
-	 */
-	bool ReadDocked(const AFGBuildable* Building, bool& bOutDocked)
-	{
-		if (const AFGBuildableTrainPlatformCargo* Cargo = Cast<AFGBuildableTrainPlatformCargo>(Building))
-		{
-			bOutDocked = Cargo->GetDockedActor() != nullptr;
-			return true;
-		}
-		if (const AFGBuildableTrainPlatform* Platform = Cast<AFGBuildableTrainPlatform>(Building))
-		{
-			bOutDocked = Platform->GetDockingStatus() != ETrainPlatformDockingStatus::ETPDS_None;
-			return true;
-		}
-		if (const AFGBuildableDockingStation* Station = Cast<AFGBuildableDockingStation>(Building))
-		{
-			bOutDocked = Station->GetDockedActor() != nullptr;
-			return true;
-		}
-		if (const AFGBuildableDroneStation* Port = Cast<AFGBuildableDroneStation>(Building))
-		{
-			bOutDocked = Port->GetDockedDrone() != nullptr;
-			return true;
-		}
-		return false;
-	}
-
-	/** 0.5: is cargo moving right now (loading or unloading). */
-	bool ReadTransfer(const AFGBuildable* Building, bool& bOutMoving)
-	{
-		if (const AFGBuildableTrainPlatformCargo* Cargo = Cast<AFGBuildableTrainPlatformCargo>(Building))
-		{
-			bOutMoving = Cargo->IsLoadUnloading();
-			return true;
-		}
-		if (const AFGBuildableDockingStation* Station = Cast<AFGBuildableDockingStation>(Building))
-		{
-			bOutMoving = Station->IsLoadUnloading();
-			return true;
-		}
-		if (const AFGBuildableDroneStation* Port = Cast<AFGBuildableDroneStation>(Building))
-		{
-			bOutMoving = Port->IsTransferringItems();
-			return true;
-		}
-		return false;
-	}
-
-	/** 0.6: the floors of a personnel elevator from the lowest up (the game keeps them in build order). */
-	TArray<AFGBuildableElevatorFloorStop*> FloorsByHeight(const AFGBuildableElevator* Elevator)
-	{
-		TArray<AFGBuildableElevatorFloorStop*> Floors;
-		for (AFGBuildableElevatorFloorStop* Floor : Elevator->GetElevatorFloorStops())
-		{
-			if (IsValid(Floor))
-			{
-				Floors.Add(Floor);
-			}
-		}
-		Floors.Sort([](const AFGBuildableElevatorFloorStop& A, const AFGBuildableElevatorFloorStop& B)
-		{
-			return A.GetActorLocation().Z < B.GetActorLocation().Z;
-		});
-		return Floors;
-	}
-
-	/** 0.6: a count as a signal: saturated at 15, or 15/0 against a threshold. */
-	uint8 CountReading(int64 Count, int32 Threshold, bool bBelow)
-	{
-		if (Threshold >= 0)
-		{
-			return (bBelow ? Count < Threshold : Count >= Threshold) ? 15 : 0;
-		}
-		return static_cast<uint8>(FMath::Clamp<int64>(Count, 0, 15));
-	}
-
-	/** 0.5: "Iron Plate", "iron_plate" and "IronPlate" all become "ironplate". */
-	FString NormalizeItemName(const FString& Text)
-	{
-		FString Out;
-		for (const TCHAR Char : Text)
-		{
-			if (FChar::IsAlnum(Char))
-			{
-				Out.AppendChar(FChar::ToLower(Char));
-			}
-		}
-		return Out;
-	}
-
-	/**
-	 * 0.5: an item by its in-game name ("Iron Plate") or its class name ("IronPlate", "Desc_IronPlate_C"), among the
-	 * item classes loaded in this world. Null with the reason in OutError when none or several match.
-	 */
-	TSubclassOf<UFGItemDescriptor> FindItemClass(const FString& Query, FString& OutError)
-	{
-		const FString Wanted = NormalizeItemName(Query);
-		if (Wanted.IsEmpty())
-		{
-			OutError = TEXT("Name the item, e.g. /logic sensor depot Iron Plate");
-			return nullptr;
-		}
-		TArray<UClass*> Exact;
-		TArray<UClass*> Partial;
-		for (TObjectIterator<UClass> It; It; ++It)
-		{
-			UClass* Class = *It;
-			if (!Class->IsChildOf(UFGItemDescriptor::StaticClass())
-				|| Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
-			{
-				continue;
-			}
-			const FString ClassName = Class->GetName();
-			if (ClassName.StartsWith(TEXT("SKEL_")) || ClassName.StartsWith(TEXT("REINST_")) || ClassName.StartsWith(TEXT("TRASHCLASS_")))
-			{
-				continue;
-			}
-			const FString Short = NormalizeItemName(ShortClassName(Class));
-			const FString Display = NormalizeItemName(UFGItemDescriptor::GetItemName(Class).ToString());
-			if (Short == Wanted || Display == Wanted || NormalizeItemName(ClassName) == Wanted)
-			{
-				Exact.AddUnique(Class);
-			}
-			else if (!Display.IsEmpty() && Display.Contains(Wanted))
-			{
-				Partial.AddUnique(Class);
-			}
-		}
-		const TArray<UClass*>& Found = Exact.Num() > 0 ? Exact : Partial;
-		if (Found.Num() == 1)
-		{
-			return Found[0];
-		}
-		if (Found.Num() == 0)
-		{
-			OutError = FString::Printf(TEXT("No item called \"%s\". Use its name as the game shows it, e.g. Iron Plate."), *Query);
-			return nullptr;
-		}
-		TArray<FString> Names;
-		for (int32 Index = 0; Index < Found.Num() && Index < 6; ++Index)
-		{
-			Names.Add(UFGItemDescriptor::GetItemName(Found[Index]).ToString());
-		}
-		OutError = FString::Printf(TEXT("\"%s\" matches %d items: %s%s. Be more precise."), *Query, Found.Num(),
-			*FString::Join(Names, TEXT(", ")), Found.Num() > 6 ? TEXT(", ...") : TEXT(""));
-		return nullptr;
-	}
-
-	/**
-	 * 0.7: a recipe this machine can use now (unlocked), by its in-game name with or without spaces ("Iron Plate",
-	 * "CoatedIronPlate", a unique part of it) or its class name ("Recipe_IronPlate"). Null with the reason in OutError.
-	 */
-	TSubclassOf<UFGRecipe> FindRecipeFor(AFGBuildableManufacturer* Machine, const FString& Query, FString& OutError)
-	{
-		const FString Wanted = NormalizeItemName(Query);
-		AFGRecipeManager* Manager = AFGRecipeManager::Get(Machine->GetWorld());
-		if (Wanted.IsEmpty() || Manager == nullptr)
-		{
-			OutError = TEXT("Name the recipe, e.g. IronPlate or CoatedIronPlate (no spaces).");
-			return nullptr;
-		}
-		TArray<TSubclassOf<UFGRecipe>> Available;
-		Manager->GetAvailableRecipesForProducer(Machine->GetClass(), Available);
-		TArray<TSubclassOf<UFGRecipe>> Exact;
-		TArray<TSubclassOf<UFGRecipe>> Partial;
-		for (const TSubclassOf<UFGRecipe>& Recipe : Available)
-		{
-			if (Recipe.Get() == nullptr)
-			{
-				continue;
-			}
-			const FString Token = RecipeToken(Recipe.Get());
-			FString Bare = Token;
-			Bare.RemoveFromStart(TEXT("Recipe_"));
-			const FString Display = NormalizeItemName(RecipeLabel(Recipe.Get()));
-			if (NormalizeItemName(Token) == Wanted || NormalizeItemName(Bare) == Wanted || Display == Wanted)
-			{
-				Exact.Add(Recipe);
-			}
-			else if (!Display.IsEmpty() && Display.Contains(Wanted))
-			{
-				Partial.Add(Recipe);
-			}
-		}
-		const TArray<TSubclassOf<UFGRecipe>>& Found = Exact.Num() > 0 ? Exact : Partial;
-		if (Found.Num() == 1)
-		{
-			return Found[0];
-		}
-		const TArray<TSubclassOf<UFGRecipe>>& Listed = Found.Num() == 0 ? Available : Found;
-		TArray<FString> Names;
-		for (int32 Index = 0; Index < Listed.Num() && Names.Num() < 8; ++Index)
-		{
-			if (Listed[Index].Get() != nullptr)
-			{
-				Names.Add(RecipeLabel(Listed[Index].Get()).Replace(TEXT(" "), TEXT("")));
-			}
-		}
-		const FString List = FString::Join(Names, TEXT(", ")) + (Listed.Num() > 8 ? TEXT(", ...") : TEXT(""));
-		OutError = Found.Num() == 0
-			? FString::Printf(TEXT("This machine has no unlocked recipe \"%s\". It can make: %s"), *Query, *List)
-			: FString::Printf(TEXT("\"%s\" matches %d recipes: %s. Be more precise."), *Query, Found.Num(), *List);
-		return nullptr;
-	}
-
-	/** 0.4: the sign texts with {v} in them, as keys and texts. False when there is none. */
-	bool SignTemplatesOf(const AFGBuildableWidgetSign* Sign, TArray<FString>& OutKeys, TArray<FString>& OutTemplates)
-	{
-		FPrefabSignData Data;
-		Sign->GetSignPrefabData(Data);
-		for (const TPair<FString, FString>& Element : Data.TextElementData)
-		{
-			if (Element.Value.Contains(TEXT("{v}")))
-			{
-				OutKeys.Add(Element.Key);
-				OutTemplates.Add(Element.Value);
-			}
-		}
-		return OutKeys.Num() > 0;
-	}
-
-	/**
-	 * The inventory "fill" reads. Input: the fuel slot of a fuel generator, the input of a manufacturer, the storage of a
-	 * container or of a freight platform. Output: the output of a manufacturer or a miner, the waste of a nuclear plant.
-	 * OutOnlySlot is the one slot to read, or INDEX_NONE for all of them.
-	 */
-	bool PickInventory(AFGBuildable* Building, bool bOutput, UFGInventoryComponent*& OutInventory, int32& OutOnlySlot)
-	{
-		OutInventory = nullptr;
-		OutOnlySlot = INDEX_NONE;
-		if (AFGBuildableGeneratorFuel* Generator = Cast<AFGBuildableGeneratorFuel>(Building))
-		{
-			if (!bOutput)
-			{
-				OutInventory = Generator->GetFuelInventory();
-				// Only the fuel slot: a coal generator keeps its water (counted in litres) in the same inventory.
-				if (OutInventory != nullptr && OutInventory->IsValidIndex(Generator->GetFuelInventoryIndex()))
-				{
-					OutOnlySlot = Generator->GetFuelInventoryIndex();
-				}
-			}
-			else if (AFGBuildableGeneratorNuclear* Nuclear = Cast<AFGBuildableGeneratorNuclear>(Building))
-			{
-				OutInventory = Nuclear->GetWasteInventory();
-			}
-		}
-		else if (AFGBuildableManufacturer* Manufacturer = Cast<AFGBuildableManufacturer>(Building))
-		{
-			OutInventory = bOutput ? Manufacturer->GetOutputInventory() : Manufacturer->GetInputInventory();
-		}
-		else if (AFGBuildableResourceExtractorBase* Extractor = Cast<AFGBuildableResourceExtractorBase>(Building))
-		{
-			OutInventory = bOutput ? Extractor->GetOutputInventory() : nullptr;
-		}
-		else if (AFGBuildableStorage* Storage = Cast<AFGBuildableStorage>(Building))
-		{
-			OutInventory = bOutput ? nullptr : Storage->GetStorageInventory();
-		}
-		else if (AFGBuildableTrainPlatformCargo* Platform = Cast<AFGBuildableTrainPlatformCargo>(Building))
-		{
-			OutInventory = bOutput ? nullptr : Platform->GetInventory();
-		}
-		else if (AFGBuildableDockingStation* TruckStation = Cast<AFGBuildableDockingStation>(Building))
-		{
-			// 0.5: the cargo, whether the station loads or unloads (the fuel has its own inventory, not read).
-			OutInventory = bOutput ? nullptr : TruckStation->GetInventory();
-		}
-		else if (AFGBuildableDroneStation* Port = Cast<AFGBuildableDroneStation>(Building))
-		{
-			// 0.5: in = what the port sends (fed by belts, docked drones load from it), out = what drones unloaded here.
-			OutInventory = bOutput ? Port->GetInputInventory() : Port->GetOutputInventory();
-		}
-		return IsValid(OutInventory);
-	}
-
-	/**
-	 * Fill rule: every slot counts the same, as items / slot size of its own item (GetSlotSize, else the item's stack
-	 * size), and an empty slot as 0. OutFill is fullness() of the average: with one slot it is exactly
-	 * fullness(items, slot size), e.g. coal in a coal generator is fullness(items, 100). OutItems is the item count of
-	 * the read slots (fluids in litres), used by threshold sensors.
-	 */
-	bool ReadInventory(UFGInventoryComponent* Inventory, int32 OnlySlot, uint8& OutFill, int64& OutItems)
-	{
-		if (!IsValid(Inventory))
-		{
-			return false;
-		}
-		int64 Filled = 0;
-		int64 Slots = 0;
-		int64 LastItems = 0;
-		int64 LastCapacity = 0;
-		OutItems = 0;
-		const int32 Size = Inventory->GetSizeLinear();
-		for (int32 Index = 0; Index < Size; ++Index)
-		{
-			if (OnlySlot != INDEX_NONE && Index != OnlySlot)
-			{
-				continue;
-			}
-			++Slots;
-			FInventoryStack Stack;
-			if (!Inventory->GetStackFromIndex(Index, Stack) || !Stack.HasItems())
-			{
-				continue;
-			}
-			const TSubclassOf<UFGItemDescriptor> ItemClass = Stack.Item.GetItemClass();
-			int64 Capacity = Inventory->GetSlotSize(Index, ItemClass);
-			if (Capacity <= 0)
-			{
-				Capacity = UFGItemDescriptor::GetStackSize(ItemClass);
-			}
-			const int64 Items = Stack.NumItems;
-			if (Capacity <= 0)
-			{
-				Capacity = Items; // unknown slot size: count the slot as full
-			}
-			OutItems += Items;
-			LastItems = Items;
-			LastCapacity = Capacity;
-			Filled += Items >= Capacity ? FillScale : Items * FillScale / Capacity;
-		}
-		if (Slots == 0)
-		{
-			return false;
-		}
-		OutFill = Slots == 1
-			? static_cast<uint8>(slg::host::fullness(LastItems, LastCapacity))
-			: static_cast<uint8>(slg::host::fullness(Filled, Slots * FillScale));
-		return true;
-	}
-
-	/** ">=80" or "<60" (items). */
-	bool ParseThreshold(const FString& Text, int32& OutThreshold, bool& bOutBelow)
-	{
-		if (Text.StartsWith(TEXT(">=")))
-		{
-			bOutBelow = false;
-			return ParseInt(Text.RightChop(2), 0, 1000000000, OutThreshold);
-		}
-		if (Text.StartsWith(TEXT("<")))
-		{
-			bOutBelow = true;
-			return ParseInt(Text.RightChop(1), 0, 1000000000, OutThreshold);
-		}
-		return false;
-	}
-
-	/** 0.4: ">=80%" or "<20%" (the % is optional), 0..Max. */
-	bool ParsePercent(const FString& Text, int32 Max, int32& OutPercent, bool& bOutBelow)
-	{
-		const FString Plain = Text.EndsWith(TEXT("%")) ? Text.LeftChop(1) : Text;
-		return ParseThreshold(Plain, OutPercent, bOutBelow) && OutPercent <= Max;
-	}
-
-	/** m^3 (float, as the reservoir reports it) to whole litres; NaN or negative is 0. */
-	int64 ToLitres(float CubicMeters)
-	{
-		const double Litres = static_cast<double>(CubicMeters) * 1000.0;
-		if (!FMath::IsFinite(Litres) || Litres <= 0.0)
-		{
-			return 0;
-		}
-		return static_cast<int64>(FMath::RoundToDouble(FMath::Min(Litres, 1.0e15)));
-	}
-
-	/** Every rule of the splitter pointed at one output. "None" rules are dropped: they would block that output. */
-	TArray<FSplitterSortRule> RedirectRules(const TArray<FSplitterSortRule>& Rules, int32 Output)
-	{
-		TArray<FSplitterSortRule> Redirected;
-		for (const FSplitterSortRule& Rule : Rules)
-		{
-			const UClass* ItemClass = Rule.ItemClass.Get();
-			if (ItemClass == nullptr || ItemClass->IsChildOf(UFGNoneDescriptor::StaticClass()))
-			{
-				continue;
-			}
-			bool bAlreadyThere = false;
-			for (const FSplitterSortRule& Kept : Redirected)
-			{
-				bAlreadyThere = bAlreadyThere || Kept.ItemClass == Rule.ItemClass;
-			}
-			if (!bAlreadyThere)
-			{
-				Redirected.Add(FSplitterSortRule(Rule.ItemClass, Output));
-			}
-		}
-		return Redirected;
-	}
-
-	bool SameRules(const TArray<FSplitterSortRule>& Left, const TArray<FSplitterSortRule>& Right)
-	{
-		if (Left.Num() != Right.Num())
-		{
-			return false;
-		}
-		for (int32 Index = 0; Index < Left.Num(); ++Index)
-		{
-			if (Left[Index].ItemClass != Right[Index].ItemClass || Left[Index].OutputIndex != Right[Index].OutputIndex)
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-
-	/** "[Coal -> 1] [WildCard -> 0]": the class names and OutputIndex values, to calibrate left/center/right in game. */
-	FString DescribeRules(const TArray<FSplitterSortRule>& Rules)
-	{
-		if (Rules.Num() == 0)
-		{
-			return TEXT("(no rules)");
-		}
-		TArray<FString> Parts;
-		for (const FSplitterSortRule& Rule : Rules)
-		{
-			Parts.Add(FString::Printf(TEXT("[%s -> %d]"), *ShortClassName(Rule.ItemClass.Get()), Rule.OutputIndex));
-		}
-		return FString::Join(Parts, TEXT(" "));
-	}
-
-	/** Splitter outputs as FSplitterSortRule::OutputIndex: 0 left, 1 center, 2 right (not verified in game). */
-	bool ParseSplitterOutput(const FString& Text, int32& Out)
-	{
-		const FString Lower = Text.ToLower();
-		if (Lower == TEXT("left")) { Out = 0; return true; }
-		if (Lower == TEXT("center") || Lower == TEXT("centre") || Lower == TEXT("middle")) { Out = 1; return true; }
-		if (Lower == TEXT("right")) { Out = 2; return true; }
-		return ParseInt(Text, 0, 2, Out);
-	}
-
-	const TCHAR* SplitterOutputName(int32 Output)
-	{
-		switch (Output)
-		{
-		case 0: return TEXT("left");
-		case 1: return TEXT("center");
-		case 2: return TEXT("right");
-		default: return TEXT("?");
-		}
-	}
-
-	/**
-	 * 0.4: the power circuit a building is on, valid for this tick only (resolve, use and drop). A factory uses its
-	 * power info; anything else (poles, wall outlets) its first power connection that is on a circuit. Switches are
-	 * refused by the commands: they sit between two circuits (use power0/power1).
-	 */
-	UFGPowerCircuit* CircuitOf(AFGBuildable* Building)
-	{
-		if (const AFGBuildableFactory* Factory = Cast<AFGBuildableFactory>(Building))
-		{
-			if (UFGPowerInfoComponent* Info = Factory->GetPowerInfo())
-			{
-				if (UFGPowerCircuit* Circuit = Info->GetPowerCircuit())
-				{
-					return Circuit;
-				}
-			}
-		}
-		TInlineComponentArray<UFGPowerConnectionComponent*> Connections(Building);
-		for (UFGPowerConnectionComponent* Connection : Connections)
-		{
-			if (Connection != nullptr)
-			{
-				if (UFGPowerCircuit* Circuit = Connection->GetPowerCircuit())
-				{
-					return Circuit;
-				}
-			}
-		}
-		return nullptr;
-	}
-
-	/** 0.4: true for a building whose power circuit the battery, fuse and load sensors can read. */
-	bool HasPowerCircuit(AFGBuildable* Building)
-	{
-		return !Building->IsA<AFGBuildableCircuitSwitch>() && CircuitOf(Building) != nullptr;
-	}
-
-	/** 0.4: part / whole as a percent threshold (15/0) or as fullness 0..15, in thousandths to keep the arithmetic integer. */
-	uint8 PercentReading(double Part, double Whole, int32 Threshold, bool bBelow)
-	{
-		const double SafePart = FMath::IsFinite(Part) ? FMath::Max(Part, 0.0) : 0.0;
-		const double SafeWhole = FMath::IsFinite(Whole) ? FMath::Max(Whole, 0.0) : 0.0;
-		if (Threshold >= 0)
-		{
-			// part >= T% of whole  <=>  100 * part >= T * whole (a circuit with no capacity and no part is at 0 %).
-			const bool bAtLeast = 100.0 * SafePart >= static_cast<double>(Threshold) * SafeWhole && !(SafeWhole <= 0.0 && SafePart <= 0.0 && Threshold > 0);
-			return (bBelow ? !bAtLeast : bAtLeast) ? 15 : 0;
-		}
-		if (SafeWhole <= 0.0)
-		{
-			return SafePart > 0.0 ? 15 : 0;
-		}
-		return static_cast<uint8>(slg::host::fullness(static_cast<int64>(FMath::RoundToDouble(SafePart * 1000.0)),
-			static_cast<int64>(FMath::RoundToDouble(SafeWhole * 1000.0))));
-	}
-
-	/**
-	 * Standby only where pausing production means something: machines, generators and extractors. Storage, fluid
-	 * buffers, train platforms and the trading post are factories too, but what a pause does there is unknown.
-	 */
-	bool HasStandby(const AFGBuildable* Building)
-	{
-		return Building->IsA<AFGBuildableManufacturer>() || Building->IsA<AFGBuildableGenerator>()
-			|| Building->IsA<AFGBuildableResourceExtractorBase>();
-	}
-
-	/** What /logic can do with a building, for /logic buildings and /logic look. */
-	FString Capabilities(AFGBuildable* Building)
-	{
-		TArray<FString> Parts;
-		UFGInventoryComponent* Inventory = nullptr;
-		int32 OnlySlot = INDEX_NONE;
-		if (PickInventory(Building, false, Inventory, OnlySlot))
-		{
-			Parts.Add(TEXT("fill in"));
-		}
-		if (PickInventory(Building, true, Inventory, OnlySlot))
-		{
-			Parts.Add(TEXT("fill out"));
-		}
-		if (Building->IsA<AFGBuildablePipeReservoir>())
-		{
-			Parts.Add(TEXT("fluid"));
-		}
-		if (Building->IsA<AFGBuildableFactory>())
-		{
-			Parts.Add(TEXT("running"));
-		}
-		if (HasStandby(Building))
-		{
-			Parts.Add(TEXT("standby"));
-		}
-		if (HasPowerCircuit(Building))
-		{
-			Parts.Add(TEXT("battery fuse load"));
-		}
-		if (Building->IsA<AFGBuildablePipelinePump>())
-		{
-			Parts.Add(TEXT("flow valve"));
-		}
-		if (Building->IsA<AFGBuildableWidgetSign>())
-		{
-			Parts.Add(TEXT("sign"));
-		}
-		if (IsDockSite(Building))
-		{
-			Parts.Add(TEXT("docked"));
-		}
-		if (HasTransfer(Building))
-		{
-			Parts.Add(TEXT("transfer"));
-		}
-		if (HasLoadMode(Building))
-		{
-			Parts.Add(TEXT("loadmode"));
-		}
-		if (Building->IsA<AFGBuildableRailroadSignal>())
-		{
-			Parts.Add(TEXT("signal"));
-		}
-		if (Building->IsA<AFGBuildableRailroadSwitchControl>())
-		{
-			Parts.Add(TEXT("railswitch"));
-		}
-		if (Building->IsA<AFGBuildableElevator>())
-		{
-			Parts.Add(TEXT("elevator"));
-		}
-		if (Building->IsA<AFGBuildableDoor>())
-		{
-			Parts.Add(TEXT("door"));
-		}
-		if (Building->IsA<AFGBuildableManufacturer>())
-		{
-			Parts.Add(TEXT("recipe"));
-		}
-		if (Building->IsA<AFGBuildableGeneratorNuclear>())
-		{
-			Parts.Add(TEXT("nuclear"));
-		}
-		if (Building->IsA<AFGBuildableSplitterSmart>())
-		{
-			Parts.Add(TEXT("splitter"));
-		}
-		if (Building->IsA<AFGBuildableLightSource>() || Building->IsA<AFGBuildableLightsControlPanel>())
-		{
-			Parts.Add(TEXT("light"));
-		}
-		if (Building->IsA<AFGBuildableCircuitSwitch>())
-		{
-			Parts.Add(TEXT("lever power0 power1 switch"));
-		}
-		return FString::Join(Parts, TEXT(", "));
-	}
-
-	/** 0.6: the /logic add command that makes this part again (sensors and actuators are written from their link). */
-	FString SpecCommand(const slg::Spec& Spec)
-	{
-		switch (Spec.kind)
-		{
-		case slg::Kind::Const: return FString::Printf(TEXT("add const %u"), static_cast<uint32>(Spec.p0));
-		case slg::Kind::Gate:
-		{
-			if (Spec.p0 == 1 && Spec.p1 == 1 && Spec.p2 == 1)
-			{
-				return TEXT("add not");
-			}
-			const TCHAR* Op = Spec.p0 == 0 ? TEXT("and") : (Spec.p0 == 1 ? TEXT("or") : TEXT("xor"));
-			const FString Name = Spec.p0 == 2 && Spec.p1 != 0 ? FString(TEXT("xnor")) : FString(Spec.p1 != 0 ? TEXT("n") : TEXT("")) + Op;
-			return FString::Printf(TEXT("add %s %u"), *Name, static_cast<uint32>(Spec.p2));
-		}
-		case slg::Kind::Delay: return FString::Printf(TEXT("add delay %u"), static_cast<uint32>(Spec.p0));
-		case slg::Kind::Compare: return Spec.p0 == 0 ? TEXT("add compare") : TEXT("add subtract");
-		case slg::Kind::Latch: return TEXT("add latch");
-		case slg::Kind::Toggle: return TEXT("add toggle");
-		case slg::Kind::Clock: return FString::Printf(TEXT("add clock %u %u"), static_cast<uint32>(Spec.p0), static_cast<uint32>(Spec.p1));
-		case slg::Kind::Edge: return Spec.p0 == 0 ? TEXT("add edge rising") : (Spec.p0 == 1 ? TEXT("add edge falling") : TEXT("add edge both"));
-		case slg::Kind::Pulse: return FString::Printf(TEXT("add pulse %u"), static_cast<uint32>(Spec.p0));
-		case slg::Kind::Counter:
-			return FString::Printf(TEXT("add counter %u %s"), static_cast<uint32>(Spec.p0), Spec.p1 == 0 ? TEXT("clamp") : TEXT("wrap"));
-		case slg::Kind::Random: return TEXT("add random");
-		case slg::Kind::DLatch: return TEXT("add dlatch");
-		case slg::Kind::Bit: return FString::Printf(TEXT("add bit %u"), static_cast<uint32>(Spec.p0));
-		case slg::Kind::Sensor:
-		case slg::Kind::Actuator:
-			break;
-		}
-		return FString();
-	}
-
-	/** 0.6: a template name: letters, digits, - and _, at most 40, lower case. Empty when it has anything else. */
-	FString TemplateName(const FString& Text)
-	{
-		if (Text.IsEmpty() || Text.Len() > 40)
-		{
-			return FString();
-		}
-		for (const TCHAR Char : Text)
-		{
-			if (!FChar::IsAlnum(Char) && Char != TEXT('-') && Char != TEXT('_'))
-			{
-				return FString();
-			}
-		}
-		return Text.ToLower();
-	}
-
-	/** 0.6: where /logic export writes templates on the server (shared by every world of this server). */
-	FString TemplateDir()
-	{
-		return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SatisfactoryLogic"), TEXT("Templates"));
-	}
-
-	/** 0.6: a pin of a template line: %k is the output of the k-th part the template made, %k.n its input n. */
-	FString TemplatePin(const slg::Pin& Pin, const TMap<uint32, int32>& Order)
-	{
-		const int32* K = Order.Find(static_cast<uint32>(Pin.component));
-		if (K == nullptr)
-		{
-			return FString();
-		}
-		return Pin.index == slg::kOut ? FString::Printf(TEXT("%%%d"), *K) : FString::Printf(TEXT("%%%d.%u"), *K, static_cast<uint32>(Pin.index));
-	}
-
-	/** 0.6: the built-in templates: name, the arguments they take, what they do, and their lines ($n = argument n). */
-	struct FSlgPreset
-	{
-		const TCHAR* Name;
-		const TCHAR* Arguments;
-		const TCHAR* What;
-		TArray<const TCHAR*> Lines;
-	};
-
-	const TArray<FSlgPreset>& Presets()
-	{
-		static const TArray<FSlgPreset> List = {
-			{ TEXT("hysteresis"), TEXT("<building> <low> <high> <switch>"),
-				TEXT("turns the switch on when the building holds fewer than <low> items and off at <high> or more"),
-				{ TEXT("sensor fill $1 <$2"), TEXT("sensor fill $1 >=$3"), TEXT("add latch"), TEXT("connect %1 %3.0"),
-				  TEXT("connect %2 %3.1"), TEXT("actuator switch $4"), TEXT("connect %3 %4.0") } },
-			{ TEXT("battery-backup"), TEXT("<pole or building> <low%> <high%> <switch>"),
-				TEXT("turns the backup plant's switch on when the batteries fall below <low%> and off at <high%>"),
-				{ TEXT("sensor battery $1 <$2"), TEXT("sensor battery $1 >=$3"), TEXT("add latch"), TEXT("connect %1 %3.0"),
-				  TEXT("connect %2 %3.1"), TEXT("actuator switch $4"), TEXT("connect %3 %4.0") } },
-			{ TEXT("blinker"), TEXT("<light>"), TEXT("blinks the light once a second"),
-				{ TEXT("add clock 10 5"), TEXT("actuator light $1"), TEXT("connect %1 %2.0") } },
-			{ TEXT("night-lights"), TEXT("<light or light panel>"), TEXT("turns the light on at night and off by day"),
-				{ TEXT("sensor day"), TEXT("add not"), TEXT("connect %1 %2.0"), TEXT("actuator light $1"), TEXT("connect %2 %3.0") } },
-			{ TEXT("unload-if-room"), TEXT("<freight platform or truck station> <container> <max items>"),
-				TEXT("unloads while the container holds fewer than <max items>, else switches to loading"),
-				{ TEXT("sensor fill $2 <$3"), TEXT("add not"), TEXT("connect %1 %2.0"), TEXT("actuator loadmode $1"),
-				  TEXT("connect %2 %3.0") } },
-		};
-		return List;
-	}
-
-	/** 0.6: a stable key for a player (unique net id, else the name) and the name to show. */
-	FString PlayerKey(const AFGPlayerController* Player)
-	{
-		const APlayerState* State = Player != nullptr ? Player->GetPlayerState<APlayerState>() : nullptr;
-		if (State == nullptr)
-		{
-			return TEXT("(server)");
-		}
-		const FUniqueNetIdRepl& Id = State->GetUniqueId();
-		return Id.IsValid() ? Id.ToString() : State->GetPlayerName();
-	}
-
-	FString PlayerLabel(const AFGPlayerController* Player)
-	{
-		const APlayerState* State = Player != nullptr ? Player->GetPlayerState<APlayerState>() : nullptr;
-		return State != nullptr ? State->GetPlayerName() : FString(TEXT("(server)"));
-	}
-
-	TArray<FString> UsageLines()
-	{
-		return {
-			TEXT("Satisfactory Logic 1.0.0 - signals are 0..15, one logic step every 0.1 s."),
-			TEXT("/logic ui  -> the logic panel on screen (buttons, live values, a command box) | values  -> every part's value now"),
-			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
-			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
-			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),
-			TEXT("/logic sensor fluid [building] | running [building] | lever|power0|power1 [switch]  (switches: /logic switches)"),
-			TEXT("/logic actuator standby [building] (runs while > 0) | light [building] | splitter left|center|right [building]"),
-			TEXT("/logic actuator [switch] <switch name or @n>  -> turns a power switch on (>0) or off (0)"),
-			TEXT("/logic sensor battery|load [building] [>=N%|<N%] | fuse [building]  -> the building's power circuit"),
-			TEXT("/logic actuator fuse [building]  -> resets the blown fuse of its circuit when the signal goes from 0 to > 0"),
-			TEXT("/logic sensor flow [pump or valve] [>=N%|<N%] | actuator valve [pump or valve]  -> 0 closed .. 15 fully open"),
-			TEXT("/logic sensor day | hour [>=H|<H]  -> the clock | actuator sign [sign]  -> the value replaces {v} in the sign's texts"),
-			TEXT("/logic sensor docked|transfer [station, platform, truck station or drone port]  -> 15 while docked / moving cargo"),
-			TEXT("/logic sensor signal [rail signal] (15 = clear) | railswitch [switch] (its position) | depot <item> [>=N|<N]"),
-			TEXT("/logic actuator loadmode [freight platform or truck station] (load > 0, unload 0) | railswitch [switch] (position)"),
-			TEXT("/logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N] | elevator [elevator]  (its floor)"),
-			TEXT("/logic actuator elevator [elevator]  -> sends the cabin to floor <signal> (0 the lowest) when the signal changes"),
-			TEXT("/logic sensor door [door] (15 = open) | actuator door [open] [door]  -> locked with 0, automatic (or held open) when > 0"),
-			TEXT("/logic sensor recipe <recipe> [machine] (15 = makes it) | nuclear [plant] (0 ok, 1 waste full, 2 fuel and waste differ)"),
-			TEXT("/logic actuator recipe <r0>,<r1>,... [machine]  -> recipe number <signal>, set once the machine is empty (no spaces)"),
-			TEXT("/logic actuator tx <channel> | sensor rx <channel>  -> wireless: rx reads the highest value sent on the channel"),
-			TEXT("/logic sensor fill ... /N | depot <item> /N  -> one step every N items (0-15), for counts bigger than 15"),
-			TEXT("/logic export <name> | import <name> [args] | preset [<name> args] | templates  -> save and reuse circuits"),
-			TEXT("/logic permissions [everyone|owners|admins]  -> who may change the logic (admins change it)"),
-			TEXT("/logic add const <0-15> | not | and|or|xor|nand|nor|xnor [inputs 1-8] | delay <1-255>"),
-			TEXT("/logic add compare | subtract | latch | toggle | clock <period> <high>"),
-			TEXT("/logic add edge [rising|falling|both] | pulse <steps 1-4096> | counter <max 1-15> [clamp|wrap] | random | dlatch | bit <0-3>"),
-			TEXT("/logic connect #<from> #<to>.<input>   e.g. connect #1 #3.0 = output of part 1 to input 0 of part 3"),
-			TEXT("/logic disconnect #a #b.n | remove #id | set #const <0-15>"),
-			TEXT("/logic pulse #sensor | level #sensor  -> how a sensor is read (only the instant it changes, or its level); not the pulse part"),
-			TEXT("/logic list | status | resync | clear confirm"),
-		};
-	}
-}
+using namespace SlgInternal;
 
 ASatisfactoryLogicSubsystem::ASatisfactoryLogicSubsystem()
 {
 	ReplicationPolicy = ESubsystemReplicationPolicy::SpawnOnServer;
 	PrimaryActorTick.bCanEverTick = false;
-	LogicSaveVersion = CurrentLogicSaveVersion;
+	// 0 = never saved. The save system leaves out a value that equals the default, which is how 1.0.0 lost its 2.
+	LogicSaveVersion = 0;
 }
 
 ASatisfactoryLogicSubsystem* ASatisfactoryLogicSubsystem::Get(UWorld* World)
@@ -1247,10 +102,12 @@ void ASatisfactoryLogicSubsystem::BeginPlay()
 	}
 	StartCore();
 	TryRegisterHandler();
+	GetWorldTimerManager().SetTimer(ViewTimer, this, &ASatisfactoryLogicSubsystem::UpdateViews, 0.25f, true);
 }
 
 void ASatisfactoryLogicSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(ViewTimer);
 	UnregisterHandler();
 	DestroyCore();
 	Super::EndPlay(EndPlayReason);
@@ -1267,6 +124,8 @@ void ASatisfactoryLogicSubsystem::StartCore()
 	DestroyCore();
 	bFrozen = false;
 	FrozenReason.Reset();
+	ReleasedSides.Reset();
+	++ViewRevision; // also when it ends frozen: an open window must hear of it
 
 	if (LogicSaveVersion > CurrentLogicSaveVersion)
 	{
@@ -1308,6 +167,19 @@ void ASatisfactoryLogicSubsystem::StartCore()
 		}
 	}
 	Runtime = Fresh;
+
+	// 1.1: a core built again knows nothing of the pieces and cables that are already in the world.
+	LastStructureHash = 0;
+	PieceByPart.Reset();
+	PendingPieces = Pieces;
+	PendingCables = Cables;
+	for (const TWeakObjectPtr<ASatisfactoryLogicCable>& Entry : Cables)
+	{
+		if (ASatisfactoryLogicCable* Cable = Entry.Get())
+		{
+			Cable->SetLinked(false);
+		}
+	}
 
 	UE_LOG(LogSatisfactoryLogic, Display,
 		TEXT("[SATLOGIC] event=CoreStarted components=%d wires=%d sensors=%d actuators=%d tick=%llu bindings=%d"),
@@ -1418,8 +290,15 @@ void ASatisfactoryLogicSubsystem::UnregisterHandler()
 // The adapter call (spec 02 section 7.1)
 // -------------------------------------------------------------------------------------------------------------------
 
-bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& OutValue) const
+bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& OutValue, int64* OutRaw) const
 {
+	const auto SetRaw = [OutRaw](int64 Raw)
+	{
+		if (OutRaw != nullptr)
+		{
+			*OutRaw = Raw;
+		}
+	};
 	if (Binding.Source == ESlgSensorSource::Day || Binding.Source == ESlgSensorSource::Hour)
 	{
 		// 0.4: the world's clock; no building.
@@ -1434,6 +313,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			return true;
 		}
 		const int32 Hours = FMath::Clamp(Time->GetHours(), 0, 23);
+		SetRaw(Hours);
 		if (Binding.Threshold >= 0)
 		{
 			const bool bAtLeast = Hours >= Binding.Threshold;
@@ -1455,9 +335,11 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 		}
 		if (Binding.Source == ESlgSensorSource::Coupons)
 		{
+			SetRaw(Sink->GetNumCoupons());
 			OutValue = CountReading(Sink->GetNumCoupons(), Binding.Threshold, Binding.bBelowThreshold);
 			return true;
 		}
+		SetRaw(PercentOf(Sink->GetProgressionTowardsNextCoupon(EResourceSinkTrack::RST_Default), 1.0));
 		OutValue = PercentReading(Sink->GetProgressionTowardsNextCoupon(EResourceSinkTrack::RST_Default), 1.0,
 			Binding.Threshold, Binding.bBelowThreshold);
 		return true;
@@ -1493,6 +375,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 		{
 			return false;
 		}
+		SetRaw(GameState->PlayerArray.Num());
 		OutValue = CountReading(GameState->PlayerArray.Num(), Binding.Threshold, Binding.bBelowThreshold);
 		return true;
 	}
@@ -1506,6 +389,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			return false;
 		}
 		const int64 Count = FMath::Max(Depot->GetNumItemsFromCentralStorage(Item), 0);
+		SetRaw(Count);
 		if (Binding.Scale > 0)
 		{
 			OutValue = static_cast<uint8>(FMath::Clamp<int64>(Count / Binding.Scale, 0, 15));
@@ -1525,7 +409,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 	{
 		// 0.2 sensors read any building; a dismantled one gives no reading and the logic keeps the last value.
 		AFGBuildable* Building = Binding.Target.Get();
-		if (!IsValid(Building))
+		if (!IsValid(Building) || Building->GetIsDismantled())
 		{
 			return false;
 		}
@@ -1543,6 +427,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			{
 				return false;
 			}
+			SetRaw(Items);
 			if (Binding.Scale > 0)
 			{
 				OutValue = static_cast<uint8>(FMath::Clamp<int64>(Items / Binding.Scale, 0, 15));
@@ -1565,8 +450,16 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			{
 				return false;
 			}
-			OutValue = static_cast<uint8>(slg::host::fullness(ToLitres(Reservoir->GetFluidContent()),
-				ToLitres(Reservoir->GetFluidContentMax())));
+			const int64 Content = ToLitres(Reservoir->GetFluidContent());
+			const int64 Capacity = ToLitres(Reservoir->GetFluidContentMax());
+			const int64 Percent = Capacity > 0 ? FMath::Clamp<int64>(Content * 100 / Capacity, 0, 100) : 0;
+			SetRaw(static_cast<int32>(Percent));
+			if (Binding.Threshold >= 0)
+			{
+				OutValue = ((Percent >= Binding.Threshold) != Binding.bBelowThreshold) ? 15 : 0;
+				return true;
+			}
+			OutValue = static_cast<uint8>(slg::host::fullness(Content, Capacity));
 			return true;
 		}
 		case ESlgSensorSource::Running:
@@ -1596,6 +489,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			if (Binding.Source == ESlgSensorSource::Battery)
 			{
 				const bool bBatteries = Circuit->HasBatteries();
+				SetRaw(bBatteries ? PercentOf(Circuit->GetBatterySumPowerStore(), Circuit->GetBatterySumPowerStoreCapacity()) : 0);
 				OutValue = PercentReading(bBatteries ? Circuit->GetBatterySumPowerStore() : 0.0,
 					bBatteries ? Circuit->GetBatterySumPowerStoreCapacity() : 0.0, Binding.Threshold, Binding.bBelowThreshold);
 				return true;
@@ -1604,6 +498,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			// history has filled up.
 			FPowerCircuitStats Stats;
 			Circuit->GetStats(Stats);
+			SetRaw(PercentOf(Stats.PowerConsumed, Stats.PowerProductionCapacity));
 			OutValue = PercentReading(Stats.PowerConsumed, Stats.PowerProductionCapacity, Binding.Threshold,
 				Binding.bBelowThreshold);
 			return true;
@@ -1615,6 +510,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			{
 				return false;
 			}
+			SetRaw(PercentOf(Pump->GetIndicatorFlowPct(), 1.0));
 			OutValue = PercentReading(Pump->GetIndicatorFlowPct(), 1.0, Binding.Threshold, Binding.bBelowThreshold);
 			return true;
 		}
@@ -1698,7 +594,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 	}
 
 	AFGBuildableCircuitSwitch* Switch = Binding.Switch.Get();
-	if (!IsValid(Switch))
+	if (!IsValid(Switch) || Switch->GetIsDismantled())
 	{
 		return false;
 	}
@@ -1732,12 +628,27 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		// a light off with the default 0. Acknowledged without writing; connecting an input delivers the real value.
 		Binding.bWasOn = false; // a fuse reset sees the next connected high signal as a rise
 		Binding.ChannelValue = 0; // a tx output with nothing connected sends 0
+		if (Binding.bSplitterOverride)
+		{
+			// 1.1: no signal will ever end the override now, so the player's own rules go back at once.
+			AFGBuildableSplitterSmart* Splitter = Cast<AFGBuildableSplitterSmart>(Binding.Target.Get());
+			if (IsValid(Splitter) && Splitter->HasAuthority())
+			{
+				Splitter->SetSortRules(Binding.SavedSortRules);
+			}
+			Binding.bSplitterOverride = false;
+			Binding.SavedSortRules.Reset();
+		}
 		return true;
 	}
 	if (Binding.ActuatorKind == ESlgActuatorKind::PowerSwitch)
 	{
 		AFGBuildableCircuitSwitch* Switch = Binding.Switch.Get();
-		if (!IsValid(Switch) || !Switch->HasAuthority())
+		if (!IsValid(Switch) || Switch->GetIsDismantled())
+		{
+			return true; // 1.1: gone for good; accepted, so it is not tried again on every call
+		}
+		if (!Switch->HasAuthority())
 		{
 			return false;
 		}
@@ -1756,7 +667,11 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 	}
 
 	AFGBuildable* Building = Binding.Target.Get();
-	if (!IsValid(Building) || !Building->HasAuthority())
+	if (!IsValid(Building) || Building->GetIsDismantled())
+	{
+		return true; // the machine was dismantled: the piece says so (ESlgPieceStatus::TargetGone)
+	}
+	if (!Building->HasAuthority())
 	{
 		return false;
 	}
@@ -2037,6 +952,9 @@ void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*Buil
 		ApplyPendingRestores();
 	}
 
+	// 1.1: placed pieces and cables join the core here, between two calls of the driver.
+	DrainPending();
+
 	// 3. The only float in the adapter: dt in whole microseconds; NaN or negative is 0.
 	const double Dt = static_cast<double>(DeltaSeconds);
 	uint32 DtMicros = 0;
@@ -2155,6 +1073,7 @@ void ASatisfactoryLogicSubsystem::RemoveBindingsOf(int64 ComponentId)
 	}
 	Bindings.RemoveAll([ComponentId](const FSlgBinding& Binding) { return Binding.ComponentId == ComponentId; });
 	PartOwners.RemoveAll([ComponentId](const FSlgPartOwner& Entry) { return Entry.ComponentId == ComponentId; });
+	ReleasedSides.Remove(ComponentId);
 }
 
 bool ASatisfactoryLogicSubsystem::IsAdmin(AFGPlayerController* Player) const
@@ -2187,14 +1106,18 @@ bool ASatisfactoryLogicSubsystem::CanTouch(int64 ComponentId, AFGPlayerControlle
 		return true;
 	}
 	const FString Key = PlayerKey(Player);
-	for (const FSlgPartOwner& Entry : PartOwners)
+	const FSlgPartOwner* Recorded = PartOwners.FindByPredicate([ComponentId](const FSlgPartOwner& Entry)
 	{
-		if (Entry.ComponentId == ComponentId)
-		{
-			return Entry.OwnerId == Key;
-		}
+		return Entry.ComponentId == ComponentId;
+	});
+	if (Recorded != nullptr && Recorded->OwnerId != PlayerKey(nullptr))
+	{
+		return Recorded->OwnerId == Key;
 	}
-	return false; // made before 0.6 (no owner recorded): admins only
+	// Nobody was known when the part was made (the gates of 1.0.0, a builder who was not connected): the building of a
+	// placed piece remembers who built it. A part without one: admins only.
+	ASatisfactoryLogicGate* Piece = FindPiece(ComponentId);
+	return Piece != nullptr && Piece->GetBuilderHandle().IsValid() && Player->IsSameAccount(Piece->GetBuilderHandle());
 }
 
 FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, bool& bOutNamed) const
@@ -2230,7 +1153,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 		case ESlgSensorSource::PowerSide1: return TEXT("sensor power1") + NeedRef();
 		case ESlgSensorSource::FillInput: return TEXT("sensor fill in") + NeedRef() + Threshold(TEXT(""));
 		case ESlgSensorSource::FillOutput: return TEXT("sensor fill out") + NeedRef() + Threshold(TEXT(""));
-		case ESlgSensorSource::Fluid: return TEXT("sensor fluid") + NeedRef();
+		case ESlgSensorSource::Fluid: return TEXT("sensor fluid") + NeedRef() + Threshold(TEXT("%"));
 		case ESlgSensorSource::Running: return TEXT("sensor running") + NeedRef();
 		case ESlgSensorSource::Battery: return TEXT("sensor battery") + NeedRef() + Threshold(TEXT("%"));
 		case ESlgSensorSource::Fuse: return TEXT("sensor fuse") + NeedRef();
@@ -2272,7 +1195,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 	case ESlgActuatorKind::PowerSwitch: return TEXT("actuator switch") + NeedRef();
 	case ESlgActuatorKind::Standby: return TEXT("actuator standby") + NeedRef();
 	case ESlgActuatorKind::Splitter:
-		return FString(TEXT("actuator splitter ")) + SplitterOutputName(Binding.SplitterOutput) + NeedRef();
+		return FString::Printf(TEXT("actuator splitter %d"), Binding.SplitterOutput) + NeedRef();
 	case ESlgActuatorKind::Light: return TEXT("actuator light") + NeedRef();
 	case ESlgActuatorKind::FuseReset: return TEXT("actuator fuse") + NeedRef();
 	case ESlgActuatorKind::Valve: return TEXT("actuator valve") + NeedRef();
@@ -2550,8 +1473,8 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 	case ESlgActuatorKind::Standby:
 		return FString::Printf(TEXT(" -> standby of %s (runs when > 0)"), *BuildingLabel(Binding.Target.Get()));
 	case ESlgActuatorKind::Splitter:
-		return FString::Printf(TEXT(" -> %s: everything to %s (OutputIndex %d) when > 0%s"),
-			*BuildingLabel(Binding.Target.Get()), SplitterOutputName(Binding.SplitterOutput), Binding.SplitterOutput,
+		return FString::Printf(TEXT(" -> %s: everything to %s when > 0%s"),
+			*BuildingLabel(Binding.Target.Get()), *SlgKinds::SplitterSideText(Binding.Target.Get(), Binding.SplitterOutput),
 			Binding.bSplitterOverride ? TEXT(", ACTIVE") : TEXT(""));
 	case ESlgActuatorKind::Light:
 		return FString::Printf(TEXT(" -> light %s"), *BuildingLabel(Binding.Target.Get()));
@@ -2637,6 +1560,10 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(TEXT("Only server admins can do that while /logic permissions is owners."));
 			return Out;
 		}
+	}
+	if (!bLookOnly)
+	{
+		++ViewRevision; // names, links and owners are part of what the windows show
 	}
 	// The reason a player may not touch a part (Owners mode), or empty when they may.
 	auto Refusal = [this, Player](int64 Id) -> FString
@@ -2730,6 +1657,21 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			return false;
 		}
 		return true;
+	};
+
+	// 1.1: the cables whose wire a command has just removed go away; their ore belongs to whoever ran it.
+	auto TellLostCables = [this, Player, &Out]()
+	{
+		bool bGivenBack = false;
+		const int32 Lost = ReconcileStructure(Player, &bGivenBack);
+		if (Lost > 0 && bGivenBack)
+		{
+			Out.Add(FString::Printf(TEXT("%d placed cable(s) removed; what they cost was given back to you."), Lost));
+		}
+		else if (Lost > 0)
+		{
+			Out.Add(FString::Printf(TEXT("%d placed cable(s) removed; their Iron Ore is lost, there was no player to give it to."), Lost));
+		}
 	};
 
 	auto AddPart = [this, Player, &Sim, &Apply, &Out](const slg::Spec& Spec) -> slg::ComponentId
@@ -2984,6 +1926,12 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			bool bBelow = false;
 			int32 Scale = 0;
 			if (Kind == TEXT("fill") && To > From && ParseThreshold(Args[To - 1], Threshold, bBelow))
+			{
+				Link.Threshold = Threshold;
+				Link.bBelowThreshold = bBelow;
+				--To;
+			}
+			else if (Kind == TEXT("fluid") && To > From && ParsePercent(Args[To - 1], 100, Threshold, bBelow))
 			{
 				Link.Threshold = Threshold;
 				Link.bBelowThreshold = bBelow;
@@ -3746,6 +2694,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				// An actuator got a new input: deliver every output once, so it follows the logic right away.
 				Driver.resync();
 			}
+			TellLostCables();
 		}
 		return Out;
 	}
@@ -3761,6 +2710,11 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		if (const FString Why = Refusal(Id); !Why.IsEmpty())
 		{
 			Out.Add(Why);
+			return Out;
+		}
+		if (FindPiece(Id) != nullptr)
+		{
+			Out.Add(FString::Printf(TEXT("#%d is a placed building: dismantle it to remove it."), Id));
 			return Out;
 		}
 		slg::EditBatch Batch = Sim.newBatch();
@@ -3960,8 +2914,11 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				ReleaseBinding(Binding);
 			}
 			Bindings.Reset();
-			PartOwners.Reset();
+			ReleasedSides.Reset();
+			// The placed pieces get new parts in the next drain and take their owners along.
+			PartOwners.RemoveAll([this](const FSlgPartOwner& Entry) { return FindPiece(Entry.ComponentId) == nullptr; });
 			Out.Add(TEXT("All logic removed. Switches, machines and lights keep their current state; overridden splitters get their own rules back."));
+			TellLostCables();
 		}
 		return Out;
 	}

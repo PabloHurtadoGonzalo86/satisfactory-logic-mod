@@ -1,0 +1,13 @@
+# kills: T15
+# M135: outputOf devuelve el estado crudo de un Random en vez de su salida
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -388,7 +388,7 @@
+     case Kind::Pulse:
+       return loadU16(state) > 0 ? Signal{15} : Signal{0};
+     case Kind::Random:
+-      return internal::randomOutput(loadU64(state));
++      return state[0] & 15;
+   }
+   return std::nullopt;
+ }

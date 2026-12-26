@@ -14,8 +14,11 @@
 #include "FGBuildSubCategory.h"
 #include "FGRecipe.h"
 #include "Resources/FGBuildingDescriptor.h"
+#include "SatisfactoryLogicTypes.h"
 #include "SatisfactoryLogicBuildables.generated.h"
 
+class AFGPlayerController;
+class ASatisfactoryLogicCable;
 class UStaticMeshComponent;
 
 /** The "Logic" tab of the build menu. */
@@ -76,9 +79,9 @@ public:
 };
 
 /**
- * The base of every logic gate building. Placing one makes a part in the logic core (the same as /logic add), its
- * number is saved with the building and shown when you look at it, and dismantling it removes the part and its
- * connections. Wire it with /logic connect #<from> #<to> or the panel.
+ * The base of every logic piece: the gates of 0.9.1 and, since 1.1, the sensor, output and lever. Placing one makes a
+ * part in the logic core, its number is saved with the building, and dismantling it removes the part and its cables.
+ * PartId is saved on this very class: do not move it, and do not put a new parent between this class and AFGBuildable.
  */
 UCLASS(Abstract)
 class SATISFACTORYLOGIC_API ASatisfactoryLogicGate : public AFGBuildable
@@ -88,7 +91,10 @@ public:
 	ASatisfactoryLogicGate();
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type endPlayReason) override;
 	virtual void Dismantle_Implementation() override;
+	virtual void GetChildDismantleActors_Implementation(TArray<AActor*>& out_ChildDismantleActors) const override;
+	virtual void PostSerializedFromBlueprint(bool isBlueprintWorld = false) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	//~ Begin IFGUseableInterface
@@ -99,24 +105,84 @@ public:
 	virtual FText GetLookAtDecription_Implementation(class AFGCharacterPlayer* byCharacter, const FUseState& state) const override;
 	//~ End IFGUseableInterface
 
+	ESlgPieceKind GetPieceKind() const { return Kind; }
+
+	/** The ports of this kind of piece, the same on every machine. */
+	TConstArrayView<FSlgPortDef> GetPorts() const;
+	/** The port of a core pin, or null. */
+	const FSlgPortDef* FindPort(uint8 Pin) const;
+	/** In world space; the piece's own location for a pin it does not have. */
+	FVector GetPortLocation(uint8 Pin) const;
+	/** The index in GetPorts() of the port nearest to a point, or INDEX_NONE. */
+	int32 FindNearestPort(const FVector& World, TOptional<bool> bWantOutput) const;
+
+	const FSlgPieceView& GetView() const { return View; }
+	int32 GetPartId() const { return PartId; }
+	/** Who built it; the game's own getter is protected. */
+	FPlayerInfoHandle GetBuilderHandle() { return GetBuiltBy(); }
+
+	/** Server. */
+	void SetPartId(int32 InPartId);
+	/** Server: call it only when something changed; every call replicates. */
+	void SetView(const FSlgPieceView& InView);
+
+	/** The machine the piece was placed on, until its link is chosen. Replicated, never saved: only a suggestion. */
+	AFGBuildable* GetSuggestedTarget() const { return SuggestedTarget; }
+	void SetSuggestedTarget(AFGBuildable* Building) { SuggestedTarget = Building; }
+
+	/** Cables tell their two ends; both the server and the clients keep the list. */
+	void AddCable(ASatisfactoryLogicCable* Cable);
+	void RemoveCable(ASatisfactoryLogicCable* Cable);
+	TArray<ASatisfactoryLogicCable*> GetCables() const;
+
+	/** Both sides: the view, the part number or a cable changed. */
+	FSimpleMulticastDelegate OnViewChanged;
+
+	/** Server, set by the hologram before BeginPlay: who owns the part this piece is about to make. */
+	TWeakObjectPtr<AFGPlayerController> Builder;
+
+	/** Server: the core refused to make the part. */
+	bool bPartFailed = false;
+
+	/** Server: when the view was last sent, and when a lever was last flipped (world seconds). */
+	double LastRawSeconds = -1.0;
+	double LastFlipSeconds = -1.0;
+
 protected:
-	/** Called by each subclass constructor: names it, says which /logic add line makes its part, and picks its mesh. */
-	void ConfigureGate(const TCHAR* Title, const TCHAR* Description, const TCHAR* AddLine, const TCHAR* MeshPath);
+	/** Called by each subclass constructor: names it, says what it is, picks its mesh and hangs the port markers on it. */
+	void ConfigureGate(const TCHAR* Title, const TCHAR* Description, ESlgPieceKind InKind, const TCHAR* MeshPath);
 
 private:
-	void CreatePart();
+	void RegisterWithSubsystem();
+	void RefreshLamp();
+
+	UFUNCTION()
+	void OnRep_View();
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> Mesh;
 
-	/** The /logic add arguments that make this gate's part, e.g. "and 2". */
-	FString AddLine;
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> PortMarkers;
+
+	/** Shown only while the piece is ON, so the cue does not depend on a material that takes colours. */
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Lamp;
+
+	ESlgPieceKind Kind = ESlgPieceKind::None;
 
 	/** The part number in the logic core, 0 until it has been made. Saved with the building. */
-	UPROPERTY(SaveGame, Replicated)
+	UPROPERTY(SaveGame, ReplicatedUsing = OnRep_View)
 	int32 PartId = 0;
 
-	int32 CreateAttempts = 0;
+	UPROPERTY(ReplicatedUsing = OnRep_View)
+	FSlgPieceView View;
+
+	UPROPERTY(ReplicatedUsing = OnRep_View)
+	TObjectPtr<AFGBuildable> SuggestedTarget = nullptr;
+
+	TArray<TWeakObjectPtr<ASatisfactoryLogicCable>> AttachedCables;
+
 	FTimerHandle RetryTimer;
 };
 

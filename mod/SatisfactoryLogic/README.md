@@ -1,10 +1,18 @@
-# SatisfactoryLogic (plugin de Unreal, versión 1.0.0)
+# SatisfactoryLogic (plugin de Unreal, versión 1.1.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. Desde la 0.9
 aporta además un Terminal y ocho puertas como edificios, con mallas del propio juego (sin modelos 3D nuevos): las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**1.1.0 (26-dic-2026): circuitos a mano; sin compilar todavía; no instalada; sin probar en el juego.** Se colocan
+piezas (Sensor, puertas, Palanca, Salida), se unen con **Cable lógico** en dos clics (bola = salida, cubo = entrada) y
+la tecla «usar» abre una ventana en español o inglés para elegir la máquina, el número y el lado del divisor. El
+Terminal enseña todas las piezas con su ON/OFF; la consola de la 1.0.0 sigue en la pestaña «Avanzado». Dos hitos
+nuevos de Tier 0 (10 de mineral de hierro cada uno): «Easy Circuits» y «Cables». `/logic selftest`, solo desde la
+consola del servidor y sin nadie conectado, comprueba piezas y cables. La vista dibujada del circuito queda para más
+adelante.
 
 **1.0.0 (19-dic-2026): versión de publicación en ficsit.app** (`Version` 1, `SemVersion` 1.0.0, ya no beta). Mismo código que la 0.9.1 (compilada e instalada en el servidor el 19-dic-2026), solo cambian los números de versión; el Terminal y las puertas siguen **sin probar en el juego**.
 
@@ -115,7 +123,7 @@ Resultado: las luces se encienden solo si la palanca `boton` está encendida **y
 | `sensor lever\|power0\|power1 <interruptor>` | entrada desde un interruptor | ninguna |
 | `actuator <interruptor>` (o `actuator switch <interruptor>`) | salida a un interruptor | 0 |
 | `sensor fill [in\|out] [edificio] [>=N\|<N]` | 0.2: lo lleno que está un inventario (0–15) o 15/0 contra N objetos | ninguna |
-| `sensor fluid [edificio]` | 0.2: lo lleno que está un depósito de fluidos (0–15) | ninguna |
+| `sensor fluid [edificio] [>=N%\|<N%]` | 0.2: lo lleno que está un depósito de fluidos (0–15); 1.1: con porcentaje, 15 o 0 | ninguna |
 | `sensor running [edificio]` | 0.2: 15 si la máquina está produciendo, si no 0 | ninguna |
 | `actuator standby [edificio]` | 0.2: la máquina funciona con > 0 y queda en standby con 0 | 0 |
 | `actuator splitter left\|center\|right [divisor]` | 0.2: con > 0 todo el divisor inteligente va a esa salida | 0 |

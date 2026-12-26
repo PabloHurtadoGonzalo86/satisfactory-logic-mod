@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-SOURCE = Path("mod/SatisfactoryLogic/Source/SatisfactoryLogic/Private/SatisfactoryLogicSubsystem.cpp")
+SOURCE = Path("mod/SatisfactoryLogic/Source/SatisfactoryLogic/Private/SatisfactoryLogicInternal.cpp")
 MAKES = ("add", "sensor", "actuator")
 
 

@@ -18,6 +18,8 @@ bien. Base: [investigación de publicación](research/publishing-and-policy.md) 
   zips por plataforma. No hay `WindowsServer`: un servidor dedicado de Windows no podrá usarlo hasta que la CI lo
   compile.
 
+Los textos de la 1.1.0 están en [notas de la 1.1.0](notas-1.1.0.md).
+
 ## En ficsit.app
 
 1. Entrar con GitHub. *Mods → New Mod*, referencia **`SatisfactoryLogic`** (no se puede cambiar nunca y tiene que

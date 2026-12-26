@@ -1,0 +1,13 @@
+# kills: T15
+# M132: judgeCable deja unir la salida de una pieza con su propia entrada
+--- a/core/src/wiring.cpp
++++ b/core/src/wiring.cpp
+@@ -15,7 +15,7 @@
+   if (!internal::pinExists(comps[slotA].second, a.index) || !internal::pinExists(comps[slotB].second, b.index)) {
+     return CableVerdict::BadPin;
+   }
+-  if (a.component == b.component) return CableVerdict::SamePart;
++  if (a == b) return CableVerdict::SamePart;
+   if ((a.index == kOut) == (b.index == kOut)) return CableVerdict::NotOutputToInput;
+ 
+   const Pin output = a.index == kOut ? a : b;

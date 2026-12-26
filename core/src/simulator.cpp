@@ -360,4 +360,37 @@ std::uint64_t Simulator::stateHash() const noexcept {
   return hash.value();
 }
 
+// The outputs of phase A once more, on purpose: step() stays the text the mutants patch, and a step must not pay for a
+// lookup by id.
+std::optional<Signal> Simulator::outputOf(ComponentId id) const noexcept {
+  const std::size_t at = internal::findSlot(netlist_.components(), id);
+  if (at == internal::kNoSlot) return std::nullopt;
+  const detail::Slot& slot = slots_[at];
+  const std::uint8_t* state = state_.data() + slot.stateOffset;
+  switch (slot.kind) {
+    case Kind::Const:
+      return static_cast<Signal>(slot.p0);
+    case Kind::Sensor:
+      return std::nullopt;
+    case Kind::Actuator:
+    case Kind::Gate:
+    case Kind::Delay:
+    case Kind::Compare:
+    case Kind::Latch:
+    case Kind::Toggle:
+    case Kind::Edge:
+    case Kind::Counter:
+    case Kind::DLatch:
+    case Kind::Bit:
+      return state[0];
+    case Kind::Clock:
+      return loadU16(state) + slot.p1 >= slot.p0 ? Signal{15} : Signal{0};
+    case Kind::Pulse:
+      return loadU16(state) > 0 ? Signal{15} : Signal{0};
+    case Kind::Random:
+      return internal::randomOutput(loadU64(state));
+  }
+  return std::nullopt;
+}
+
 }  // namespace slg

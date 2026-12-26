@@ -1,0 +1,13 @@
+# kills: T15
+# M136: outputOf dice 0 para un Sensor, cuyo valor no está en el estado
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -371,7 +371,7 @@
+     case Kind::Const:
+       return static_cast<Signal>(slot.p0);
+     case Kind::Sensor:
+-      return std::nullopt;
++      return Signal{0};
+     case Kind::Actuator:
+     case Kind::Gate:
+     case Kind::Delay:

@@ -1,0 +1,13 @@
+# kills: T15
+# M146: el orden de los circuitos es el de su mayor id
+--- a/core/src/layout.cpp
++++ b/core/src/layout.cpp
+@@ -111,7 +111,7 @@
+   for (const Link& link : graph.links) {
+     const std::size_t x = rootOf(link.from);
+     const std::size_t y = rootOf(link.to);
+-    parent[std::max(x, y)] = std::min(x, y);
++    parent[std::min(x, y)] = std::max(x, y);
+   }
+   for (std::size_t i = 0; i < parent.size(); ++i) parent[i] = rootOf(i);
+   return parent;

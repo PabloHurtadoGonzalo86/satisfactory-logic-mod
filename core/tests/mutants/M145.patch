@@ -1,0 +1,13 @@
+# kills: T15
+# M145: las filas de una columna van al revés que sus conductores
+--- a/core/src/layout.cpp
++++ b/core/src/layout.cpp
+@@ -154,7 +154,7 @@
+     while (end < count && band[order[end]] == band[head] && cells[order[end]].column == cells[head].column) ++end;
+     std::stable_sort(order.begin() + static_cast<std::ptrdiff_t>(begin), order.begin() + static_cast<std::ptrdiff_t>(end),
+                      [&rowSum, &rowCount](std::size_t x, std::size_t y) {
+-                       return rowSum[x] * rowCount[y] < rowSum[y] * rowCount[x];
++                       return rowSum[x] * rowCount[y] > rowSum[y] * rowCount[x];
+                      });
+     for (std::size_t i = begin; i < end; ++i) {
+       const std::size_t node = order[i];
