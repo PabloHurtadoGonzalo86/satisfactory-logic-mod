@@ -118,6 +118,8 @@ public:
 
 	const FSlgPieceView& GetView() const { return View; }
 	int32 GetPartId() const { return PartId; }
+	/** Who built it; the game's own getter is protected. */
+	FPlayerInfoHandle GetBuilderHandle() { return GetBuiltBy(); }
 
 	/** Server. */
 	void SetPartId(int32 InPartId);

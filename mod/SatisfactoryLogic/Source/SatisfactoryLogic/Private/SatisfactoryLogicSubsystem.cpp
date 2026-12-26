@@ -1117,7 +1117,7 @@ bool ASatisfactoryLogicSubsystem::CanTouch(int64 ComponentId, AFGPlayerControlle
 	// Nobody was known when the part was made (the gates of 1.0.0, a builder who was not connected): the building of a
 	// placed piece remembers who built it. A part without one: admins only.
 	ASatisfactoryLogicGate* Piece = FindPiece(ComponentId);
-	return Piece != nullptr && Piece->GetBuiltBy().IsValid() && Player->IsSameAccount(Piece->GetBuiltBy());
+	return Piece != nullptr && Piece->GetBuilderHandle().IsValid() && Player->IsSameAccount(Piece->GetBuilderHandle());
 }
 
 FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, bool& bOutNamed) const

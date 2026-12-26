@@ -192,7 +192,7 @@ namespace SlgApiLocal
 				return Player;
 			}
 		}
-		const FPlayerInfoHandle BuiltBy = Piece->GetBuiltBy();
+		const FPlayerInfoHandle BuiltBy = Piece->GetBuilderHandle();
 		const UWorld* World = Piece->GetWorld();
 		if (BuiltBy.IsValid() && World != nullptr)
 		{
@@ -401,7 +401,7 @@ void ASatisfactoryLogicSubsystem::EnsurePart(ASatisfactoryLogicGate* Piece)
 	// The hologram asks this for a piece placed by hand; a pasted one arrives here unasked. Only for a piece that never had
 	// a part: one that lost it was allowed once. A builder who is known but not connected waits, as he was refused before.
 	if (OldId <= 0 && Permission == ESlgPermission::Admins
-		&& (Player != nullptr ? !IsAdmin(Player) : Piece->GetBuiltBy().IsValid()))
+		&& (Player != nullptr ? !IsAdmin(Player) : Piece->GetBuilderHandle().IsValid()))
 	{
 		if (!Piece->bPartFailed)
 		{
