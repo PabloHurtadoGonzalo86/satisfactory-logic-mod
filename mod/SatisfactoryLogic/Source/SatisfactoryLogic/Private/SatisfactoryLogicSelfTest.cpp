@@ -1,6 +1,10 @@
-// /logic selftest (1.1): checks on a real server what no test of the core can reach: that placed pieces and cables make
+// Console command SatLogic.SelfTest (1.1): checks on a real server what no test of the core can reach: that placed pieces and cables make
 // the right parts and wires, and that everything goes away again. It uses the same functions as the players. The world
 // may be paused (a server does that when it is empty), so every step that normally waits for a tick is called here.
+// It is a console command because chat commands only ever come from a player, and it refuses to run with players:
+//   SatLogic.SelfTest          builds, checks and removes everything in one go
+//   SatLogic.SelfTest keep     leaves a small circuit behind; then save and restart the server
+//   SatLogic.SelfTest finish   checks that circuit after the restart and removes it
 
 #include "SatisfactoryLogicSubsystem.h"
 
@@ -14,6 +18,7 @@
 #include "Engine/World.h"
 #include "FGBuildableSubsystem.h"
 #include "FGDismantleInterface.h"
+#include "HAL/IConsoleManager.h"
 #include "Resources/FGWildCardDescriptor.h"
 #include "Resources/FGBuildingDescriptor.h"
 #include "UObject/SoftObjectPath.h"
@@ -41,7 +46,7 @@ namespace SlgSelfTestLocal
 		}
 	};
 
-	AFGBuildable* Spawn(UWorld* World, UClass* BuildingClass, int32 Place)
+	AFGBuildable* Spawn(UWorld* World, UClass* BuildingClass, int32 Place, TSubclassOf<UFGRecipe> Recipe = nullptr)
 	{
 		AFGBuildableSubsystem* Buildables = AFGBuildableSubsystem::Get(World);
 		if (Buildables == nullptr || BuildingClass == nullptr)
@@ -52,6 +57,10 @@ namespace SlgSelfTestLocal
 		AFGBuildable* Building = Buildables->BeginSpawnBuildable(BuildingClass, Where);
 		if (Building != nullptr)
 		{
+			if (Recipe != nullptr)
+			{
+				Building->SetBuiltWithRecipe(Recipe);
+			}
 			Building->FinishSpawning(Where);
 		}
 		return Building;
@@ -271,4 +280,146 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 		Report.Passed, Report.Failed));
 	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=SelfTest passed=%d failed=%d"), Report.Passed, Report.Failed);
 	return Report.Lines;
+}
+
+TArray<FString> ASatisfactoryLogicSubsystem::RunSaveTest(bool bFinish)
+{
+	using namespace SlgSelfTestLocal;
+	UWorld* World = GetWorld();
+	if (World == nullptr || !HasAuthority() || Runtime == nullptr || bFrozen)
+	{
+		return { FString(TEXT("The logic is not running; nothing was tested.")) };
+	}
+	if (World->GetNumPlayerControllers() > 0)
+	{
+		return { FString(TEXT("The self-test builds and removes things: run it only when nobody is connected.")) };
+	}
+	DrainPending();
+
+	// What stands at the test place now. Nobody builds there: it is 1.8 km up.
+	TArray<ASatisfactoryLogicGate*> Found;
+	for (const TWeakObjectPtr<ASatisfactoryLogicGate>& Entry : Pieces)
+	{
+		if (ASatisfactoryLogicGate* Piece = Entry.Get(); !IsGone(Piece) && FVector::Dist(Piece->GetActorLocation(), Site) < 5000.0)
+		{
+			Found.Add(Piece);
+		}
+	}
+
+	FReport Report;
+	if (!bFinish)
+	{
+		if (Found.Num() > 0)
+		{
+			return { FString(TEXT("The pieces of an earlier test are still there: run it with finish first.")) };
+		}
+		ASatisfactoryLogicGate* Lever = Cast<ASatisfactoryLogicGate>(
+			Spawn(World, ASatisfactoryLogicLever::StaticClass(), 0, USatisfactoryLogicRecipeLever::StaticClass()));
+		ASatisfactoryLogicGate* Not = Cast<ASatisfactoryLogicGate>(
+			Spawn(World, ASatisfactoryLogicGateNot::StaticClass(), 1, USatisfactoryLogicRecipeGateNot::StaticClass()));
+		ASatisfactoryLogicGate* Output = Cast<ASatisfactoryLogicGate>(
+			Spawn(World, ASatisfactoryLogicOutput::StaticClass(), 2, USatisfactoryLogicRecipeOutput::StaticClass()));
+		DrainPending();
+		Report.Check(!IsGone(Lever) && !IsGone(Not) && !IsGone(Output), TEXT("three pieces for the save"));
+		if (Report.Failed == 0)
+		{
+			Report.Check(SpawnCable(Lever, Not, 0, nullptr) == ESlgResult::Ok, TEXT("a cable from the lever to the NOT"));
+			Report.Check(SpawnCable(Not, Output, 0, nullptr) == ESlgResult::Ok, TEXT("a cable from the NOT to the output"));
+			DrainPending();
+		}
+		Report.Lines.Add(TEXT("Now save, restart the server and run it with finish."));
+	}
+	else
+	{
+		TArray<ASatisfactoryLogicCable*> FoundCables;
+		for (const TWeakObjectPtr<ASatisfactoryLogicCable>& Entry : Cables)
+		{
+			if (ASatisfactoryLogicCable* Cable = Entry.Get(); !IsGone(Cable)
+				&& (Found.Contains(Cable->GetFrom()) || Found.Contains(Cable->GetTo())))
+			{
+				FoundCables.Add(Cable);
+			}
+		}
+		bool bAllParts = true;
+		for (const ASatisfactoryLogicGate* Piece : Found)
+		{
+			bAllParts = bAllParts && Piece->GetPartId() > 0 && FindPiece(Piece->GetPartId()) == Piece;
+		}
+		Report.Check(Found.Num() == 3, TEXT("three pieces came back from the save"));
+		Report.Check(bAllParts, TEXT("each one still has its own part"));
+		Report.Check(FoundCables.Num() == 2, TEXT("two cables came back from the save"));
+		bool bLeverToNot = false;
+		bool bNotToOutput = false;
+		for (const ASatisfactoryLogicCable* Cable : FoundCables)
+		{
+			const bool bFromLever = Cast<ASatisfactoryLogicLever>(Cable->GetFrom()) != nullptr;
+			const bool bToOutput = Cast<ASatisfactoryLogicOutput>(Cable->GetTo()) != nullptr;
+			const bool bFromNot = Cast<ASatisfactoryLogicGateNot>(Cable->GetFrom()) != nullptr;
+			const bool bToNot = Cast<ASatisfactoryLogicGateNot>(Cable->GetTo()) != nullptr;
+			bLeverToNot = bLeverToNot || (Cable->IsLinked() && bFromLever && bToNot);
+			bNotToOutput = bNotToOutput || (Cable->IsLinked() && bFromNot && bToOutput);
+		}
+		Report.Check(bLeverToNot && bNotToOutput, TEXT("both cables join the same pieces and carry a signal wire"));
+		const size_t PartsBefore = Runtime->Sim.netlist().components().size();
+		const size_t WiresBefore = Runtime->Sim.netlist().wires().size();
+		const size_t FoundParts = static_cast<size_t>(Found.Num());
+		for (ASatisfactoryLogicGate* Piece : Found)
+		{
+			Dismantle(Piece);
+		}
+		DrainPending();
+		DestroyDoomedCables();
+		bool bCablesGone = true;
+		for (const ASatisfactoryLogicCable* Cable : FoundCables)
+		{
+			bCablesGone = bCablesGone && IsGone(Cable);
+		}
+		Report.Check(bCablesGone, TEXT("removing the pieces removes their cables"));
+		Report.Check(Runtime->Sim.netlist().components().size() + FoundParts == PartsBefore
+			&& Runtime->Sim.netlist().wires().size() + 2 == WiresBefore, TEXT("nothing else was removed"));
+	}
+
+	const slg::Netlist& Now = Runtime->Sim.netlist();
+	Report.Lines.Add(FString::Printf(TEXT("World now: %d parts, %d connections, %d links."),
+		static_cast<int32>(Now.components().size()), static_cast<int32>(Now.wires().size()), Bindings.Num()));
+	Report.Lines.Add(FString::Printf(TEXT("SAVETEST %s: %d passed, %d failed"), Report.Failed == 0 ? TEXT("PASS") : TEXT("FAIL"),
+		Report.Passed, Report.Failed));
+	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=SaveTest finish=%d passed=%d failed=%d"), bFinish ? 1 : 0,
+		Report.Passed, Report.Failed);
+	return Report.Lines;
+}
+
+namespace SlgSelfTestLocal
+{
+	void RunFromConsole(const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		ASatisfactoryLogicSubsystem* Subsystem = ASatisfactoryLogicSubsystem::Get(World);
+		if (Subsystem == nullptr)
+		{
+			Ar.Log(TEXT("No logic in this world."));
+			return;
+		}
+		TArray<FString> Lines;
+		if (Args.Num() == 0)
+		{
+			Lines = Subsystem->RunSelfTest();
+		}
+		else if (Args[0] == TEXT("keep") || Args[0] == TEXT("finish"))
+		{
+			Lines = Subsystem->RunSaveTest(Args[0] == TEXT("finish"));
+		}
+		else
+		{
+			Lines = { FString(TEXT("Use: SatLogic.SelfTest [keep|finish]")) };
+		}
+		for (const FString& Line : Lines)
+		{
+			Ar.Log(Line);
+		}
+	}
+
+	FAutoConsoleCommandWithWorldArgsAndOutputDevice SelfTestCommand(
+		TEXT("SatLogic.SelfTest"),
+		TEXT("Server only, with nobody connected: tests the logic pieces and cables. [keep|finish] tests a save and a restart."),
+		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateStatic(&RunFromConsole));
 }

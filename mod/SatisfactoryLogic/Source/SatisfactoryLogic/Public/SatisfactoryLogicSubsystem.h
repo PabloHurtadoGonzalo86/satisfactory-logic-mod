@@ -258,8 +258,13 @@ public:
 	/** Fires after each refresh of the views (4 times a second); the network objects that watch the circuit listen. */
 	FSimpleMulticastDelegate OnViewsUpdated;
 
-	/** /logic selftest: spawns pieces and cables through this API, checks the rules and removes everything again. */
+	/** Console command SatLogic.SelfTest: spawns pieces and cables through this API, checks the rules and removes everything again. */
 	TArray<FString> RunSelfTest();
+	/**
+	 * The part of the self-test that needs a save and a restart in the middle: first with bFinish false (leaves three pieces
+	 * and two cables high in the air), then with bFinish true (checks that they came back once, and removes them).
+	 */
+	TArray<FString> RunSaveTest(bool bFinish);
 
 	//~ Begin IFGSaveInterface
 	virtual void PreSaveGame_Implementation(int32 saveVersion, int32 gameVersion) override;

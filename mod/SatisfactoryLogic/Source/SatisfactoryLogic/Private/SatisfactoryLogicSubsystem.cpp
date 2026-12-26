@@ -2581,17 +2581,6 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		return Out;
 	}
 
-	// 1.1: checks the placed pieces on a test copy of a world. It builds and removes things, so never with players.
-	if (Verb == TEXT("selftest"))
-	{
-		if (Player != nullptr)
-		{
-			Out.Add(TEXT("Only the server console can run the self-test."));
-			return Out;
-		}
-		return RunSelfTest();
-	}
-
 	if (Verb == TEXT("add"))
 	{
 		const FString Kind = Args.Num() > 1 ? Args[1].ToLower() : FString();
