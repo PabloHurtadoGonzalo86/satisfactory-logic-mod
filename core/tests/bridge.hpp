@@ -52,6 +52,20 @@ Status analyze(const Model& m, const Limits& lim, FeedbackReport& out);
 // settlingBounds(netlist): one entry per actuator (ascending id), empty when the bound does not apply.
 Status settlingBounds(const Model& m, const Limits& lim, std::vector<std::optional<std::uint32_t>>& out);
 
+// ---- wiring and layout: what a player's cable may do, and where a circuit is drawn ------------------------------
+
+enum class CableVerdict : std::uint8_t { Ok, AlreadyThere, NotOutputToInput, InputTaken, SamePart, UnknownPart, BadPin };
+
+struct LayoutEdge {
+  ComponentId from = 0, to = 0;
+};
+struct LayoutCell {
+  ComponentId id = 0;
+  std::uint32_t column = 0, row = 0;
+  friend bool operator==(const LayoutCell&, const LayoutCell&) = default;
+};
+std::vector<LayoutCell> layoutCircuit(const std::vector<ComponentId>& ids, const std::vector<LayoutEdge>& edges);
+
 // ---- host: StepPacer and fullness (02 section 7.3, 2) --------------------------------------------------
 
 class Pacer {
@@ -91,6 +105,8 @@ class Driver {
   virtual Status apply(const std::vector<EditOp>& ops) = 0;
   virtual void setSensorMode(ComponentId sensor, bool pulse) = 0;
   virtual void resync() = 0;
+  virtual void resyncOne(ComponentId actuator) = 0;   // FrameDriver::resync(ComponentId)
+  virtual std::optional<Signal> reading(ComponentId sensor) const = 0;
   virtual void offer(ComponentId sensor, Signal reading) = 0;
   virtual Status runCall(std::uint32_t steps, std::uint32_t elapsedMicros) = 0;
   virtual std::vector<DriverChange> changes() const = 0;
@@ -104,6 +120,7 @@ class Driver {
   virtual std::vector<std::uint8_t> simEncode() const = 0;
   virtual std::vector<Signal> simCommands() const = 0;
   virtual std::uint32_t simClamped() const = 0;
+  virtual CableVerdict judgeCable(Pin a, Pin b) const = 0;   // on the netlist of the driven Simulator
   // An edit applied to the driven Simulator itself, behind the driver's back (the driver learns of it by comparing structure hashes).
   virtual Status simApply(const std::vector<EditOp>& ops) = 0;
   // 02 section 7.6: decode the simulator blob into a NEW Simulator and bind a NEW FrameDriver to it (same options); the

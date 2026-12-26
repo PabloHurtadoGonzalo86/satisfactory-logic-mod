@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "testkit.hpp"
 
 namespace slgt {
 
@@ -33,6 +34,12 @@ class RefEngine final : public Engine {
   std::vector<ComponentId> sensorIds() const override { return sim_.sensorIds(); }
   std::vector<ComponentId> actuatorIds() const override { return sim_.actuatorIds(); }
   std::vector<Signal> commands() const override { return sim_.commands(); }
+  std::optional<Signal> outputOf(ComponentId id) const override {
+    for (const BlobComp& c : sim_.toBlobData().comps) {
+      if (c.id == id) return outputFromState(c);
+    }
+    return std::nullopt;
+  }
   std::uint64_t stateHash() const override { return sim_.stateHash(); }
   std::uint64_t structureHash() const override { return sim_.structureHash(); }
   std::vector<std::uint8_t> encode() const override { return sim_.encode(); }

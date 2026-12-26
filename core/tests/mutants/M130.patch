@@ -1,0 +1,13 @@
+# kills: T15
+# M130: judgeCable contesta InputTaken si otro cable de la entrada aparece antes que el pedido
+--- a/core/src/wiring.cpp
++++ b/core/src/wiring.cpp
+@@ -25,7 +25,7 @@
+   bool taken = false;
+   for (const Wire& wire : netlist.wires()) {
+     if (wire.a != input && wire.b != input) continue;
+-    if (wire.a == output || wire.b == output) return CableVerdict::AlreadyThere;
++    if (!taken && (wire.a == output || wire.b == output)) return CableVerdict::AlreadyThere;
+     taken = true;
+   }
+   return taken ? CableVerdict::InputTaken : CableVerdict::Ok;

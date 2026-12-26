@@ -30,6 +30,8 @@ Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion`
 
 Última pasada completa de `make mutants` (Core CI, trabajo `mutation`, ejecución 47889055638, `SLG_CASES = 2000`, 7-dic-2026, commit 5791160): 129 mutantes, 125 muertos, 4 equivalentes demostrados (clase A), 0 supervivientes, 0 errores y 0 sin ejecutar. La anterior (`SLG_CASES = 100`, 13-oct-2026, en el VPS) dio 100 mutantes, 96 muertos y 4 equivalentes.
 
+Herramientas de construcción de 1.1 (26-dic-2026): M130 a M146 cubren `judgeCable`, `outputOf`, `reading`, `resync(id)` y `layoutCircuit`; los mata `core/tests/t15_circuits.cpp`. Solo se han ejecutado esos 17 (en el VPS, `SLG_CASES = 100`: 17 muertos); de M1 a M129 se comprobó que los parches siguen aplicando, y la pasada completa queda para Core CI.
+
 | Id | Qué rompe | Tamaño | Pruebas nombradas | Último resultado |
 |---|---|---|---|---|
 | M01 | Actualización en sitio: cada Gate escribe su salida nueva en su red durante la fase C, así que los componentes posteriores del mismo tick la leen (el estado sigue en doble búfer, las redes no) | 1 línea | T1, G5 | muerto por G05_ring2[sim] T01_order_independence[sim] |
@@ -161,6 +163,23 @@ Núcleo v2 (7-dic-2026): M101 a M129 cubren el catálogo v2 y el `formatVersion`
 | M127 | decode da FormatTooNew a formatVersion 2 | 1 línea | T10, T12 | muerto por T10_core_v2_replay[sim] T10_determinism_and_hashes[sim] T12_blob_robustness[sim] T12_core_v2_versions[sim] T12_decode_core_v2[sim] |
 | M128 | settlingBounds trata un Bit como memoria (no tiene) | 1 línea | T7 | muerto por T07_lint[sim] |
 | M129 | settlingBounds pesa un Bit como 0 en lugar de 1 | 1 línea | T7 | muerto por T07_lint[sim] |
+| M130 | judgeCable contesta InputTaken si otro cable de la entrada aparece antes que el pedido | 1 línea | T15 | muerto por T15_cable_rule[sim] |
+| M131 | judgeCable solo mira el segundo extremo de cada cable (los cables se guardan normalizados) | 1 línea | T15 | muerto por T15_cable_rule[sim] |
+| M132 | judgeCable deja unir la salida de una pieza con su propia entrada | 1 línea | T15 | muerto por T15_cable_rule[sim] |
+| M133 | judgeCable supone que el primer extremo es la salida | 1 línea | T15 | muerto por T15_cable_rule[sim] |
+| M134 | outputOf enciende el Clock una fase tarde | 1 línea | T15 | muerto por T15_output_of[sim] |
+| M135 | outputOf devuelve el estado crudo de un Random en vez de su salida | 1 línea | T15 | muerto por T15_output_of[sim] |
+| M136 | outputOf dice 0 para un Sensor, cuyo valor no está en el estado | 1 línea | T15 | muerto por T15_output_of[sim] |
+| M137 | resync(id) olvida todos los actuadores | 1 línea | T15 | muerto por T15_driver_one_part[sim] |
+| M138 | resync(id) de un id que no es un actuador olvida el siguiente | 1 línea | T15 | muerto por T15_driver_one_part[sim] |
+| M139 | resync(id) no ve un actuador creado a espaldas del driver | 1 línea | T15 | muerto por T15_driver_one_part[sim] |
+| M140 | reading devuelve la lectura ofrecida que ninguna llamada ha tomado todavía | 1 línea | T15 | muerto por T15_driver_one_part[sim] |
+| M141 | reading contesta por un sensor que ya no existe | 1 línea | T15 | muerto por T15_driver_one_part[sim] |
+| M142 | layoutCircuit no empieza por las piezas sin entradas y corta los bucles por otro sitio | 1 línea | T15 | muerto por T15_layout[sim] |
+| M143 | La columna es la del último conductor y no el camino más largo | 1 línea | T15 | muerto por T15_layout[sim] |
+| M144 | Los circuitos separados se dibujan unos encima de otros | 1 línea | T15 | muerto por T15_layout[sim] |
+| M145 | Las filas de una columna van al revés que sus conductores | 1 línea | T15 | muerto por T15_layout[sim] |
+| M146 | El orden de los circuitos es el de su mayor id | 1 línea | T15 | muerto por T15_layout[sim] |
 
 ## Cómo leer la tabla
 

@@ -1,0 +1,13 @@
+# kills: T15
+# M141: reading contesta por un sensor que ya no existe
+--- a/core/src/host/frame_driver.cpp
++++ b/core/src/host/frame_driver.cpp
+@@ -358,7 +358,7 @@
+ std::optional<Signal> FrameDriver::reading(ComponentId sensor) const noexcept {
+   // The simulator says what is a sensor now: an edit made behind the driver may have removed or replaced this one.
+   const auto ids = sim_->sensorIds();
+-  if (!std::binary_search(ids.begin(), ids.end(), sensor)) return std::nullopt;
++  if (ids.empty()) return std::nullopt;
+   const auto known = std::lower_bound(sensors_.begin(), sensors_.end(), sensor,
+                                       [](const SensorState& s, ComponentId key) { return s.id < key; });
+   if (known == sensors_.end() || known->id != sensor) return Signal{0};  // new to the driver: nothing read yet

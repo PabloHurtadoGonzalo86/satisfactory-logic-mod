@@ -1,0 +1,13 @@
+# kills: T15
+# M133: judgeCable supone que el primer extremo es la salida
+--- a/core/src/wiring.cpp
++++ b/core/src/wiring.cpp
+@@ -18,7 +18,7 @@
+   if (a.component == b.component) return CableVerdict::SamePart;
+   if ((a.index == kOut) == (b.index == kOut)) return CableVerdict::NotOutputToInput;
+ 
+-  const Pin output = a.index == kOut ? a : b;
++  const Pin output = a;
+   const Pin input = a.index == kOut ? b : a;
+   // The whole list is read before answering "taken": commands may leave other wires on the input next to this very one,
+   // and a wire between two inputs also occupies both.

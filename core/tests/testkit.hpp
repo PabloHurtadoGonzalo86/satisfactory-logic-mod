@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,10 @@ std::string selfCheck(const Obs& o);
 // Differences in components, wires, commands and stateHash; with meta also tick, nextId, structureHash,
 // hostStepMicros, clampedSamples and the raw bytes. "" when identical.
 std::string diffObs(const Obs& a, const Obs& b, bool meta);
+
+// What a part puts on its output, read off its state bytes (01 section 3 and 02 section 6.1); the command for an
+// actuator, nullopt for a sensor.
+std::optional<Signal> outputFromState(const BlobComp& c);
 
 std::string describeComp(const BlobComp& c);
 std::string describeState(const BlobData& d);

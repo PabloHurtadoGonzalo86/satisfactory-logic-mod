@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -41,6 +42,10 @@ class Simulator {  // single thread
   std::span<const ComponentId> sensorIds() const noexcept { return sensorIds_; }
   std::span<const ComponentId> actuatorIds() const noexcept { return actuatorIds_; }
   std::span<const Signal> commands() const noexcept { return commands_; }  // o of each actuator in X_tick
+  // What the output of a part reads in X_tick, or the command of an actuator. nullopt for a sensor, whose value is a
+  // sample of the host and not state (host::FrameDriver::reading has it), and for an unknown id. Right after an apply
+  // too: it comes from the state, not from the scratch of the last step.
+  std::optional<Signal> outputOf(ComponentId id) const noexcept;
   std::uint32_t clampedSamples() const noexcept { return clamped_; }       // diagnostic; in no hash
   std::uint64_t stateHash() const noexcept;
 

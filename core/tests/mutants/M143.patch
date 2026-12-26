@@ -1,0 +1,13 @@
+# kills: T15
+# M143: la columna es la del último conductor y no el camino más largo
+--- a/core/src/layout.cpp
++++ b/core/src/layout.cpp
+@@ -131,7 +131,7 @@
+   for (const std::size_t node : forward) {
+     for (std::size_t k = graph.first[node]; k < graph.first[node + 1]; ++k) {
+       const layout_detail::Link& link = graph.links[k];
+-      if (!link.feedback) cells[link.to].column = std::max(cells[link.to].column, cells[node].column + 1);
++      if (!link.feedback) cells[link.to].column = cells[node].column + 1;
+     }
+   }
+ 

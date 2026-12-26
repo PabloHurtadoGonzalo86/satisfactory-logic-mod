@@ -1,49 +1,29 @@
 #include "SatisfactoryLogicPanel.h"
 
 #include "SatisfactoryLogicRemoteCallObject.h"
-#include "Brushes/SlateColorBrush.h"
-#include "Engine/GameViewportClient.h"
-#include "Engine/World.h"
+#include "SatisfactoryLogicText.h"
+#include "SatisfactoryLogicWidgets.h"
+#include "SatisfactoryLogicWindow.h"
 #include "FGPlayerController.h"
-#include "GameFramework/PlayerController.h"
-#include "InputCoreTypes.h"
-#include "Input/Events.h"
 #include "Input/Reply.h"
-#include "Styling/CoreStyle.h"
-#include "Widgets/SCompoundWidget.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
-#include "Widgets/Layout/SBorder.h"
-#include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
 
-namespace
+namespace SlgPanelLocal
 {
+	using namespace SlgWidgets;
+
 	class SSlgPanel;
 
-	/** The open panel, the widget added to the viewport and where it went; all weak, the viewport owns the widgets. */
+	/** The console on screen, if any; weak, the window owns it. */
 	TWeakPtr<SSlgPanel> GPanel;
-	TWeakPtr<SWidget> GRoot;
-	TWeakObjectPtr<UGameViewportClient> GViewport;
-	TWeakObjectPtr<APlayerController> GController;
 
 	constexpr float LiveRefreshSeconds = 1.0f;
 
-	/** A flat colour brush needs no texture, so the panel does not depend on which engine images the game ships. */
-	const FSlateBrush* FlatBrush()
-	{
-		static const FSlateColorBrush Brush(FLinearColor::White);
-		return &Brush;
-	}
-
-	FSlateFontInfo Font(const ANSICHAR* Typeface, int32 Size)
-	{
-		return FCoreStyle::GetDefaultFontStyle(Typeface, Size);
-	}
-
-	class SSlgPanel : public SCompoundWidget
+	class SSlgPanel : public SSlgPage
 	{
 	public:
 		SLATE_BEGIN_ARGS(SSlgPanel) {}
@@ -53,51 +33,34 @@ namespace
 		void Construct(const FArguments& InArgs)
 		{
 			Remote = InArgs._Remote;
-			const FLinearColor TextColor(0.92f, 0.92f, 0.92f);
-			const FLinearColor Heading(1.0f, 0.62f, 0.2f);
-
 			TSharedRef<SHorizontalBox> Buttons = SNew(SHorizontalBox);
-			const TCHAR* const Commands[][2] = {
-				{TEXT("List"), TEXT("list")},
-				{TEXT("Status"), TEXT("status")},
-				{TEXT("Near"), TEXT("near")},
-				{TEXT("Look"), TEXT("look")},
-				{TEXT("Templates"), TEXT("templates")},
-				{TEXT("Help"), TEXT("help")},
-			};
-			for (const auto& Entry : Commands)
+			struct FShortcut
 			{
-				const FString Command = Entry[1];
+				ESlgText Caption;
+				const TCHAR* Command;
+			};
+			const FShortcut Shortcuts[] = {
+				{ESlgText::ConsoleList, TEXT("list")},
+				{ESlgText::ConsoleStatus, TEXT("status")},
+				{ESlgText::ConsoleNear, TEXT("near")},
+				{ESlgText::ConsoleLook, TEXT("look")},
+				{ESlgText::ConsoleTemplates, TEXT("templates")},
+				{ESlgText::ConsoleHelp, TEXT("help")},
+			};
+			for (const FShortcut& Entry : Shortcuts)
+			{
+				const FString Command = Entry.Command;
 				Buttons->AddSlot().AutoWidth().Padding(0.0f, 0.0f, 6.0f, 0.0f)
 				[
 					SNew(SButton)
-					.Text(FText::FromString(Entry[0]))
+					.Text(SlgText::Get(Entry.Caption))
 					.OnClicked_Lambda([this, Command]() { Send(Command, false); return FReply::Handled(); })
 				];
 			}
-			Buttons->AddSlot().FillWidth(1.0f) [ SNew(SBox) ];
-			Buttons->AddSlot().AutoWidth()
-			[
-				SNew(SButton)
-				.Text(FText::FromString(TEXT("Close")))
-				.OnClicked_Lambda([]() { SatisfactoryLogicPanel::Close(); return FReply::Handled(); })
-			];
 
 			ChildSlot
 			[
-				SNew(SBorder)
-				.BorderImage(FlatBrush())
-				.BorderBackgroundColor(FLinearColor(0.03f, 0.03f, 0.04f, 0.94f))
-				.Padding(14.0f)
-				[
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("Satisfactory Logic")))
-						.Font(Font("Bold", 18))
-						.ColorAndOpacity(Heading)
-					]
+				SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
 					[
 						Buttons
@@ -105,9 +68,9 @@ namespace
 					+ SVerticalBox::Slot().AutoHeight()
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("Live values (every second)")))
+						.Text(SlgText::Get(ESlgText::ConsoleLive))
 						.Font(Font("Bold", 11))
-						.ColorAndOpacity(Heading)
+						.ColorAndOpacity(HeadingColor)
 					]
 					+ SVerticalBox::Slot().FillHeight(0.4f).Padding(0.0f, 2.0f, 0.0f, 8.0f)
 					[
@@ -124,9 +87,9 @@ namespace
 					+ SVerticalBox::Slot().AutoHeight()
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("Output")))
+						.Text(SlgText::Get(ESlgText::ConsoleAnswer))
 						.Font(Font("Bold", 11))
-						.ColorAndOpacity(Heading)
+						.ColorAndOpacity(HeadingColor)
 					]
 					+ SVerticalBox::Slot().FillHeight(0.6f).Padding(0.0f, 2.0f, 0.0f, 8.0f)
 					[
@@ -153,30 +116,29 @@ namespace
 						+ SHorizontalBox::Slot().FillWidth(1.0f)
 						[
 							SAssignNew(Input, SEditableTextBox)
-							.HintText(FText::FromString(TEXT("a command, e.g. add and 2   (Enter runs it, Esc closes the panel)")))
+							.HintText(SlgText::Get(ESlgText::ConsoleHint))
 							.ClearKeyboardFocusOnCommit(false)
 							.OnTextCommitted(this, &SSlgPanel::OnCommitted)
 						]
 					]
-				]
 			];
 
 			RegisterActiveTimer(LiveRefreshSeconds, FWidgetActiveTimerDelegate::CreateSP(this, &SSlgPanel::RefreshLive));
 		}
 
-		TSharedPtr<SEditableTextBox> GetInput() const { return Input; }
+		virtual TSharedPtr<SWidget> GetFocusTarget() const override { return Input; }
 
 		void Send(const FString& Line, bool bLive)
 		{
 			USatisfactoryLogicRemoteCallObject* Link = Remote.Get();
 			if (Link == nullptr)
 			{
-				SatisfactoryLogicPanel::Close();
+				SatisfactoryLogicUi::Close();
 				return;
 			}
 			if (Line.Len() > 1000)
 			{
-				Output->SetText(FText::FromString(TEXT("Command too long.")));
+				Output->SetText(SlgText::Get(ESlgText::ConsoleTooLong));
 				return;
 			}
 			if (!bLive)
@@ -197,18 +159,6 @@ namespace
 			Shown += FString::Join(Lines, TEXT("\n"));
 			Output->SetText(FText::FromString(Shown));
 			OutputScroll->ScrollToStart();
-		}
-
-		virtual bool SupportsKeyboardFocus() const override { return true; }
-
-		virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override
-		{
-			if (InKeyEvent.GetKey() == EKeys::Escape)
-			{
-				SatisfactoryLogicPanel::Close();
-				return FReply::Handled();
-			}
-			return SCompoundWidget::OnKeyDown(MyGeometry, InKeyEvent);
 		}
 
 	private:
@@ -245,76 +195,29 @@ namespace SatisfactoryLogicPanel
 {
 	void Open(USatisfactoryLogicRemoteCallObject* Remote)
 	{
-		if (IsRunningDedicatedServer() || Remote == nullptr)
+		if (!IsRunningDedicatedServer() && Remote != nullptr)
 		{
-			return;
+			SatisfactoryLogicUi::OpenTerminal(Remote->GetOwnerPlayerController(), true);
 		}
-		AFGPlayerController* Controller = Remote->GetOwnerPlayerController();
-		UWorld* World = Controller != nullptr ? Controller->GetWorld() : nullptr;
-		UGameViewportClient* Viewport = World != nullptr ? World->GetGameViewport() : nullptr;
-		if (Controller == nullptr || !Controller->IsLocalController() || Viewport == nullptr)
-		{
-			return;
-		}
+	}
 
-		TSharedPtr<SSlgPanel> Panel = GPanel.Pin();
-		if (!Panel.IsValid())
+	TSharedRef<SlgWidgets::SSlgPage> MakePage(USatisfactoryLogicRemoteCallObject* Remote)
+	{
+		TSharedRef<SlgPanelLocal::SSlgPanel> Panel = SNew(SlgPanelLocal::SSlgPanel).Remote(Remote);
+		SlgPanelLocal::GPanel = Panel;
+		if (Remote != nullptr)
 		{
-			Panel = SNew(SSlgPanel).Remote(Remote);
-			TSharedRef<SWidget> Root =
-				SNew(SBox)
-				.HAlign(HAlign_Center)
-				.VAlign(VAlign_Center)
-				[
-					SNew(SBox)
-					.WidthOverride(920.0f)
-					.HeightOverride(660.0f)
-					[
-						Panel.ToSharedRef()
-					]
-				];
-			Viewport->AddViewportWidgetContent(Root, 100);
-			GPanel = Panel;
-			GRoot = Root;
-			GViewport = Viewport;
-			GController = Controller;
 			Panel->Send(TEXT("list"), false);
 			Panel->Send(TEXT("values"), true);
 		}
-
-		FInputModeUIOnly Mode;
-		Mode.SetWidgetToFocus(Panel->GetInput());
-		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-		Controller->SetInputMode(Mode);
-		Controller->SetShowMouseCursor(true);
-		Controller->FlushPressedKeys();
+		return Panel;
 	}
 
 	void ShowReply(const TArray<FString>& Lines, bool bLive)
 	{
-		if (TSharedPtr<SSlgPanel> Panel = GPanel.Pin())
+		if (TSharedPtr<SlgPanelLocal::SSlgPanel> Panel = SlgPanelLocal::GPanel.Pin())
 		{
 			Panel->SetLines(Lines, bLive);
 		}
-	}
-
-	void Close()
-	{
-		TSharedPtr<SWidget> Root = GRoot.Pin();
-		UGameViewportClient* Viewport = GViewport.Get();
-		if (Root.IsValid() && Viewport != nullptr)
-		{
-			Viewport->RemoveViewportWidgetContent(Root.ToSharedRef());
-		}
-		if (APlayerController* Controller = GController.Get())
-		{
-			Controller->SetInputMode(FInputModeGameOnly());
-			Controller->SetShowMouseCursor(false);
-			Controller->FlushPressedKeys();
-		}
-		GPanel.Reset();
-		GRoot.Reset();
-		GViewport.Reset();
-		GController.Reset();
 	}
 }

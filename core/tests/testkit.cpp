@@ -34,6 +34,23 @@ std::string hexBytes(const std::vector<std::uint8_t>& v, std::size_t maxBytes) {
   return s;
 }
 
+std::optional<Signal> outputFromState(const BlobComp& c) {
+  const auto word = [&c](std::size_t at) { return static_cast<unsigned>(c.state[at]) + 256U * static_cast<unsigned>(c.state[at + 1]); };
+  if (c.spec.kind == Kind::Sensor) return std::nullopt;
+  if (c.spec.kind == Kind::Const) return u8(c.spec.p0);
+  if (c.spec.kind == Kind::Clock) {   // low for the first P - H phases
+    const unsigned low = static_cast<unsigned>(c.spec.p0) - static_cast<unsigned>(c.spec.p1);
+    return word(0) < low ? Signal{0} : kMaxSignal;
+  }
+  if (c.spec.kind == Kind::Pulse) return word(0) == 0 ? Signal{0} : kMaxSignal;
+  if (c.spec.kind == Kind::Random) {
+    std::uint64_t s = 0;
+    for (std::size_t k = 8; k > 0; --k) s = s * 256U + c.state[k - 1];
+    return randomNibble(s);
+  }
+  return c.state[0];
+}
+
 std::string describeComp(const BlobComp& c) {
   std::string s = cat(c.id, ":", kindToken(c.spec.kind), "(", c.spec.p0, ",", c.spec.p1, ",", c.spec.p2, ")=");
   s += c.state.empty() ? std::string("-") : hexBytes(c.state, 20);

@@ -1,0 +1,13 @@
+# kills: T15
+# M131: judgeCable solo mira el segundo extremo de cada cable (los cables se guardan normalizados)
+--- a/core/src/wiring.cpp
++++ b/core/src/wiring.cpp
+@@ -24,7 +24,7 @@
+   // and a wire between two inputs also occupies both.
+   bool taken = false;
+   for (const Wire& wire : netlist.wires()) {
+-    if (wire.a != input && wire.b != input) continue;
++    if (wire.b != input) continue;
+     if (wire.a == output || wire.b == output) return CableVerdict::AlreadyThere;
+     taken = true;
+   }

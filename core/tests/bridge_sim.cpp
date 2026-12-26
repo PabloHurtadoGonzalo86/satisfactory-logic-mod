@@ -7,10 +7,12 @@
 #include <span>
 #include <utility>
 
+#include "slg/layout.hpp"
 #include "slg/lint.hpp"
 #include "slg/netlist.hpp"
 #include "slg/simulator.hpp"
 #include "slg/types.hpp"
+#include "slg/wiring.hpp"
 
 #if __has_include("slg/host/step_pacer.hpp")
 #include "slg/host/step_pacer.hpp"
@@ -122,6 +124,7 @@ class SimEngine final : public Engine {
     const auto s = sim_->commands();
     return std::vector<Signal>(s.begin(), s.end());
   }
+  std::optional<Signal> outputOf(ComponentId id) const override { return sim_->outputOf(id); }
   std::uint64_t stateHash() const override { return sim_->stateHash(); }
   std::uint64_t structureHash() const override { return sim_->netlist().structureHash(); }
   std::vector<std::uint8_t> encode() const override { return sim_->encode(); }
@@ -254,6 +257,14 @@ Status settlingBounds(const Model& m, const Limits& lim, std::vector<std::option
   return Status::Ok;
 }
 
+std::vector<LayoutCell> layoutCircuit(const std::vector<ComponentId>& ids, const std::vector<LayoutEdge>& edges) {
+  std::vector<slg::LayoutEdge> links;
+  for (const LayoutEdge& e : edges) links.push_back(slg::LayoutEdge{e.from, e.to});
+  std::vector<LayoutCell> out;
+  for (const slg::LayoutCell& c : slg::layoutCircuit(ids, links)) out.push_back(LayoutCell{c.id, c.column, c.row});
+  return out;
+}
+
 namespace {
 
 class SimPacer final : public Pacer {
@@ -291,6 +302,8 @@ class SimDriver final : public Driver {
     drv_->setSensorMode(sensor, pulse ? slg::host::SensorMode::Pulse : slg::host::SensorMode::Level);
   }
   void resync() override { drv_->resync(); }
+  void resyncOne(ComponentId actuator) override { drv_->resync(actuator); }
+  std::optional<Signal> reading(ComponentId sensor) const override { return drv_->reading(sensor); }
   void offer(ComponentId sensor, Signal reading) override { drv_->offer(sensor, reading); }
   Status runCall(std::uint32_t steps, std::uint32_t elapsedMicros) override {
     return fromSlg(drv_->runCall(steps, elapsedMicros));
@@ -312,6 +325,9 @@ class SimDriver final : public Driver {
     return std::vector<Signal>(s.begin(), s.end());
   }
   std::uint32_t simClamped() const override { return sim_->clampedSamples(); }
+  CableVerdict judgeCable(Pin a, Pin b) const override {
+    return static_cast<CableVerdict>(static_cast<std::uint8_t>(slg::judgeCable(sim_->netlist(), toSlg(a), toSlg(b))));
+  }
   Status simApply(const std::vector<EditOp>& ops) override {
     slg::EditBatch b = sim_->newBatch();
     fill(b, ops);

@@ -1,4 +1,4 @@
-// Runs every registered test (properties T1..T14 on both engines where applicable, the worked examples
+// Runs every registered test (properties T1..T15 on both engines where applicable, the worked examples
 // G1..G14, the golden runner and the checks of the tests themselves) and prints one summary line:
 // "TESTS: n passed, m failed". A property runs twice, as NAME[ref] (the reference interpreter, which checks the
 // test logic) and NAME[sim] (the core); [sim] is skipped, with a message, when the core is not linked.

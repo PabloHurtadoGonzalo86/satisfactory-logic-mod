@@ -1,0 +1,13 @@
+# kills: T15
+# M134: outputOf enciende el Clock una fase tarde
+--- a/core/src/simulator.cpp
++++ b/core/src/simulator.cpp
+@@ -384,7 +384,7 @@
+     case Kind::Bit:
+       return state[0];
+     case Kind::Clock:
+-      return loadU16(state) + slot.p1 >= slot.p0 ? Signal{15} : Signal{0};
++      return loadU16(state) + slot.p1 > slot.p0 ? Signal{15} : Signal{0};
+     case Kind::Pulse:
+       return loadU16(state) > 0 ? Signal{15} : Signal{0};
+     case Kind::Random:

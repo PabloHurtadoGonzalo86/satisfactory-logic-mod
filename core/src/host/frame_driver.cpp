@@ -129,6 +129,13 @@ void FrameDriver::resync() {
   for (ActuatorState& actuator : actuators_) actuator.confirmed = kUnconfirmed;
 }
 
+void FrameDriver::resync(ComponentId actuator) {
+  syncIfStale();
+  const auto it = std::lower_bound(actuators_.begin(), actuators_.end(), actuator,
+                                   [](const ActuatorState& a, ComponentId key) { return a.id < key; });
+  if (it != actuators_.end() && it->id == actuator) it->confirmed = kUnconfirmed;
+}
+
 void FrameDriver::offer(ComponentId sensor, Signal reading) {
   SensorState* state = findSensor(sensor);
   if (state == nullptr) {
@@ -346,6 +353,16 @@ Status FrameDriver::decode(std::span<const std::uint8_t> bytes) {
   changes_.clear();
   refreshStructure();
   return Status::Ok;
+}
+
+std::optional<Signal> FrameDriver::reading(ComponentId sensor) const noexcept {
+  // The simulator says what is a sensor now: an edit made behind the driver may have removed or replaced this one.
+  const auto ids = sim_->sensorIds();
+  if (!std::binary_search(ids.begin(), ids.end(), sensor)) return std::nullopt;
+  const auto known = std::lower_bound(sensors_.begin(), sensors_.end(), sensor,
+                                      [](const SensorState& s, ComponentId key) { return s.id < key; });
+  if (known == sensors_.end() || known->id != sensor) return Signal{0};  // new to the driver: nothing read yet
+  return known->retained;
 }
 
 }  // namespace slg::host

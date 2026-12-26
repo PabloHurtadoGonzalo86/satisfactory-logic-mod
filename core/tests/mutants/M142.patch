@@ -1,0 +1,13 @@
+# kills: T15
+# M142: layoutCircuit no empieza por las piezas sin entradas y corta los bucles por otro sitio
+--- a/core/src/layout.cpp
++++ b/core/src/layout.cpp
+@@ -89,7 +89,7 @@
+   std::vector<std::uint8_t> driven(count, 0);
+   for (const Link& link : graph.links) driven[link.to] = 1;
+   for (std::size_t i = 0; i < count; ++i) {
+-    if (driven[i] == 0) walkFrom(i);
++    if (driven[i] != 0) walkFrom(i);
+   }
+   for (std::size_t i = 0; i < count; ++i) walkFrom(i);
+ 

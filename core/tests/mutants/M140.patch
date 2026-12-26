@@ -1,0 +1,13 @@
+# kills: T15
+# M140: reading devuelve la lectura ofrecida que ninguna llamada ha tomado todavía
+--- a/core/src/host/frame_driver.cpp
++++ b/core/src/host/frame_driver.cpp
+@@ -362,7 +362,7 @@
+   const auto known = std::lower_bound(sensors_.begin(), sensors_.end(), sensor,
+                                       [](const SensorState& s, ComponentId key) { return s.id < key; });
+   if (known == sensors_.end() || known->id != sensor) return Signal{0};  // new to the driver: nothing read yet
+-  return known->retained;
++  return known->pending ? known->pendingValue : known->retained;
+ }
+ 
+ }  // namespace slg::host
