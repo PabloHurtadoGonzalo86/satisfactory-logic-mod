@@ -65,7 +65,12 @@ nav:
   - Inicio: index.md
   - Estado del proyecto: estado.md
   - Hoja de ruta: roadmap.md
+  - Guía para jugadores (1.1): guia/guia-1.1.html
   - Publicar en ficsit.app: publicar-ficsit-app.md
+  - Notas de la 1.1.0: notas-1.1.0.md
+  - Diseño de la 1.1:
+      - Circuitos fáciles: design/v1.1-easy-circuits.md
+      - Enmiendas: design/v1.1-amendments.md
   - Teoría:
       - Guía de lectura: theory/README.md
       - 1. Numeración binaria y hexadecimal: theory/01-numeracion-binaria-hex.md
