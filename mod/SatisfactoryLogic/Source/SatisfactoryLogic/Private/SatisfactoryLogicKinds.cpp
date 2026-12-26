@@ -82,7 +82,7 @@ namespace SlgKindsLocal
 		}
 		if (Building->IsA<AFGBuildablePipeReservoir>())
 		{
-			AddSensor(Rows, ESlgSensorSource::Fluid);
+			AddSensor(Rows, ESlgSensorSource::Fluid, ESlgUnit::Percent);
 		}
 		if (Building->IsA<AFGBuildableCircuitSwitch>())
 		{

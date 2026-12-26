@@ -119,9 +119,17 @@ namespace SlgPartsPageLocal
 				const FString Machine = Part.TargetName.IsEmpty() ? SlgText::BuildingName(Part.TargetClass.Get()) : Part.TargetName;
 				About = Machine + TEXT(": ") + About;
 			}
-			if (Part.Status != ESlgPieceStatus::Ok && Part.Status != ESlgPieceStatus::InputMissing)
+			if (Part.Status != ESlgPieceStatus::Ok)
 			{
-				About += (About.IsEmpty() ? TEXT("") : TEXT("  -  ")) + SlgText::StatusSentence(Part.Status, SlgText::KindOfPart(Part), 0);
+				uint8 Mask = 0;
+				for (const FSlgWireInfo& Wire : Net->GetCircuit().Wires)
+				{
+					if (Wire.To == Part.Id && Wire.ToPin < 8)
+					{
+						Mask |= static_cast<uint8>(1u << Wire.ToPin);
+					}
+				}
+				About += (About.IsEmpty() ? TEXT("") : TEXT("  -  ")) + SlgText::StatusSentence(Part.Status, SlgText::KindOfPart(Part), Mask);
 			}
 			if (!Part.bHasBuilding)
 			{

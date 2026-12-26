@@ -450,9 +450,16 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 			{
 				return false;
 			}
-			SetRaw(ToLitres(Reservoir->GetFluidContent()) / 1000);
-			OutValue = static_cast<uint8>(slg::host::fullness(ToLitres(Reservoir->GetFluidContent()),
-				ToLitres(Reservoir->GetFluidContentMax())));
+			const int64 Content = ToLitres(Reservoir->GetFluidContent());
+			const int64 Capacity = ToLitres(Reservoir->GetFluidContentMax());
+			const int64 Percent = Capacity > 0 ? FMath::Clamp<int64>(Content * 100 / Capacity, 0, 100) : 0;
+			SetRaw(static_cast<int32>(Percent));
+			if (Binding.Threshold >= 0)
+			{
+				OutValue = ((Percent >= Binding.Threshold) != Binding.bBelowThreshold) ? 15 : 0;
+				return true;
+			}
+			OutValue = static_cast<uint8>(slg::host::fullness(Content, Capacity));
 			return true;
 		}
 		case ESlgSensorSource::Running:
@@ -1146,7 +1153,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 		case ESlgSensorSource::PowerSide1: return TEXT("sensor power1") + NeedRef();
 		case ESlgSensorSource::FillInput: return TEXT("sensor fill in") + NeedRef() + Threshold(TEXT(""));
 		case ESlgSensorSource::FillOutput: return TEXT("sensor fill out") + NeedRef() + Threshold(TEXT(""));
-		case ESlgSensorSource::Fluid: return TEXT("sensor fluid") + NeedRef();
+		case ESlgSensorSource::Fluid: return TEXT("sensor fluid") + NeedRef() + Threshold(TEXT("%"));
 		case ESlgSensorSource::Running: return TEXT("sensor running") + NeedRef();
 		case ESlgSensorSource::Battery: return TEXT("sensor battery") + NeedRef() + Threshold(TEXT("%"));
 		case ESlgSensorSource::Fuse: return TEXT("sensor fuse") + NeedRef();
@@ -1919,6 +1926,12 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			bool bBelow = false;
 			int32 Scale = 0;
 			if (Kind == TEXT("fill") && To > From && ParseThreshold(Args[To - 1], Threshold, bBelow))
+			{
+				Link.Threshold = Threshold;
+				Link.bBelowThreshold = bBelow;
+				--To;
+			}
+			else if (Kind == TEXT("fluid") && To > From && ParsePercent(Args[To - 1], 100, Threshold, bBelow))
 			{
 				Link.Threshold = Threshold;
 				Link.bBelowThreshold = bBelow;

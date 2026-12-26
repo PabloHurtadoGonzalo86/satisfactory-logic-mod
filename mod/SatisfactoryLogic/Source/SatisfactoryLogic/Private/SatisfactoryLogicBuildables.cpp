@@ -46,8 +46,8 @@ ASatisfactoryLogicTerminal::ASatisfactoryLogicTerminal()
 
 	// A build gun without a hologram class crashes on selection, so the stock factory hologram is set here.
 	mHologramClass = AFGFactoryHologram::StaticClass();
-	mDisplayName = FText::FromString(TEXT("Logic Terminal"));
-	mDescription = FText::FromString(TEXT("Terminal lógico / Logic Terminal. Press the use key: every part of the circuit with its live state, and the command console."));
+	mDisplayName = FText::FromString(TEXT("Terminal lógico / Logic Terminal"));
+	mDescription = FText::FromString(TEXT("Press the use key: every part of the circuit with its live state. | Pulsa la tecla de usar: todas las piezas del circuito y su estado."));
 }
 
 void ASatisfactoryLogicTerminal::UpdateUseState_Implementation(AFGCharacterPlayer* byCharacter, const FVector& atLocation,
@@ -511,7 +511,7 @@ USatisfactoryLogicRecipeGateLatch::USatisfactoryLogicRecipeGateLatch()
 
 ASatisfactoryLogicGateToggle::ASatisfactoryLogicGateToggle()
 {
-	ConfigureGate(TEXT("Interruptor / Toggle"),
+	ConfigureGate(TEXT("Conmutador / Toggle"),
 		TEXT("Changes between ON and OFF each time its input turns ON. | Cambia entre ON y OFF cada vez que su entrada pasa a ON."),
 		ESlgPieceKind::Toggle, VanillaPanelMeshPath);
 }

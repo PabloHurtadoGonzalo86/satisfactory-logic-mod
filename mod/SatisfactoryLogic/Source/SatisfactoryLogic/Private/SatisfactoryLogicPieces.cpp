@@ -126,8 +126,8 @@ USatisfactoryLogicRecipeSensor::USatisfactoryLogicRecipeSensor()
 
 ASatisfactoryLogicOutput::ASatisfactoryLogicOutput()
 {
-	ConfigureGate(TEXT("Salida / Output"),
-		TEXT("Controls a machine: a splitter, a power switch, a light, a door... Place it on the machine. | Controla una máquina: un divisor, un interruptor de energía, una luz, una puerta... Colócala sobre la máquina."),
+	ConfigureGate(TEXT("Control"),
+		TEXT("Controls a machine: a splitter, a power switch, a light, a door... Place it on the machine. | Controla una máquina: un divisor, un interruptor de energía, una luz, una puerta... Colócalo sobre la máquina."),
 		ESlgPieceKind::Output, VanillaMeshPath);
 }
 

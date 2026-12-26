@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guía de Satisfactory Logic 1.1</title><style>
+:root{color-scheme:light dark;--bg:#f7f6f3;--fg:#22242a;--mut:#5c606c;--card:#fff;--line:#d9d6ce;--or:#b9560d;--bl:#2f62b5;--gr:#2b7a4b;--ui:#eae6dc;--on:#e0a100}
+@media(prefers-color-scheme:dark){:root{--bg:#17191d;--fg:#e8e8ea;--mut:#a9adb9;--card:#202329;--line:#363a43;--or:#f0914a;--bl:#82aef5;--gr:#6cc791;--ui:#30353f;--on:#ffd24a}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 system-ui,sans-serif;overflow-wrap:break-word}main{max-width:780px;margin:auto;padding:28px 16px 80px}
+h1{font-size:1.9rem;line-height:1.2;margin:0 0 8px}h2{margin:52px 0 10px;font-size:1.4rem;line-height:1.3}h3{margin:26px 0 6px;font-size:1.1rem}p{margin:10px 0}.mut{color:var(--mut)}a{color:var(--bl)}li{margin:9px 0}ol,ul{padding-left:1.5em}
+.ui{background:var(--ui);padding:1px 6px;border-radius:5px;font-weight:600;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin:16px 0}.warn{border-left:5px solid var(--or)}.ok{border-left:5px solid var(--gr)}.box p:first-child{margin-top:0}.box p:last-child{margin-bottom:0}
+dl{margin:12px 0}dt{margin-top:18px}dd{margin:4px 0 0}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0}.card h3{margin:0 0 2px}.card p{margin:4px 0}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+figure{margin:18px auto;max-width:460px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}svg{display:block;width:100%;height:auto}
+svg text{fill:var(--fg);font-family:system-ui,sans-serif;font-size:13px}svg .t{font-size:15px;font-weight:700}svg .s{fill:var(--mut)}.b{fill:var(--bg);stroke-width:2}.b.i{stroke:var(--bl)}.b.g{stroke:var(--or)}.b.o{stroke:var(--gr)}.b.m{stroke:var(--mut)}.c{stroke:var(--fg);stroke-width:3;fill:none}.d{stroke:var(--mut);stroke-width:2;stroke-dasharray:5 5;fill:none}.p{fill:var(--fg)}.l{fill:var(--on)}
+</style></head><body><main>
+<h1>Satisfactory Logic, desde cero</h1>
+<p class="mut">Guía para la versión 1.1. No hace falta saber nada de lógica.</p>
+
+<div class="box warn" id="aviso"><p><b>Antes de empezar, la verdad.</b> Colocar los cables a mano <b>todavía no lo ha probado nadie jugando</b>. Puede fallar. Si falla, no es culpa tuya. Hay otra forma de unir las piezas: <a href="#ventana">desde la ventana</a>. Esa tampoco la ha probado nadie jugando todavía, pero no depende de la puntería.</p></div>
+
+<h2>Qué es</h2>
+<ol><li>Es un mod para que tu fábrica haga cosas sola.</li><li>Una pieza <b>mira</b> algo. Por ejemplo, cuánto hay en un contenedor.</li><li>Otra pieza <b>decide</b>. Por ejemplo, «¿ya hay bastante?».</li><li>Otra pieza <b>actúa</b>. Por ejemplo, enciende una luz.</li><li>Tú colocas las piezas y las unes con cables.</li></ol>
+<p>Un grupo de piezas unidas se llama <b>circuito</b>.</p>
+
+<h2>Dos palabras: ON y OFF</h2>
+<p><b>ON</b> es encendido. También quiere decir «sí».<br><b>OFF</b> es apagado. También quiere decir «no».</p>
+<p>Por un cable solo viaja eso: un sí o un no. Lo llamamos <b>señal</b>.</p>
+
+<h2>Qué desbloquear</h2>
+<p>Un <b>hito</b> es una compra en el HUB. En inglés, <i>milestone</i>. Los de este mod están en el <b>Tier 0</b>. <b>Cada uno cuesta 10 de Iron Ore</b> (mineral de hierro).</p>
+<p>Para esta guía compra estos cinco. En total, 50 de Iron Ore:</p>
+<ul><li><b>Satisfactory Logic: Easy Circuits</b>. Te da el Sensor, el Control y la Palanca.</li><li><b>Satisfactory Logic: Cables</b>. Te da el cable.</li><li><b>Satisfactory Logic: Gates</b>. Te da AND, OR, NOT, XOR, NAND, NOR, la Memoria y el Conmutador.</li><li><b>Satisfactory Logic: Factory I/O</b>. Te da luces y el Smart Splitter, entre otras cosas.</li><li><b>Satisfactory Logic: Terminal</b>. Te da una lista de todas tus piezas.</li></ul>
+<p>Los otros cinco son para más adelante. También cuestan 10 cada uno:</p>
+<ul><li><b>Satisfactory Logic</b>: el Power Switch.</li><li><b>Satisfactory Logic: Power, Fluids &amp; Signs</b>: baterías, válvulas, bombas y carteles.</li><li><b>Satisfactory Logic: Logistics</b>: trenes, camiones y drones.</li><li><b>Satisfactory Logic: Sink &amp; Elevators</b>: el sumidero y los ascensores.</li><li><b>Satisfactory Logic: Doors</b>: puertas.</li></ul>
+<div class="box"><p><b>Lo que cuesta construir:</b></p><ul><li>Cada pieza de lógica: 2 de Iron Ore.</li><li>Cada cable: 1 de Iron Ore, sea corto o largo.</li><li>El Terminal: 5 de Iron Ore.</li><li>Una Street Light: 1. Un Smart Splitter: 3.</li></ul></div>
+
+<h2>Cómo es una pieza</h2>
+<p>En el menú de construir, busca la pestaña <b>Logic</b>.</p>
+<p>Cada pieza tiene enchufes. Los llamamos <b>puertos</b>:</p>
+<ul><li>El <b>cubo</b> es una <b>entrada</b>. Por ahí llega la señal.</li><li>La <b>bola</b> del lado es la <b>salida</b>. Por ahí sale la señal.</li><li>La <b>bola de arriba</b> es la lucecita. Solo se ve cuando la pieza está en ON.</li></ul>
+<figure><svg viewBox="0 0 360 150" role="img" aria-label="Una pieza con dos cubos de entrada a la izquierda y una bola de salida a la derecha"><rect x="120" y="45" width="120" height="80" rx="9" class="b g"/><text x="180" y="82" text-anchor="middle" class="t">Una puerta</text><text x="180" y="101" text-anchor="middle" class="s">decide</text><rect x="112" y="60" width="16" height="16" class="p"/><rect x="112" y="94" width="16" height="16" class="p"/><circle cx="240" cy="85" r="9" class="p"/><circle cx="180" cy="28" r="10" class="l"/><text x="58" y="73" text-anchor="middle" class="s">Entrada 1</text><text x="58" y="107" text-anchor="middle" class="s">Entrada 2</text><text x="300" y="90" text-anchor="middle" class="s">Salida</text><text x="272" y="33" text-anchor="middle" class="s">luz: está en ON</text></svg></figure>
+<div class="box"><p><b>Muchas piezas tienen la misma forma.</b> Es normal. Para saber cuál es cuál, lee el letrero que flota encima. Se ve a menos de 15 metros. Pone, por ejemplo, <span class="ui">AND: OFF</span>.</p><p>El de un Sensor cuenta más cosas. Por ejemplo, <span class="ui">Sensor 83 objetos (80 objetos o más): ON</span>. Hay 83. Tú pediste 80 o más. Se cumple, así que está en ON.</p></div>
+<p>Dos reglas, y ya está:</p>
+<ul><li>En cada entrada cabe <b>un solo cable</b>.</li><li>De una salida pueden salir <b>varios cables</b>.</li></ul>
+
+<h2>Las piezas, una a una</h2>
+<p class="mut">El nombre en el menú sale en español y en inglés. Aquí lo ves igual.</p>
+<div class="card"><h3>Sensor</h3><p><b>Como la aguja de la gasolina.</b> Mira una máquina y dice sí o no.</p></div>
+<div class="card"><h3>Control</h3><p><b>Como una mano.</b> Mueve una máquina según lo que le llega. Por ejemplo, enciende una luz.</p></div>
+<div class="card"><h3>Palanca / Lever</h3><p><b>Como el interruptor de la pared.</b> La pones en ON o en OFF a mano.</p></div>
+<div class="card"><h3>Puerta AND / AND Gate</h3><p><b>Como una caja con dos candados.</b> Hacen falta las dos llaves.</p><p><span class="ui">ON solo mientras las dos entradas están ON.</span></p></div>
+<div class="card"><h3>Puerta OR / OR Gate</h3><p><b>Como un timbre con dos botones.</b> Suena con cualquiera.</p><p><span class="ui">ON mientras alguna entrada está ON.</span></p></div>
+<div class="card"><h3>Puerta NOT / NOT Gate</h3><p><b>Como la luz de la nevera.</b> Si la puerta aprieta el botón, la luz se apaga.</p><p><span class="ui">Lo contrario de su entrada.</span></p></div>
+<div class="card"><h3>Puerta XOR / XOR Gate</h3><p><b>Como la luz de un pasillo con dos interruptores.</b> Muevas el que muevas, la luz cambia.</p><p><span class="ui">ON mientras solo una de las entradas está ON.</span></p></div>
+<div class="card"><h3>Puerta NAND / NAND Gate</h3><p><b>Como el aviso de los cinturones, con dos asientos.</b> Solo calla si los dos están abrochados.</p><p><span class="ui">OFF solo mientras las dos entradas están ON.</span></p></div>
+<div class="card"><h3>Puerta NOR / NOR Gate</h3><p><b>Como un cartel de «libre» en un cuarto con dos sillas.</b> Solo se enciende si no hay nadie en ninguna.</p><p><span class="ui">ON solo mientras las dos entradas están OFF.</span></p></div>
+<div class="card"><h3>Memoria / Latch</h3><p><b>Como una nota en la nevera.</b> La pones y ahí sigue, hasta que alguien la quita.</p><p>Tiene dos entradas: <span class="ui">ENCENDER</span> y <span class="ui">APAGAR</span>. Si le llegan las dos a la vez, gana <span class="ui">APAGAR</span>.</p></div>
+<div class="card"><h3>Conmutador / Toggle</h3><p><b>Como un bolígrafo de clic.</b> Un clic lo saca. Otro clic lo mete.</p><p><span class="ui">Cambia entre ON y OFF cada vez que su entrada pasa a ON.</span></p></div>
+<div class="card"><h3>Cable lógico / Logic Cable</h3><p><b>Como el cable de un timbre.</b> Lleva el sí o el no de una pieza a otra.</p></div>
+<p>«Puerta» no es una puerta para pasar. Es el nombre de las piezas que deciden. En inglés, <i>gate</i>.</p>
+
+<h2>Lección 1. Una palanca enciende una luz</h2>
+<p>Vas a hacer el interruptor de una lámpara. Son dos piezas y un cable.</p>
+<figure><svg viewBox="0 0 360 250" role="img" aria-label="Palanca unida con un cable al Control, que está puesto sobre una luz"><rect x="90" y="8" width="180" height="54" rx="9" class="b g"/><text x="180.0" y="31" text-anchor="middle" class="t">Palanca</text><text x="180.0" y="49" text-anchor="middle" class="s">la mueves tú</text><path d="M180 62L180 104" class="c"/><circle cx="180" cy="62" r="6" class="p"/><rect x="175" y="99" width="10" height="10" class="p"/><rect x="90" y="104" width="180" height="54" rx="9" class="b o"/><text x="180.0" y="127" text-anchor="middle" class="t">Control</text><text x="180.0" y="145" text-anchor="middle" class="s">manda en la luz</text><path d="M180 158L180 190" class="d"/><rect x="90" y="190" width="180" height="52" rx="9" class="b m"/><text x="180.0" y="212" text-anchor="middle" class="t">Street Light</text><text x="180.0" y="230" text-anchor="middle" class="s">la luz</text></svg></figure>
+<h3>Pon la luz y elige el idioma</h3>
+<ol>
+<li>Construye una <b>Street Light</b>. Dale electricidad, como a cualquier máquina.</li>
+<li>Elige la pieza <b>Control</b>. Apunta a la luz y colócalo <b>encima de ella</b>.</li>
+<li>Miral Control y pulsa la tecla de usar. Es la misma con la que abres las máquinas.</li>
+<li>Se abre una ventana. La primera vez te pregunta el idioma. Pulsa <span class="ui">Español</span>.</li>
+<li>Busca la línea que empieza por <span class="ui">Máquina:</span>. Tiene que poner el nombre de tu luz.</li>
+<li>¿Pone <span class="ui">Máquina: sin elegir</span>? Pulsa <span class="ui">Elegir máquina...</span>, elige la luz en la lista y pulsa <span class="ui">Aplicar</span>.</li>
+<li>Cierra con la tecla Esc o con la <span class="ui">X</span>.</li></ol>
+<p>Verás el aviso <span class="ui">Falta un cable en Entrada.</span> Es verdad: aún no lo has puesto.</p>
+<h3>Pon la palanca y el cable</h3>
+<ol>
+<li>Coloca una <b>Palanca / Lever</b> cerca, en el suelo.</li>
+<li>Elige <b>Cable lógico / Logic Cable</b>.</li>
+<li>Apunta a la <b>bola</b> del lado de la Palanca. Haz clic.</li>
+<li>Apunta al <b>cubo</b> del Control. Haz clic.</li>
+<li>Deja la herramienta. Mira la Palanca y pulsa la tecla de usar.</li></ol>
+<div class="box ok"><p><b>Cómo saber que va bien.</b> La Palanca cambia a <span class="ui">ON</span>. Aparece la bola de arriba. El cable se ve más gordo. La luz se enciende. Pulsa otra vez y todo se apaga.</p></div>
+<div class="box"><p><b>Trucos con el cable</b></p><ul><li>Da igual empezar por la bola o por el cubo.</li><li>No hace falta puntería perfecta. Se engancha al puerto más cercano.</li><li>Junto a la mira lees el puerto al que apuntas.</li><li>¿Primer clic equivocado? Con el botón derecho lo quitas.</li><li>Puede medir hasta 100 metros. Atraviesa las cosas.</li><li>¿No hay manera? Únelas <a href="#ventana">desde la ventana</a>.</li></ul></div>
+
+<h2>Lección 2. Un aviso cuando se llena un contenedor</h2>
+<p>Quitas la mano y pones unos ojos. Un <b>Sensor</b> en lugar de la Palanca.</p>
+<figure><svg viewBox="0 0 360 340" role="img" aria-label="Contenedor leído por un Sensor, unido con un cable al Control que enciende la luz"><rect x="90" y="8" width="180" height="52" rx="9" class="b m"/><text x="180.0" y="30" text-anchor="middle" class="t">Contenedor</text><text x="180.0" y="48" text-anchor="middle" class="s">con objetos dentro</text><path d="M180 60L180 92" class="d"/><rect x="90" y="92" width="180" height="54" rx="9" class="b i"/><text x="180.0" y="115" text-anchor="middle" class="t">Sensor</text><text x="180.0" y="133" text-anchor="middle" class="s">100 o más</text><path d="M180 146L180 188" class="c"/><circle cx="180" cy="146" r="6" class="p"/><rect x="175" y="183" width="10" height="10" class="p"/><rect x="90" y="188" width="180" height="54" rx="9" class="b o"/><text x="180.0" y="211" text-anchor="middle" class="t">Control</text><text x="180.0" y="229" text-anchor="middle" class="s">manda en la luz</text><path d="M180 242L180 274" class="d"/><rect x="90" y="274" width="180" height="52" rx="9" class="b m"/><text x="180.0" y="296" text-anchor="middle" class="t">Street Light</text><text x="180.0" y="314" text-anchor="middle" class="s">la luz</text></svg></figure>
+<h3>Suelta la palanca</h3>
+<ol><li>Abre la ventana del Control.</li><li>Baja hasta <span class="ui">Cables</span>. En la fila <span class="ui">Entrada</span>, pulsa <span class="ui">Desconectar</span>.</li></ol>
+<p>Así dejas sitio para otro cable. La Palanca ya no hace nada. Puedes desmontarla.</p>
+<div class="box"><p><b>Al quitar el cable de un Control, la luz se queda como estaba.</b> Si estaba encendida, sigue encendida. Con una máquina pasa igual. Cambiará cuando le pongas otro cable. El Smart Splitter es distinto: vuelve a su regla normal.</p></div>
+<h3>Pon el sensor</h3>
+<ol>
+<li>Coloca un <b>Sensor</b> encima de un contenedor.</li>
+<li>Mira el Sensor y pulsa la tecla de usar.</li>
+<li>Mira qué pone en <span class="ui">Máquina:</span>. Debe ser tu contenedor. Si no, pulsa <span class="ui">Elegir máquina...</span> y elígelo.</li>
+<li>Debajo de <span class="ui">Qué lee</span>, deja <span class="ui">Objetos dentro</span>.</li>
+<li>Debajo de <span class="ui">Cuándo está en ON</span>, pulsa <span class="ui">este número o más</span>.</li>
+<li>Escribe <b>100</b> en la casilla <span class="ui">número:</span>.</li>
+<li>Pulsa <span class="ui">Aplicar</span>. <b>Sin este botón no se guarda nada.</b> Debe salir <span class="ui">Hecho.</span></li>
+<li>Pon un cable de la bola del Sensor al cubo del Control.</li></ol>
+<div class="box ok"><p><b>Pruébalo.</b> Mete 100 objetos en el contenedor. La luz se enciende. Saca uno y se apaga.</p><p>En la ventana del Sensor ves la cuenta en vivo: <span class="ui">Ahora: ON (100 objetos)</span>.</p></div>
+<div class="box"><p><b>El letrero del Sensor</b> dice lo que hay y lo que tú pediste: <span class="ui">Sensor 100 objetos (100 objetos o más): ON</span>.</p></div>
+<p>El Sensor cuenta todo lo que hay dentro, sea lo que sea. ¿Quieres un aviso de «lleno del todo»? Escribe cuántos objetos caben.</p>
+
+<h2>Lección 3. Dos condiciones a la vez: AND</h2>
+<p>Ahora la luz se encenderá solo si <b>los dos</b> contenedores tienen 100 o más.</p>
+<figure><svg viewBox="0 0 360 290" role="img" aria-label="Dos sensores entran en una puerta AND, que va al Control de la luz"><rect x="15" y="8" width="145" height="54" rx="9" class="b i"/><text x="87.5" y="31" text-anchor="middle" class="t">Sensor 1</text><text x="87.5" y="49" text-anchor="middle" class="s">100 o más</text><rect x="200" y="8" width="145" height="54" rx="9" class="b i"/><text x="272.5" y="31" text-anchor="middle" class="t">Sensor 2</text><text x="272.5" y="49" text-anchor="middle" class="s">100 o más</text><path d="M88 62L145 112" class="c"/><circle cx="88" cy="62" r="6" class="p"/><rect x="140" y="107" width="10" height="10" class="p"/><path d="M272 62L215 112" class="c"/><circle cx="272" cy="62" r="6" class="p"/><rect x="210" y="107" width="10" height="10" class="p"/><rect x="105" y="112" width="150" height="58" rx="9" class="b g"/><text x="180.0" y="137" text-anchor="middle" class="t">AND</text><text x="180.0" y="155" text-anchor="middle" class="s">¿los dos?</text><path d="M180 170L180 218" class="c"/><circle cx="180" cy="170" r="6" class="p"/><rect x="175" y="213" width="10" height="10" class="p"/><rect x="90" y="218" width="180" height="58" rx="9" class="b o"/><text x="180.0" y="243" text-anchor="middle" class="t">Control</text><text x="180.0" y="261" text-anchor="middle" class="s">manda en la luz</text></svg></figure>
+<ol>
+<li>Abre el Control. En la fila <span class="ui">Entrada</span>, pulsa <span class="ui">Desconectar</span>.</li>
+<li>Coloca otro Sensor sobre un segundo contenedor.</li>
+<li>Ábrelo. Pulsa <span class="ui">este número o más</span>, escribe <b>100</b> y pulsa <span class="ui">Aplicar</span>.</li>
+<li>Coloca una <b>Puerta AND / AND Gate</b> cerca.</li>
+<li>Cable 1: de la bola del Sensor 1 al cubo de arriba de la AND.</li>
+<li>Cable 2: de la bola del Sensor 2 al cubo de abajo de la AND.</li>
+<li>Cable 3: de la bola de la AND al cubo del Control.</li></ol>
+<div class="box ok"><p><b>Pruébalo.</b> Llena solo uno: la luz sigue apagada. Llena los dos: la luz se enciende.</p></div>
+<p>En la AND da igual qué sensor va arriba y cuál abajo.</p>
+
+<h2>Lección 4. «Alguno» y «lo contrario»: OR y NOT</h2>
+<figure><svg viewBox="0 0 360 396" role="img" aria-label="Dos sensores entran en una puerta OR, que pasa por una NOT y llega al Control de la luz"><rect x="15" y="8" width="145" height="54" rx="9" class="b i"/><text x="87.5" y="31" text-anchor="middle" class="t">Sensor 1</text><text x="87.5" y="49" text-anchor="middle" class="s">100 o más</text><rect x="200" y="8" width="145" height="54" rx="9" class="b i"/><text x="272.5" y="31" text-anchor="middle" class="t">Sensor 2</text><text x="272.5" y="49" text-anchor="middle" class="s">100 o más</text><path d="M88 62L145 112" class="c"/><circle cx="88" cy="62" r="6" class="p"/><rect x="140" y="107" width="10" height="10" class="p"/><path d="M272 62L215 112" class="c"/><circle cx="272" cy="62" r="6" class="p"/><rect x="210" y="107" width="10" height="10" class="p"/><rect x="105" y="112" width="150" height="58" rx="9" class="b g"/><text x="180.0" y="137" text-anchor="middle" class="t">OR</text><text x="180.0" y="155" text-anchor="middle" class="s">¿alguno?</text><path d="M180 170L180 216" class="c"/><circle cx="180" cy="170" r="6" class="p"/><rect x="175" y="211" width="10" height="10" class="p"/><rect x="105" y="216" width="150" height="58" rx="9" class="b g"/><text x="180.0" y="241" text-anchor="middle" class="t">NOT</text><text x="180.0" y="259" text-anchor="middle" class="s">lo contrario</text><path d="M180 274L180 322" class="c"/><circle cx="180" cy="274" r="6" class="p"/><rect x="175" y="317" width="10" height="10" class="p"/><rect x="90" y="322" width="180" height="58" rx="9" class="b o"/><text x="180.0" y="347" text-anchor="middle" class="t">Control</text><text x="180.0" y="365" text-anchor="middle" class="s">manda en la luz</text></svg></figure>
+<h3>Primero, la OR</h3>
+<ol>
+<li>Desmonta la AND. Sus tres cables se van con ella.</li>
+<li>Coloca una <b>Puerta OR / OR Gate</b> en su sitio.</li>
+<li>Pon los tres cables igual que antes.</li></ol>
+<p>Ahora basta con <b>uno</b> lleno para encender la luz.</p>
+<h3>Después, la NOT</h3>
+<ol>
+<li>Abre el Control. En la fila <span class="ui">Entrada</span>, pulsa <span class="ui">Desconectar</span>.</li>
+<li>Coloca una <b>Puerta NOT / NOT Gate</b> entre la OR y el Control.</li>
+<li>Cable de la bola de la OR al cubo de la NOT.</li>
+<li>Cable de la bola de la NOT al cubo del Control.</li></ol>
+<div class="box ok"><p><b>Pruébalo.</b> La luz hace justo lo contrario. Se enciende cuando <b>ninguno</b> de los dos tiene 100.</p></div>
+
+<h2>Lección 5. La memoria</h2>
+<p>Imagina esto: «cuando llegue a 80, enciende. Y no apagues hasta que baje de 60».</p>
+<h3>Por qué no basta un sensor</h3>
+<p>Un Sensor solo sabe lo que pasa <b>ahora</b>. Con «80 o más» hace esto:</p>
+<ul><li>Hay 80: ON.</li><li>Gastas uno. Hay 79: OFF.</li><li>Entra uno. Hay 80: ON.</li></ul>
+<p>Se pasaría el día encendiendo y apagando.</p>
+<p>Y con 70 hay otra duda. ¿Vienes de llenarlo o de vaciarlo? El Sensor no lo sabe. Hace falta algo que <b>recuerde</b>. Eso es la <b>Memoria</b>.</p>
+<figure><svg viewBox="0 0 360 300" role="img" aria-label="Un sensor de 80 o más enciende la memoria y otro de menos de 60 la apaga. La memoria va al Control de la luz"><rect x="15" y="8" width="145" height="54" rx="9" class="b i"/><text x="87.5" y="31" text-anchor="middle" class="t">Sensor 1</text><text x="87.5" y="49" text-anchor="middle" class="s">80 o más</text><rect x="200" y="8" width="145" height="54" rx="9" class="b i"/><text x="272.5" y="31" text-anchor="middle" class="t">Sensor 2</text><text x="272.5" y="49" text-anchor="middle" class="s">menos de 60</text><path d="M88 62L88 120" class="c"/><circle cx="88" cy="62" r="6" class="p"/><rect x="83" y="115" width="10" height="10" class="p"/><path d="M272 62L272 120" class="c"/><circle cx="272" cy="62" r="6" class="p"/><rect x="267" y="115" width="10" height="10" class="p"/><rect x="30" y="120" width="300" height="72" rx="9" class="b g"/><text x="88" y="146" text-anchor="middle" class="s">ENCENDER</text><text x="272" y="146" text-anchor="middle" class="s">APAGAR</text><text x="180" y="174" text-anchor="middle" class="t">Memoria</text><path d="M180 192L180 232" class="c"/><circle cx="180" cy="192" r="6" class="p"/><rect x="175" y="227" width="10" height="10" class="p"/><rect x="90" y="232" width="180" height="56" rx="9" class="b o"/><text x="180.0" y="256" text-anchor="middle" class="t">Control</text><text x="180.0" y="274" text-anchor="middle" class="s">manda en la luz</text></svg></figure>
+<h3>Móntalo</h3>
+<ol>
+<li>Desmonta la OR y la NOT. Deja la luz con su Control y el Sensor 1.</li>
+<li>Abre el Sensor 1. Cambia el 100 por <b>80</b> y pulsa <span class="ui">Aplicar</span>.</li>
+<li>Desmonta el otro Sensor. Coloca uno nuevo en el suelo, <b>al lado del primer contenedor</b>.</li>
+<li>Ábrelo. Pulsa <span class="ui">Elegir máquina...</span> y elige <b>el mismo contenedor</b>.</li>
+<li>Pulsa <span class="ui">menos de este número</span>, escribe <b>60</b> y pulsa <span class="ui">Aplicar</span>.</li>
+<li>Coloca una <b>Memoria / Latch</b>.</li>
+<li>Cable del Sensor 1 (80 o más) al cubo <b>de arriba</b> de la Memoria: <span class="ui">ENCENDER</span>.</li>
+<li>Cable del Sensor 2 (menos de 60) al cubo <b>de abajo</b>: <span class="ui">APAGAR</span>.</li>
+<li>Cable de la bola de la Memoria al cubo del Control.</li></ol>
+<div class="box ok"><p><b>Pruébalo</b> metiendo y sacando objetos, en este orden:</p>
+<table><tr><th>Hay</th><th>La luz</th><th>Por qué</th></tr><tr><td>50</td><td>OFF</td><td>Es menos de 60</td></tr><tr><td>70</td><td>OFF</td><td>Nadie avisa. Sigue como estaba</td></tr><tr><td>80</td><td><b>ON</b></td><td>Ha llegado a 80</td></tr><tr><td>70</td><td><b>ON</b></td><td>Nadie avisa. Sigue como estaba</td></tr><tr><td>59</td><td>OFF</td><td>Es menos de 60</td></tr></table></div>
+<p>Fíjate en el 70. Sale dos veces y la luz está distinta. Eso es recordar.</p>
+
+<h2>Lección 6. El circuito del carbón</h2>
+<p>Tienes dos generadores de carbón. Cuando <b>los dos</b> tienen de sobra, el carbón se va al almacén. Cuando <b>alguno</b> baja, el carbón vuelve a los generadores.</p>
+<p>Ya conoces todas las piezas. Son 8 piezas y 7 cables: <b>23 de Iron Ore</b>. El Smart Splitter son 3 más.</p>
+<figure><svg viewBox="0 0 360 560" role="img" aria-label="Cuatro sensores, una AND, una OR, una Memoria y un Control que mueve el Smart Splitter entre los generadores y el almacén"><rect x="4" y="8" width="82" height="70" rx="9" class="b i"/><text x="45.0" y="30" text-anchor="middle" class="t">Gen. 1</text><text x="45.0" y="48" text-anchor="middle" class="s">80</text><text x="45.0" y="66" text-anchor="middle" class="s">o más</text><rect x="94" y="8" width="82" height="70" rx="9" class="b i"/><text x="135.0" y="30" text-anchor="middle" class="t">Gen. 2</text><text x="135.0" y="48" text-anchor="middle" class="s">80</text><text x="135.0" y="66" text-anchor="middle" class="s">o más</text><rect x="184" y="8" width="82" height="70" rx="9" class="b i"/><text x="225.0" y="30" text-anchor="middle" class="t">Gen. 1</text><text x="225.0" y="48" text-anchor="middle" class="s">menos</text><text x="225.0" y="66" text-anchor="middle" class="s">de 60</text><rect x="274" y="8" width="82" height="70" rx="9" class="b i"/><text x="315.0" y="30" text-anchor="middle" class="t">Gen. 2</text><text x="315.0" y="48" text-anchor="middle" class="s">menos</text><text x="315.0" y="66" text-anchor="middle" class="s">de 60</text><path d="M45 78L68 124" class="c"/><circle cx="45" cy="78" r="6" class="p"/><rect x="63" y="119" width="10" height="10" class="p"/><path d="M135 78L112 124" class="c"/><circle cx="135" cy="78" r="6" class="p"/><rect x="107" y="119" width="10" height="10" class="p"/><path d="M225 78L248 124" class="c"/><circle cx="225" cy="78" r="6" class="p"/><rect x="243" y="119" width="10" height="10" class="p"/><path d="M315 78L292 124" class="c"/><circle cx="315" cy="78" r="6" class="p"/><rect x="287" y="119" width="10" height="10" class="p"/><rect x="38" y="124" width="104" height="54" rx="9" class="b g"/><text x="90.0" y="147" text-anchor="middle" class="t">AND</text><text x="90.0" y="165" text-anchor="middle" class="s">¿los dos?</text><rect x="218" y="124" width="104" height="54" rx="9" class="b g"/><text x="270.0" y="147" text-anchor="middle" class="t">OR</text><text x="270.0" y="165" text-anchor="middle" class="s">¿alguno?</text><path d="M90 178L90 226" class="c"/><circle cx="90" cy="178" r="6" class="p"/><rect x="85" y="221" width="10" height="10" class="p"/><path d="M270 178L270 226" class="c"/><circle cx="270" cy="178" r="6" class="p"/><rect x="265" y="221" width="10" height="10" class="p"/><rect x="30" y="226" width="300" height="72" rx="9" class="b g"/><text x="90" y="252" text-anchor="middle" class="s">ENCENDER</text><text x="270" y="252" text-anchor="middle" class="s">APAGAR</text><text x="180" y="280" text-anchor="middle" class="t">Memoria</text><path d="M180 298L180 340" class="c"/><circle cx="180" cy="298" r="6" class="p"/><rect x="175" y="335" width="10" height="10" class="p"/><rect x="90" y="340" width="180" height="54" rx="9" class="b o"/><text x="180.0" y="363" text-anchor="middle" class="t">Control</text><text x="180.0" y="381" text-anchor="middle" class="s">manda en el divisor</text><path d="M180 394L180 424" class="d"/><rect x="90" y="424" width="180" height="38" rx="9" class="b m"/><text x="180.0" y="448" text-anchor="middle" class="t">Smart Splitter</text><path d="M125 462L88 496" class="d"/><path d="M235 462L272 496" class="d"/><rect x="8" y="496" width="160" height="56" rx="9" class="b m"/><text x="88.0" y="520" text-anchor="middle" class="t">Con OFF</text><text x="88.0" y="538" text-anchor="middle" class="s">a los generadores</text><rect x="192" y="496" width="160" height="56" rx="9" class="b m"/><text x="272.0" y="520" text-anchor="middle" class="t">Con ON</text><text x="272.0" y="538" text-anchor="middle" class="s">al almacén</text></svg></figure>
+<p class="mut">«Gen.» es generador. El <b>Smart Splitter</b> es un divisor: reparte lo que llega por la cinta. El mod lo llama «divisor».</p>
+<div class="box"><p><b>¿Ya tienes un circuito de carbón funcionando?</b> Practica con otro Smart Splitter. Así no tocas el que ya va bien.</p></div>
+<h3>Parte A. El Smart Splitter y su regla normal</h3>
+<p>La <b>regla normal</b> es lo que hace el divisor cuando la lógica no le dice nada.</p>
+<ol>
+<li>Pon el Smart Splitter en la cinta del carbón.</li>
+<li>Une un lado con los generadores y otro lado con el almacén.</li>
+<li>Abre el Smart Splitter con la tecla de usar.</li>
+<li>En el lado de <b>los generadores</b>, elige <b>Any</b> (cualquiera).</li>
+<li>En el lado del <b>almacén</b>, no dejes ninguna regla.</li>
+<li>Comprueba que el carbón va a los generadores.</li></ol>
+<p>Esto va primero. Sin regla normal, la lógica no puede desviar nada.</p>
+<h3>Parte B. El Control y el lado</h3>
+<ol>
+<li>Coloca un <b>Control</b> sobre el Smart Splitter.</li>
+<li>Ábrelo. En <span class="ui">Máquina:</span> debe salir tu divisor. Si no, pulsa <span class="ui">Elegir máquina...</span>.</li>
+<li>Ponte detrás del divisor. El carbón tiene que alejarse de ti, como en el dibujo de abajo.</li>
+<li>¿Hacia dónde queda el almacén? Pulsa ese lado: <span class="ui">Izquierda</span>, <span class="ui">Recto</span> o <span class="ui">Derecha</span>.</li>
+<li>Pulsa <span class="ui">Aplicar</span>.</li></ol>
+<figure><svg viewBox="0 0 360 236" role="img" aria-label="El divisor visto desde arriba. El carbón entra por abajo. A la izquierda, Izquierda. Arriba, Recto. A la derecha, Derecha"><text x="180" y="20" text-anchor="middle" class="t">Recto</text><path d="M180 30L180 80" class="d"/><rect x="103" y="80" width="154" height="56" rx="9" class="b m"/><text x="180.0" y="104" text-anchor="middle" class="t">Smart Splitter</text><text x="180.0" y="122" text-anchor="middle" class="s">desde arriba</text><path d="M103 108L20 108" class="d"/><path d="M257 108L340 108" class="d"/><text x="48" y="92" text-anchor="middle" class="t">Izquierda</text><text x="312" y="92" text-anchor="middle" class="t">Derecha</text><path d="M180 136L180 176" class="d"/><text x="180" y="196" text-anchor="middle" class="s">el carbón entra por aquí</text><text x="180" y="220" text-anchor="middle" class="s">tú miras desde aquí hacia arriba</text></svg></figure>
+<p>Hasta que pulses <span class="ui">Aplicar</span>, la ventana dice <span class="ui">Sin guardar todavía: revisa las opciones y pulsa Aplicar.</span> Y si solo miras la pieza, sin abrirla, dice <span class="ui">Elige una máquina.</span> Es normal.</p>
+<p>¿Sale <span class="ui">Este divisor ya lo controla la pieza #9.</span> (o con otro número)? Otro circuito ya usa ese divisor. Pulsa <span class="ui">Cancelar</span> y usa otro divisor. Con <span class="ui">Usarlo aquí</span> se lo quitas al otro circuito.</p>
+<p>¿El divisor es de los verticales, los de elevador? Entonces los botones ponen <span class="ui">Salida 1</span>, <span class="ui">Salida 2</span> y <span class="ui">Salida 3</span>. Prueba cuál es con la parte C.</p>
+<h3>Parte C. Prueba el lado con una palanca</h3>
+<ol>
+<li>Coloca una Palanca. Únela al Control, como en la lección 1.</li>
+<li>Ponla en ON. El carbón nuevo debe ir <b>al almacén</b>.</li>
+<li>Ponla en OFF. El carbón debe volver <b>a los generadores</b>.</li>
+<li>¿Va al lado que no es? Abre el Control, pulsa otro lado y pulsa <span class="ui">Aplicar</span>.</li>
+<li>Cuando vaya bien, desmonta la Palanca. Su cable se va con ella.</li></ol>
+<h3>Parte D. Los cuatro sensores</h3>
+<p>Pon dos sensores en cada generador. Si no caben encima, ponlos en el suelo, al lado. Ábrelos uno a uno:</p>
+<table><tr><th>Sensor</th><th>Máquina</th><th>Botón</th><th>Número</th></tr><tr><td>A</td><td>generador 1</td><td><span class="ui">este número o más</span></td><td>80</td></tr><tr><td>B</td><td>generador 2</td><td><span class="ui">este número o más</span></td><td>80</td></tr><tr><td>C</td><td>generador 1</td><td><span class="ui">menos de este número</span></td><td>60</td></tr><tr><td>D</td><td>generador 2</td><td><span class="ui">menos de este número</span></td><td>60</td></tr></table>
+<p>En los cuatro, <span class="ui">Qué lee</span> se queda en <span class="ui">Objetos dentro</span>. Ahí cuenta el carbón, no el agua. Y en los cuatro, pulsa <span class="ui">Aplicar</span>.</p>
+<p><b>Ojo:</b> el letrero dice cuánto carbón hay, pero no de qué generador es. Pon juntos A y B, y aparte C y D. O apunta su número, que sale arriba en la ventana. Por ejemplo, <span class="ui">Sensor #3</span>.</p>
+<h3>Parte E. Las que deciden y sus cables</h3>
+<ol>
+<li>Coloca una <b>AND</b>, una <b>OR</b> y una <b>Memoria</b>.</li>
+<li>Sensor A al cubo de arriba de la AND.</li>
+<li>Sensor B al cubo de abajo de la AND.</li>
+<li>Sensor C al cubo de arriba de la OR.</li>
+<li>Sensor D al cubo de abajo de la OR.</li>
+<li>Bola de la AND al cubo <b>de arriba</b> de la Memoria: <span class="ui">ENCENDER</span>.</li>
+<li>Bola de la OR al cubo <b>de abajo</b> de la Memoria: <span class="ui">APAGAR</span>.</li>
+<li>Bola de la Memoria al cubo del Control.</li></ol>
+<p>Se lee así: «si los dos tienen 80, manda al almacén. Si alguno baja de 60, vuelve».</p>
+<h3>Parte F. Comprueba que va</h3>
+<ol>
+<li>Mira las ocho piezas. Ninguna debe avisar de que falta un cable.</li>
+<li>Mira el letrero de la Memoria mientras se llenan los generadores.</li>
+<li>Compara con esta tabla:</li></ol>
+<table><tr><th>Carbón (gen. 1 y gen. 2)</th><th>Memoria</th><th>El carbón va</th></tr><tr><td>75 y 82</td><td>OFF</td><td>a los generadores</td></tr><tr><td>80 y 81</td><td><b>ON</b></td><td>al almacén</td></tr><tr><td>70 y 65</td><td><b>ON</b></td><td>al almacén</td></tr><tr><td>59 y 64</td><td>OFF</td><td>a los generadores</td></tr><tr><td>70 y 72</td><td>OFF</td><td>a los generadores</td></tr></table>
+<p class="mut">Se lee de arriba abajo, empezando con la Memoria en OFF.</p>
+<div class="box warn"><p><b>Cambia las reglas del Smart Splitter solo cuando su Control esté en OFF.</b> Si las cambias en ON, pierdes el cambio: al pasar a OFF, el mod vuelve a poner las de antes.</p></div>
+<p>¿Quieres otros números? Abre el sensor, cambia el número y pulsa <span class="ui">Aplicar</span>. Los cables se quedan.</p>
+
+<h2>Recetas cortas</h2>
+<p>Se montan igual que las lecciones. «A → B» quiere decir «cable de la bola de A al cubo de B». Después de elegir algo en la ventana, pulsa siempre <span class="ui">Aplicar</span>.</p>
+
+<h3>Energía: encender la reserva con las baterías bajas</h3>
+<p class="mut">Hitos: Satisfactory Logic y Satisfactory Logic: Power, Fluids &amp; Signs. Necesitas un Power Switch que una tu central de reserva con la red.</p>
+<ol>
+<li>Sensor 1 sobre la batería (Power Storage). En <span class="ui">Qué lee</span> pulsa <span class="ui">Carga de las baterías</span>. Pon <span class="ui">menos de este número</span> con <b>20</b>.</li>
+<li>Sensor 2 sobre la misma batería. También <span class="ui">Carga de las baterías</span>. Pon <span class="ui">este número o más</span> con <b>90</b>.</li>
+<li>Control sobre el Power Switch. Debe poner <span class="ui">Interruptor de energía: encendido con ON, apagado con OFF</span>.</li>
+<li>Sensor 1 → Memoria, <span class="ui">ENCENDER</span>.</li><li>Sensor 2 → Memoria, <span class="ui">APAGAR</span>.</li><li>Memoria → Control.</li></ol>
+<p>Los números son tanto por ciento. La reserva entra por debajo de 20 y sale al llegar a 90.</p>
+
+<h3>Almacén y cintas: parar una máquina si hay de sobra</h3>
+<p class="mut">Solo dos piezas.</p>
+<ol>
+<li>Sensor sobre el contenedor. <span class="ui">Objetos dentro</span>, <span class="ui">menos de este número</span>, con <b>500</b>.</li>
+<li>Control sobre la máquina que fabrica. Debe poner <span class="ui">La máquina trabaja con ON y se para con OFF</span>.</li>
+<li>Sensor → Control.</li></ol>
+<p>Con 500 en el contenedor, la máquina se para. Cuando baja de 500, sigue.</p>
+<p>¿Es un depósito de líquido? Pon el Sensor sobre él. Lee <span class="ui">Nivel de fluido</span>, y el número es un tanto por ciento, de 0 a 100.</p>
+<p>¿Y para las cintas? Es la lección 6: un Smart Splitter que cambia de lado.</p>
+
+<h3>Trenes y camiones: una luz cuando hay uno parado</h3>
+<p class="mut">Hito: Satisfactory Logic: Logistics.</p>
+<ol>
+<li>Sensor sobre el andén de carga del tren (Freight Platform) o la estación de camiones (Truck Station).</li>
+<li>En <span class="ui">Qué lee</span> pulsa <span class="ui">Hay un vehículo atracado</span>. <b>No viene elegido.</b> Atracado es parado en su sitio.</li>
+<li>Control sobre una luz.</li><li>Sensor → Control.</li></ol>
+
+<h3>Luces: encender de noche</h3>
+<ol>
+<li>Coloca un Sensor en el suelo. Ábrelo.</li>
+<li>Pulsa <span class="ui">El mundo (hora, cupones, jugadores...)</span>. Así no mira ninguna máquina.</li>
+<li>En <span class="ui">Qué lee</span> elige <span class="ui">Es de día</span> y pulsa <span class="ui">Aplicar</span>.</li>
+<li>Control sobre la luz.</li><li>Sensor → NOT.</li><li>NOT → Control.</li></ol>
+<p>El Sensor dice «es de día». La NOT le da la vuelta: «es de noche».</p>
+<p>¿Prefieres una hora exacta? Elige <span class="ui">Hora del día</span>. Siempre te pide un número, de 0 a 23.</p>
+
+<h3>Carteles: cuánta gente hay jugando</h3>
+<p class="mut">Hito: Satisfactory Logic: Power, Fluids &amp; Signs.</p>
+<ol>
+<li>Coloca un Sensor en el suelo. Pulsa <span class="ui">El mundo (hora, cupones, jugadores...)</span> y luego <span class="ui">Jugadores conectados</span>.</li>
+<li>Deja <span class="ui">siempre que haya algo</span>. Pulsa <span class="ui">Aplicar</span>.</li>
+<li>Control sobre el cartel. Debajo de <span class="ui">Texto del cartel que lo muestra</span>, elige un texto. Pulsa <span class="ui">Aplicar</span>. Verás <span class="ui">Cartel: muestra 15 con ON y 0 con OFF</span>.</li>
+<li>Sensor → Control.</li></ol>
+<p>Con un ON normal, el cartel enseña 15. Con un OFF, enseña 0. Este Sensor es especial, porque no le has puesto un número límite: manda cuánta gente hay. El cartel solo sabe contar <b>hasta 15</b>.</p>
+
+<h3>Puertas: cerrar con llave desde lejos</h3>
+<p class="mut">Hito: Satisfactory Logic: Doors. Aquí sí es una puerta para pasar.</p>
+<ol>
+<li>Control sobre la puerta. Debe poner <span class="ui">Puerta: bloqueada con OFF</span>.</li>
+<li>Debajo de <span class="ui">Con ON</span>, elige <span class="ui">se abre al pasar</span> o <span class="ui">se queda abierta</span>. Pulsa <span class="ui">Aplicar</span>.</li>
+<li>Coloca una Palanca.</li><li>Palanca → Control.</li></ol>
+<p>Palanca en OFF: puerta bloqueada. Palanca en ON: se puede pasar.</p>
+
+<h2>El Terminal: todas tus piezas en una lista</h2>
+<p>En el menú se llama <b>Terminal lógico / Logic Terminal</b>. Colócalo y ábrelo con la tecla de usar. La pestaña <span class="ui">Piezas</span> enseña cada pieza y si está en ON o en OFF.</p>
+<p>Pulsa <span class="ui">Abrir</span> para ver la ventana de una pieza. La otra pestaña, <span class="ui">Avanzado</span>, no la necesitas.</p>
+<p>También dice qué cables faltan. Por ejemplo, <span class="ui">Falta un cable en Entrada 2.</span> Es un buen sitio para repasar un circuito entero.</p>
+
+<h2 id="ventana">Si la herramienta de cables no va</h2>
+<p>Puedes unir las piezas desde su ventana. El resultado es el mismo cable. También cuesta 1 de Iron Ore.</p>
+<ol>
+<li>Abre la pieza que <b>recibe</b> la señal. Por ejemplo, el Control.</li>
+<li>Baja hasta <span class="ui">Cables</span>. Busca la entrada que pone <span class="ui">libre</span>.</li>
+<li>Pulsa <span class="ui">Conectar desde...</span>.</li>
+<li>Sale la lista <span class="ui">Piezas cercanas</span>. Pasa el ratón por una y se marca en el mundo.</li>
+<li>Pulsa la pieza que <b>manda</b> la señal. Por ejemplo, la Palanca.</li>
+<li>Debe salir <span class="ui">Hecho.</span> Aquí no hace falta <span class="ui">Aplicar</span>.</li></ol>
+<ul><li>También puedes hacerlo al revés. En la pieza que manda, pulsa <span class="ui">Conectar con...</span>.</li><li>La <b>Palanca</b> no abre ventana con la tecla de usar: cambia de ON a OFF. Por eso, empieza siempre por la otra pieza.</li><li>La lista solo enseña piezas a menos de 60 metros.</li><li>Para quitar un cable, pulsa <span class="ui">Desconectar</span>.</li></ul>
+
+<h2 id="falla">No funciona</h2>
+<p>Mira la pieza de cerca, o abre su ventana. Una frase te dice qué pasa. Búscala aquí.</p>
+<h3>El estado de la pieza</h3>
+<dl>
+<dt><span class="ui">Funciona.</span></dt><dd>La pieza está bien. Si el circuito no hace lo que quieres, revisa los números y los cables de las demás.</dd>
+<dt><span class="ui">Preparando...</span></dt><dd>Acaba de empezar. Espera unos segundos.</dd>
+<dt><span class="ui">Elige una máquina.</span></dt><dd>El Sensor o el Control no tiene máquina. Ábrelo, pulsa <span class="ui">Elegir máquina...</span> y luego <span class="ui">Aplicar</span>.</dd>
+<dt><span class="ui">Sin guardar todavía: revisa las opciones y pulsa Aplicar.</span></dt><dd>Has elegido o cambiado algo, pero falta guardarlo. Elige lo que falte, como el lado o el texto, y pulsa <span class="ui">Aplicar</span>.</dd>
+<dt><span class="ui">La máquina ya no existe. Elige otra.</span></dt><dd>Alguien la desmontó. Elige otra y pulsa <span class="ui">Aplicar</span>.</dd>
+<dt><span class="ui">Ahora no se puede leer. Se mantiene el último valor.</span></dt><dd>La máquina está, pero no da el dato. Por ejemplo, no está unida a la red eléctrica. Dale energía o espera.</dd>
+<dt><span class="ui">Falta un cable en Entrada 1.</span></dt><dd>Esa entrada está vacía. Ponle un cable. En vez de «Entrada 1» puede salir otra, o varias.</dd>
+<dt><span class="ui">El divisor necesita primero su regla normal.</span></dt><dd>Abre el Smart Splitter. Elige <b>Any</b> en el lado que usa normalmente. Es la parte A de la lección 6.</dd>
+<dt><span class="ui">No se pudo crear la pieza lógica.</span></dt><dd>El servidor no la ha aceptado. Lo vuelve a intentar solo. Si no cambia, desmóntala y ponla otra vez. Puede que solo dejen construir lógica a administradores: pregunta a quien lleva el servidor.</dd>
+<dt><span class="ui">La lógica está congelada: no se pudo leer el circuito guardado. No se ejecuta nada y no se pierde nada.</span></dt><dd>No borres nada. Puede pasar si la partida se guardó con un mod más nuevo. Si es por eso, hay que poner esa versión nueva en el servidor. Si no, pide ayuda.</dd>
+</dl>
+<h3>Mientras eliges</h3>
+<dl>
+<dt><span class="ui">Preguntando al servidor...</span></dt><dd>Está cargando. Espera un momento.</dd>
+<dt><span class="ui">Esperando al servidor. Si esto no cambia, el servidor no tiene esta versión del mod.</span></dt><dd>Tu juego y el servidor deben tener la misma versión del mod. Actualiza el que esté viejo.</dd>
+<dt><span class="ui">Puedes mirar, pero no cambiar esta pieza.</span></dt><dd>No tienes permiso. Pídelo a quien la puso o a un administrador.</dd>
+<dt><span class="ui">No hay ninguna máquina que sirva a menos de 50 m.</span></dt><dd>Pon la pieza más cerca de la máquina. Mira también que sea una máquina de la que sepa leer o que sepa mover.</dd>
+<dt><span class="ui">No hay otra pieza con un puerto libre a menos de 60 m.</span></dt><dd>Acerca las piezas o deja libre una entrada.</dd>
+<dt><span class="ui">Escribe un número entero de 0 a 100.</span></dt><dd>Escribe solo cifras, sin puntos ni letras. El límite cambia según lo que leas.</dd>
+<dt><span class="ui">Elige un lado.</span></dt><dd>Falta decir hacia dónde desvía el divisor.</dd>
+<dt><span class="ui">Este cartel no tiene ningún texto que usar.</span></dt><dd>Prueba con otro cartel u otro diseño de cartel.</dd>
+</dl>
+<h3>Después de pulsar</h3>
+<dl>
+<dt><span class="ui">Hecho.</span></dt><dd>Guardado.</dd>
+<dt><span class="ui">Hecho. Ojo: la pieza #5 también controla esa máquina.</span></dt><dd>Hay dos piezas Control en la misma máquina. Se pueden pisar. Deja una sola.</dd>
+<dt><span class="ui">La lógica no está en marcha en este servidor.</span></dt><dd>Espera un poco si el servidor acaba de arrancar. Si sigue, reinicia el servidor o avisa a quien lo lleva.</dd>
+<dt><span class="ui">La lógica está congelada: no se puede cambiar nada.</span></dt><dd>Es lo mismo que la frase de arriba sobre la lógica congelada.</dd>
+<dt><span class="ui">Solo los administradores pueden cambiar la lógica aquí.</span></dt><dd>El servidor está puesto así, o alguien ha apagado la lógica en él. Si el servidor es tuyo, entra como administrador. Si no, pregunta a quien lo lleva.</dd>
+<dt><span class="ui">Esa pieza es de otro jugador.</span></dt><dd>Usa una tuya o pídeselo.</dd>
+<dt><span class="ui">Esa pieza ya no existe.</span></dt><dd>Alguien la desmontó. Cierra la ventana y pon otra.</dd>
+<dt><span class="ui">No hay nada que cambiar en ese puerto.</span></dt><dd>El cable ya no estaba. No hagas nada.</dd>
+<dt><span class="ui">Une una salida con una entrada.</span></dt><dd>Has unido dos bolas o dos cubos. Tiene que ser una bola con un cubo.</dd>
+<dt><span class="ui">Esa entrada ya tiene un cable.</span></dt><dd>Solo cabe uno. Pulsa <span class="ui">Desconectar</span> en esa entrada. O usa una OR para juntar dos señales.</dd>
+<dt><span class="ui">Una pieza no se puede unir consigo misma.</span></dt><dd>Elige dos piezas distintas.</dd>
+<dt><span class="ui">Está demasiado lejos.</span></dt><dd>El cable llega a 100 metros. La máquina debe estar a unos 50 de la pieza. Y si usas la ventana, tú debes estar a menos de 60 de una de las dos piezas.</dd>
+<dt><span class="ui">No se pueden cablear planos todavía.</span></dt><dd>Un plano es un <i>blueprint</i>. Pon los cables después, ya en el mundo.</dd>
+<dt><span class="ui">Necesitas 1 de mineral de hierro para el cable.</span></dt><dd>Lleva Iron Ore en el inventario.</dd>
+<dt><span class="ui">Elige una máquina que todavía exista.</span></dt><dd>La máquina ha desaparecido, o el cartel ya no tiene ese texto. Elige otra vez.</dd>
+<dt><span class="ui">Eso no funciona con esta máquina o pieza.</span></dt><dd>Esa máquina no sirve para eso. Elige otra cosa en la ventana.</dd>
+<dt><span class="ui">Revisa el número o el lado.</span></dt><dd>El número es demasiado grande, o falta el lado.</dd>
+<dt><span class="ui">Este divisor ya lo controla la pieza #9.</span></dt><dd><span class="ui">Cancelar</span> lo deja como está. <span class="ui">Usarlo aquí</span> se lo quita a la otra pieza.</dd>
+<dt><span class="ui">Dale primero al divisor su regla normal (por ejemplo, Any / Cualquiera en la salida que usa ahora).</span></dt><dd>Elige <b>Any</b> en el lado que usa normalmente. Es la parte A de la lección 6.</dd>
+<dt><span class="ui">Demasiado rápido. Espera un segundo.</span></dt><dd>Has pulsado muchas veces seguidas. Espera y repite.</dd>
+<dt><span class="ui">El servidor lo ha rechazado (código 20).</span></dt><dd>No es lo normal. Prueba otra vez. Si sigue, apunta el número y pide ayuda.</dd>
+</dl>
+<h3>No sale ninguna frase, pero no va</h3>
+<ul><li>¿Has pulsado <span class="ui">Aplicar</span>?</li><li>¿La luz o la máquina tiene electricidad?</li><li>Ve pieza a pieza, desde el Sensor. Busca la primera que no esté como esperas.</li><li>Una NOT, una NAND o una NOR <b>sin cables</b> está en ON. Ponle todos sus cables antes de mirar.</li><li>¿El carbón va al lado que no es? Cambia el lado en el Control.</li><li>¿Tienes otro mod de lógica? Sus piezas no se unen con estas.</li></ul>
+
+<h2>Circuitos antiguos hechos con comandos</h2>
+<p>Si ya tenías circuitos hechos con comandos en el chat, <b>siguen funcionando</b>. No hay que rehacerlos.</p>
+<ul><li>Los ves en el Terminal, en la pestaña <span class="ui">Piezas</span>. Llevan la nota <span class="ui">(sin edificio)</span>, porque no tienen una pieza puesta en el mundo.</li><li>Pulsa <span class="ui">Abrir</span> para ver uno. Ahí puedes cambiar sus números y pulsar <span class="ui">Aplicar</span>.</li><li>No les puedes poner cables. La ventana dice <span class="ui">Esta pieza no tiene edificio y ningún cable puede llegar a ella. Conéctala con comandos.</span></li><li>Unos pocos solo se pueden mirar. Dicen <span class="ui">Este enlace se hizo con un comando y se cambia con comandos (pestaña Avanzado del Terminal).</span></li><li><span class="ui">Borrar</span> pide que confirmes. Después <b>no se puede deshacer</b>.</li></ul>
+<div class="box"><p><b>Un consejo:</b> no borres el circuito viejo hasta que el nuevo funcione.</p></div>
+</main></body></html>

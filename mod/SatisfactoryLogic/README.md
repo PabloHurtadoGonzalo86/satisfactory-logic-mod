@@ -123,7 +123,7 @@ Resultado: las luces se encienden solo si la palanca `boton` está encendida **y
 | `sensor lever\|power0\|power1 <interruptor>` | entrada desde un interruptor | ninguna |
 | `actuator <interruptor>` (o `actuator switch <interruptor>`) | salida a un interruptor | 0 |
 | `sensor fill [in\|out] [edificio] [>=N\|<N]` | 0.2: lo lleno que está un inventario (0–15) o 15/0 contra N objetos | ninguna |
-| `sensor fluid [edificio]` | 0.2: lo lleno que está un depósito de fluidos (0–15) | ninguna |
+| `sensor fluid [edificio] [>=N%\|<N%]` | 0.2: lo lleno que está un depósito de fluidos (0–15); 1.1: con porcentaje, 15 o 0 | ninguna |
 | `sensor running [edificio]` | 0.2: 15 si la máquina está produciendo, si no 0 | ninguna |
 | `actuator standby [edificio]` | 0.2: la máquina funciona con > 0 y queda en standby con 0 | 0 |
 | `actuator splitter left\|center\|right [divisor]` | 0.2: con > 0 todo el divisor inteligente va a esa salida | 0 |

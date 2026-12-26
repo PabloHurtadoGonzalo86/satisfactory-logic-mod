@@ -1049,7 +1049,7 @@ namespace SlgInternal
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
 			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),
-			TEXT("/logic sensor fluid [building] | running [building] | lever|power0|power1 [switch]  (switches: /logic switches)"),
+			TEXT("/logic sensor fluid [building] [>=N%|<N%] | running [building] | lever|power0|power1 [switch]  (switches: /logic switches)"),
 			TEXT("/logic actuator standby [building] (runs while > 0) | light [building] | splitter left|center|right [building]"),
 			TEXT("/logic actuator [switch] <switch name or @n>  -> turns a power switch on (>0) or off (0)"),
 			TEXT("/logic sensor battery|load [building] [>=N%|<N%] | fuse [building]  -> the building's power circuit"),

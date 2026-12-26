@@ -266,11 +266,18 @@ FString SlgText::UnitName(ESlgSensorSource Source)
 	case ESlgSensorSource::Battery:
 	case ESlgSensorSource::Load:
 	case ESlgSensorSource::Flow:
+	case ESlgSensorSource::Fluid:
 	case ESlgSensorSource::Sink: return Str(ESlgText::UnitPercent);
 	case ESlgSensorSource::Hour: return Str(ESlgText::UnitHour);
-	case ESlgSensorSource::Fluid: return Str(ESlgText::UnitFluid);
 	default: return Str(ESlgText::UnitCount);
 	}
+}
+
+/** "80 or more items": words, because signs like >= mean nothing to a beginner. */
+static FString LimitWords(ESlgSensorSource Source, int32 Threshold, bool bBelow)
+{
+	const FString Number = FString::Printf(TEXT("%d %s"), Threshold, *SlgText::UnitName(Source)).TrimEnd();
+	return SlgText::Fill(bBelow ? ESlgText::ModeBelow : ESlgText::ModeAtLeast, Number);
 }
 
 FString SlgText::SettingText(const FSlgPartInfo& Part)
@@ -286,8 +293,7 @@ FString SlgText::SettingText(const FSlgPartInfo& Part)
 	FString Setting = SourceName(Part.Link.Source);
 	if (Part.Link.Threshold >= 0)
 	{
-		Setting += FString::Printf(TEXT(" %s %d %s"), Part.Link.bBelow ? TEXT("<") : TEXT(">="), Part.Link.Threshold,
-			*UnitName(Part.Link.Source));
+		Setting += TEXT(", ") + LimitWords(Part.Link.Source, Part.Link.Threshold, Part.Link.bBelow);
 	}
 	return Setting.TrimEnd();
 }
@@ -362,21 +368,27 @@ FString SlgText::ShortLabel(ESlgPieceKind Kind, const FSlgPieceView& View)
 	FString Label = KindName(Kind).ToString();
 	if (Kind == ESlgPieceKind::Sensor && bLinked)
 	{
-		Label = SourceName(View.Source);
+		// The live number usually tells apart two sensors with the same setting on two machines.
+		if (View.Raw >= 0)
+		{
+			Label += FString::Printf(TEXT(" %d %s"), View.Raw, *UnitName(View.Source)).TrimEnd();
+		}
+		// A count of items explains itself; a percentage could be a battery, a tank, a pipe...
+		const bool bItems = View.Source == ESlgSensorSource::FillInput || View.Source == ESlgSensorSource::FillOutput;
+		FString Setting = View.Threshold >= 0 && bItems ? FString() : SourceName(View.Source);
 		if (View.Threshold >= 0)
 		{
-			Label += FString::Printf(TEXT(" %s %d %s"), View.bBelow ? TEXT("<") : TEXT(">="), View.Threshold, *UnitName(View.Source));
+			Setting += (Setting.IsEmpty() ? TEXT("") : TEXT(", ")) + LimitWords(View.Source, View.Threshold, View.bBelow);
 		}
-		Label.TrimEndInline();
+		Label += TEXT(" (") + Setting + TEXT(")");
 	}
 	return FString::Printf(TEXT("%s: %s"), *Label, *SlgTextLocal::StateName(View.Value));
 }
 
 FText SlgText::DescribePiece(ESlgPieceKind Kind, const FSlgPieceView& View)
 {
-	FString Line = Kind == ESlgPieceKind::Sensor && View.Status != ESlgPieceStatus::NoTarget
-		? KindName(Kind).ToString() + TEXT(" - ") + ShortLabel(Kind, View) : ShortLabel(Kind, View);
-	if (View.Raw >= 0)
+	FString Line = ShortLabel(Kind, View);
+	if (View.Raw >= 0 && Kind != ESlgPieceKind::Sensor)
 	{
 		Line += FString::Printf(TEXT(" (%d %s"), View.Raw, *UnitName(View.Source)).TrimEnd() + TEXT(")");
 	}

@@ -147,8 +147,16 @@ namespace SlgPiecePageLocal
 
 		FString StatusText() const
 		{
+			if (bDirty)
+			{
+				return SlgText::Str(ESlgText::StatusPressApply); // changed in this window, not sent yet
+			}
 			if (const ASatisfactoryLogicGate* Placed = Piece.Get())
 			{
+				if (Placed->GetView().Status == ESlgPieceStatus::NoTarget && (DraftTarget.IsValid() || bWorld))
+				{
+					return SlgText::Str(ESlgText::StatusPressApply); // suggested by where it was placed, not sent yet
+				}
 				return SlgText::StatusSentence(Placed->GetView().Status, Placed->GetPieceKind(), Placed->GetView().InputMask);
 			}
 			const FSlgPartInfo* Info = Part();
@@ -300,7 +308,8 @@ namespace SlgPiecePageLocal
 			Draft.SplitterOutput = -1;
 			Draft.SignField.Reset();
 			Draft.bDoorStaysOpen = false;
-			Compare = ECompare::Any;
+			// An hour without a number would mean nothing to the player: that kind always asks for one.
+			Compare = Row.Unit == ESlgUnit::Hour ? ECompare::AtLeast : ECompare::Any;
 			NumberText.Reset();
 			if (Draft.Role == ESlgBindingRole::Actuator && Row.Output == ESlgActuatorKind::Sign)
 			{
@@ -777,8 +786,12 @@ namespace SlgPiecePageLocal
 			TSharedRef<SWrapBox> Wrap = MakeWrap();
 			for (const ECompare Mode : { ECompare::Any, ECompare::AtLeast, ECompare::Below })
 			{
+				if (Mode == ECompare::Any && ChosenUnit() == ESlgUnit::Hour && Compare != ECompare::Any)
+				{
+					continue;
+				}
 				const FString Words = Mode == ECompare::Any ? SlgText::Str(ESlgText::ModeAny)
-					: SlgText::Fill(Mode == ECompare::AtLeast ? ESlgText::ModeAtLeast : ESlgText::ModeBelow, TEXT("N"));
+					: SlgText::Str(Mode == ECompare::AtLeast ? ESlgText::ModeAtLeastThis : ESlgText::ModeBelowThis);
 				Wrap->AddSlot()
 				[
 					Button(Words, [this, Mode]() { Change([this, Mode]() { Compare = Mode; }, true); }, Compare == Mode, bMayEdit)
@@ -791,7 +804,7 @@ namespace SlgPiecePageLocal
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
-						Text(TEXT("N = "))
+						Text(SlgText::Str(ESlgText::NumberHint) + TEXT(": "))
 					]
 					+ SHorizontalBox::Slot().AutoWidth()
 					[
