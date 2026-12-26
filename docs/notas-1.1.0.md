@@ -34,5 +34,5 @@ En inglés, porque la ficha es pública. La guía para jugadores en español est
 > - When you cut the cable of a Control, the light or machine stays as it was. A splitter goes back to its own rules.
 > - Change the rules of a splitter while its Control is OFF; changes made while it is ON are lost.
 > - Cables cannot be placed inside the Blueprint Designer.
-> - Center and Side Door Walls cost 2 Iron Plate, not Iron Ore.
+> - Center and Side Door Walls cost 2 Iron Plate as well as 2 Iron Ore.
 > - The server and every player need the same version. Going back to 1.0.0 needs a save made before 1.1.0.
