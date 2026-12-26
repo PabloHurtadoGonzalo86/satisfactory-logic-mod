@@ -32,50 +32,33 @@ Los textos de la 1.1.0 están en [notas de la 1.1.0](notas-1.1.0.md).
 
 ## Textos para la ficha (en inglés)
 
-**Short description**
+**Short description** (máximo 128 caracteres)
 
-> Deterministic 4-bit digital logic for your factory, built with the /logic chat command: gates, timers, counters and
-> memory driving vanilla switches, machines, splitters and lights.
+> Build logic circuits with cables: sensors, gates and controls for your machines, lights and splitters. English and Spanish.
 
 **Description**
 
-> Satisfactory Logic adds server-side digital logic with signals 0–15, stepped every 0.1 s by the factory tick.
-> Circuits are driven with the /logic chat command; a Logic Terminal and eight gate buildings (AND, OR, NOT, XOR,
-> NAND, NOR, Latch, Toggle) reuse vanilla models and open the panel. Inputs read vanilla buildings (power switch levers and power, how full a machine,
-> generator, container or fluid buffer is, whether a machine is producing, the battery charge, load and fuse of a
-> power circuit, the flow through a pump or valve, day and hour, docked and transferring trains, trucks and drones,
-> rail signals and switches, items in the dimensional depot, AWESOME Sink progress and coupons, the game phase,
-> players online, the floor of a personnel elevator, whether a door is open, the recipe a machine makes, the warning
-> of a nuclear plant) and outputs drive power switches, machine standby, smart and programmable splitter rules,
-> lights, fuse resets, valve openings (0–15), numbers on signs, the load or unload mode of freight platforms and truck
-> stations, rail switches, elevator calls, door locks and machine recipes.
+> Satisfactory Logic lets you automate your factory with simple circuits: place a **Sensor**, a **Lever**, gates and a **Control**, and join them with the **Logic Cable**. No commands needed. Every piece has its own window, in **English or Spanish**.
 >
-> Parts: constants, NOT/AND/OR/XOR/NAND/NOR/XNOR (up to 8 inputs), delays, comparators, latches, toggles, clocks,
-> edge detectors, retriggerable pulses, up/down counters, a deterministic random source, D latches and bit
-> extractors, plus named wireless channels. Circuits are built and wired with the `/logic` chat command and are
-> saved with the world; they can be exported as templates and imported in other worlds of the same server, and a
-> server admin can limit who may change them.
+> **How it works**
 >
-> `/logic ui` opens an on-screen panel (Slate, no assets) with buttons, the live value of every input and output
-> refreshed each second, and a box to type commands without the chat; it talks to the server through a Remote Call
-> Object and obeys the same permissions as the chat command.
+> 1. A **Sensor** reads something: how full a machine or a container is, whether it is working, a battery, a docked train, the time of day...
+> 2. Gates (AND, OR, NOT, XOR, NAND, NOR, Latch, Toggle) combine the signals.
+> 3. A **Control** acts: a light, a machine on standby, a splitter, a power switch, a valve, a sign, a door...
 >
-> Example: keep 8 coal generators fed and send the extra coal elsewhere only when all of them hold 80 or more, and
-> back as soon as one drops below 60.
+> Example: send the extra coal elsewhere only when all your coal generators hold 80 or more, and bring it back as soon as one drops below 60.
 >
-> Unlocks: eight Tier 0 HUB milestones (10 Iron Ore each) make the Logic Terminal and the gate buildings (2–5 Iron Ore) and the power switch, smart and programmable splitters,
-> lights, fluid buffers, power storage, the priority power switch, valves, pipeline pumps, three signs, railways,
-> train stations, platforms, signals, the electric locomotive, freight cars, truck stations, trucks, drone ports,
-> drones, the dimensional depot uploader, the AWESOME Sink and Shop, personnel elevators, door walls and the
-> automated gate cost 1–5 Iron Ore.
+> **Good to know about 1.1.0:** the pieces and cables passed an automatic test on a dedicated server, including a save and a restart. Nobody has placed cables with the build gun or used the new window in a real game yet. Keep a copy of your save and please report problems on GitHub.
 >
-> Server and every client need the mod (same version). Not affiliated with or endorsed by Coffee Stain Studios.
+> **Unlocks:** ten Tier 0 HUB milestones, 10 Iron Ore each. The logic pieces cost 1-5 Iron Ore. They also make many vanilla buildings available early at a tiny Iron Ore cost: power switches, smart and programmable splitters, lights, fluid buffers, power storage, valves, pumps, signs, railways and trains, trucks, drones, the dimensional depot uploader, the AWESOME Sink and Shop, personnel elevators, door walls and the automated gate. Center and Side Door Walls also need 2 Iron Plate.
+>
+> **For advanced users:** the `/logic` chat command is still there, with signals 0-15, delays, comparators, clocks, counters, memory, named wireless channels and templates. A server admin can limit who may change circuits. The logic runs on the server, every 0.1 s.
+>
+> The server and every client need the mod, in the same version. Not affiliated with or endorsed by Coffee Stain Studios.
 
 **AI disclosure**
 
-> The source code, documentation and tests of this mod were written with Claude (Anthropic), a generative AI, under
-> the direction of the author, who tests it in game. The logic core is checked in CI by unit, property, golden,
-> mutation and fuzz tests.
+> The source code, documentation and tests of this mod were written with Claude (Anthropic), a generative AI, under the direction of the author. The logic core is checked in CI by unit, property, golden, mutation and fuzz tests. Version 1.1.0 was checked on a dedicated server with an automatic test; its cable tool and windows have not been tested in a real game yet.
 
 **Network use**
 
