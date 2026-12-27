@@ -46,15 +46,8 @@ namespace SlgApiLocal
 	constexpr double RawPauseSeconds = 0.5;
 	/** How often the states of all parts are compared while a window is open; a viewer gets one snapshot a second at most. */
 	constexpr double StatusPauseSeconds = 1.0;
-
-	const slg::Spec* FindSpec(const slg::Simulator& Sim, int64 PartId)
-	{
-		// Ascending by id. This runs for every part several times a second, so it does not walk the list.
-		const auto Parts = Sim.netlist().components();
-		const auto Found = std::lower_bound(Parts.begin(), Parts.end(), PartId,
-			[](const auto& Entry, int64 Id) { return static_cast<int64>(Entry.first) < Id; });
-		return Found != Parts.end() && static_cast<int64>(Found->first) == PartId ? &Found->second : nullptr;
-	}
+	/** 1.2: how long an output stays as the player tests it. */
+	constexpr double TestSeconds = 5.0;
 
 	/** What a placed piece needs in the core. */
 	bool SpecOf(ESlgPieceKind Kind, slg::Spec& OutSpec)
@@ -72,19 +65,58 @@ namespace SlgApiLocal
 		case ESlgPieceKind::Sensor: OutSpec = slg::makeSensor(); return true;
 		case ESlgPieceKind::Output: OutSpec = slg::makeActuator(); return true;
 		case ESlgPieceKind::Lever: OutSpec = slg::makeConst(0); return true;
+		case ESlgPieceKind::Delay: OutSpec = slg::makeDelay(20); return true;
+		case ESlgPieceKind::Clock: OutSpec = slg::makeClock(20, 10); return true;
+		case ESlgPieceKind::Pulse: OutSpec = slg::makePulse(50); return true;
 		case ESlgPieceKind::None: break;
 		}
 		return false;
 	}
 
-	/** Same kind of part; a lever keeps whatever position it was left in. */
+	bool IsTimer(slg::Kind Kind)
+	{
+		return Kind == slg::Kind::Delay || Kind == slg::Kind::Clock || Kind == slg::Kind::Pulse;
+	}
+
+	/** 1.2: a timer with these times (tenths of a second; a clock: ON, then OFF); false when the core would refuse them. */
+	bool TimerSpec(slg::Kind Kind, int32 TimeA, int32 TimeB, slg::Spec& OutSpec)
+	{
+		const slg::Limits Limits;
+		if (TimeA < 1 || TimeA > MAX_uint16 || TimeB < 0 || TimeB > MAX_uint16)
+		{
+			return false;
+		}
+		if (Kind == slg::Kind::Clock)
+		{
+			if (TimeB < 1 || TimeA + TimeB > static_cast<int32>(Limits.maxClockPeriod))
+			{
+				return false;
+			}
+			OutSpec = slg::makeClock(static_cast<std::uint16_t>(TimeA + TimeB), static_cast<std::uint16_t>(TimeA));
+		}
+		else
+		{
+			OutSpec = Kind == slg::Kind::Delay ? slg::makeDelay(static_cast<std::uint16_t>(TimeA))
+				: slg::makePulse(static_cast<std::uint16_t>(TimeA));
+		}
+		return slg::validate(OutSpec, slg::restSeed(OutSpec), Limits) == slg::Status::Ok;
+	}
+
+	void TimesOf(const slg::Spec& Spec, int32& OutA, int32& OutB)
+	{
+		const bool bClock = Spec.kind == slg::Kind::Clock;
+		OutA = static_cast<int32>(bClock ? Spec.p1 : Spec.p0);
+		OutB = bClock ? static_cast<int32>(Spec.p0) - static_cast<int32>(Spec.p1) : 0;
+	}
+
+	/** Same kind of part; a lever keeps whatever position it was left in, and a timer its times. */
 	bool SamePart(const slg::Spec& Wanted, const slg::Spec& Found)
 	{
 		if (Wanted.kind != Found.kind)
 		{
 			return false;
 		}
-		return Wanted.kind == slg::Kind::Const || (Wanted.p0 == Found.p0 && Wanted.p1 == Found.p1 && Wanted.p2 == Found.p2);
+		return Wanted.kind == slg::Kind::Const || IsTimer(Wanted.kind) || (Wanted.p0 == Found.p0 && Wanted.p1 == Found.p1 && Wanted.p2 == Found.p2);
 	}
 
 	/** The inputs that must have a wire for the part to mean anything. */
@@ -95,6 +127,8 @@ namespace SlgApiLocal
 		case slg::Kind::Gate: return static_cast<uint8>((1u << FMath::Clamp(static_cast<int32>(Spec.p2), 0, 8)) - 1u);
 		case slg::Kind::Latch: return 3;
 		case slg::Kind::Toggle:
+		case slg::Kind::Delay:
+		case slg::Kind::Pulse:
 		case slg::Kind::Actuator: return 1;
 		default: return 0;
 		}
@@ -165,16 +199,6 @@ namespace SlgApiLocal
 		}
 	}
 
-	AFGBuildable* TargetOf(const FSlgBinding& Binding)
-	{
-		return UsesSwitch(Binding) ? static_cast<AFGBuildable*>(Binding.Switch.Get()) : Binding.Target.Get();
-	}
-
-	bool IsLive(const AFGBuildable* Building)
-	{
-		return IsValid(Building) && !Building->GetIsDismantled();
-	}
-
 	/**
 	 * Who built a piece, if that player is connected. The hologram says it for a piece placed by hand; a piece pasted from
 	 * a blueprint never had that hologram, so the building itself is asked.
@@ -211,7 +235,18 @@ namespace SlgApiLocal
 	bool NeedsTarget(const FSlgBinding& Binding)
 	{
 		return Binding.Role == ESlgBindingRole::Sensor ? !SlgKinds::IsWorldSource(Binding.Source)
-			: Binding.ActuatorKind != ESlgActuatorKind::ChannelTx;
+			: !SlgKinds::IsWorldOutput(Binding.ActuatorKind);
+	}
+
+	/** 1.2: how many machines a link reads or drives that still exist, and how many are gone. */
+	void CountMachines(const FSlgBinding& Binding, int32& OutLive, int32& OutGone)
+	{
+		OutLive = IsLive(TargetOf(Binding)) ? 1 : 0;
+		OutGone = 1 - OutLive;
+		for (const TObjectPtr<AFGBuildable>& More : Binding.MoreTargets)
+		{
+			(IsLive(More.Get()) ? OutLive : OutGone) += 1;
+		}
 	}
 
 	FSlgLinkSettings SettingsOf(const FSlgBinding& Binding)
@@ -226,6 +261,11 @@ namespace SlgApiLocal
 		Settings.SplitterOutput = Binding.ActuatorKind == ESlgActuatorKind::Splitter ? Binding.SplitterOutput : -1;
 		Settings.bDoorStaysOpen = Binding.bDoorStaysOpen;
 		Settings.SignField = Binding.SignKeys.Num() > 0 ? Binding.SignKeys[0] : FString();
+		Settings.bExact = Binding.bExactly;
+		Settings.OffThreshold = Binding.OffThreshold;
+		Settings.Combine = Binding.Combine;
+		Settings.SignMode = Binding.SignMode;
+		Settings.MessageText = Binding.MessageText;
 		return Settings;
 	}
 }
@@ -378,6 +418,16 @@ void ASatisfactoryLogicSubsystem::EnsurePart(ASatisfactoryLogicGate* Piece)
 	{
 		return; // a blueprint is a drawing: it runs only once it is placed in the world
 	}
+	if (IsTimer(Wanted.kind))
+	{
+		// The building remembers its times for the day it needs a new part: after /logic clear, or pasted from a blueprint.
+		slg::Spec Remembered;
+		if (TimerSpec(Wanted.kind, Piece->SavedTimeA, Piece->SavedTimeB, Remembered))
+		{
+			Wanted = Remembered;
+		}
+		TimesOf(Wanted, Piece->SavedTimeA, Piece->SavedTimeB);
+	}
 	const int64 OldId = Piece->GetPartId();
 	bool bOldPartGone = false;
 	if (OldId > 0)
@@ -388,6 +438,10 @@ void ASatisfactoryLogicSubsystem::EnsurePart(ASatisfactoryLogicGate* Piece)
 		{
 			PieceByPart.Add(OldId, Piece);
 			Piece->bPartFailed = false;
+			if (IsTimer(Found->kind))
+			{
+				TimesOf(*Found, Piece->SavedTimeA, Piece->SavedTimeB);
+			}
 			return;
 		}
 		if (Claimant == Piece)
@@ -441,6 +495,13 @@ void ASatisfactoryLogicSubsystem::EnsurePart(ASatisfactoryLogicGate* Piece)
 	else
 	{
 		RecordOwner(PartId, Player);
+	}
+	for (FSlgPartName& Entry : PartNames)
+	{
+		if (bOldPartGone && Entry.ComponentId == OldId)
+		{
+			Entry.ComponentId = PartId;
+		}
 	}
 	LastStructureHash = Runtime->Sim.netlist().structureHash();
 	++ViewRevision;
@@ -640,6 +701,8 @@ void ASatisfactoryLogicSubsystem::OnCableDismantled(ASatisfactoryLogicCable* Cab
 		// one must look at everything, also for a dark cable that can take this input now.
 		++ViewRevision;
 		ResyncIfActuator(To->GetPartId());
+		UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=CableRemoved from=%d to=%d.%d"), From->GetPartId(), To->GetPartId(),
+			static_cast<int32>(Cable->GetToPin()));
 	}
 }
 
@@ -666,6 +729,8 @@ void ASatisfactoryLogicSubsystem::OnPieceDismantled(ASatisfactoryLogicGate* Piec
 	Batch.remove(static_cast<slg::ComponentId>(PartId));
 	if (Runtime->Driver->apply(Batch) == slg::Status::Ok)
 	{
+		UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=PieceDismantled piece=%s part=%lld%s"), *Piece->GetName(), PartId,
+			*PartNameSuffix(PartId));
 		RemoveBindingsOf(PartId);
 		++ViewRevision; // and not LastStructureHash, as above
 	}
@@ -852,6 +917,11 @@ ESlgResult ASatisfactoryLogicSubsystem::Disconnect(int64 PartId, uint8 InPin, AF
 		ResyncIfActuator(PartId);
 		bFound = true;
 	}
+	if (bFound)
+	{
+		UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=Disconnected to=%lld.%d player=%s"), PartId, static_cast<int32>(InPin),
+			*PlayerLabel(Player));
+	}
 	return bFound ? ESlgResult::Ok : ESlgResult::BadPin;
 }
 
@@ -866,6 +936,7 @@ void ASatisfactoryLogicSubsystem::RemoveLinkOnly(int64 PartId)
 		}
 	}
 	Bindings.RemoveAll([PartId](const FSlgBinding& Binding) { return Binding.ComponentId == PartId; });
+	Tests.Remove(PartId);
 	++ViewRevision;
 }
 
@@ -886,11 +957,19 @@ ESlgResult ASatisfactoryLogicSubsystem::ConfigureLink(int64 PartId, const FSlgLi
 	const FSlgBinding* Old = FindBinding(PartId);
 
 	// 1. The machine.
-	const bool bWorld = bSensor && SlgKinds::IsWorldSource(Settings.Source);
+	const bool bWorld = bSensor ? SlgKinds::IsWorldSource(Settings.Source) : SlgKinds::IsWorldOutput(Settings.Output);
 	AFGBuildable* Building = nullptr;
 	if (!bWorld)
 	{
 		Building = Settings.bChangeTarget ? Settings.Target.Get() : (Old != nullptr ? TargetOf(*Old) : nullptr);
+		if (!Settings.bChangeTarget && !IsLive(Building) && Old != nullptr)
+		{
+			// 1.2: the first of several machines is gone; the next one takes its place.
+			for (const TObjectPtr<AFGBuildable>& More : Old->MoreTargets)
+			{
+				Building = IsLive(Building) ? Building : More.Get();
+			}
+		}
 		if (!IsLive(Building) || !IsUsableBuilding(Building))
 		{
 			return ESlgResult::BadTarget;
@@ -922,6 +1001,17 @@ ESlgResult ASatisfactoryLogicSubsystem::ConfigureLink(int64 PartId, const FSlgLi
 	{
 		return ESlgResult::BadNumber;
 	}
+	const bool bMargin = bSensor && Settings.Threshold >= 0 && !Settings.bExact && Settings.OffThreshold >= 0;
+	if (bMargin && (Settings.OffThreshold > SlgKinds::MaxNumber(Row->Unit)
+		|| (Settings.bBelow ? Settings.OffThreshold < Settings.Threshold : Settings.OffThreshold > Settings.Threshold)))
+	{
+		return ESlgResult::BadNumber;
+	}
+	FString Message;
+	if (!bSensor && Settings.Output == ESlgActuatorKind::Message && !CleanMessage(Settings.MessageText, Message))
+	{
+		return ESlgResult::BadName;
+	}
 
 	// 3. The new link, with what the window does not offer kept when the kind stays the same.
 	const bool bSameKind = Old != nullptr && Old->Role == Settings.Role
@@ -936,13 +1026,33 @@ ESlgResult ASatisfactoryLogicSubsystem::ConfigureLink(int64 PartId, const FSlgLi
 		New.LastReading = -1;
 		New.LastWriteSeconds = -1.0;
 		New.bDeferred = false;
+		New.LastSignText.Reset();
 	}
+	// The other machines stay while they have what is read now; the ones that are gone are forgotten here.
+	New.MoreTargets.Reset();
+	if (bSensor && Old != nullptr && SlgKinds::CanCombine(Settings.Source))
+	{
+		for (const TObjectPtr<AFGBuildable>& More : Old->MoreTargets)
+		{
+			const auto HasSource = [&Settings](const FSlgKindRow& Candidate) { return Candidate.Source == Settings.Source; };
+			if (IsLive(More.Get()) && More.Get() != Building && SlgListKinds(More.Get(), Settings.Role).ContainsByPredicate(HasSource))
+			{
+				New.MoreTargets.AddUnique(More);
+			}
+		}
+	}
+	New.Combine = Settings.Combine == ESlgCombine::Total && Row->Unit != ESlgUnit::Items ? ESlgCombine::Lowest : Settings.Combine;
 	New.ComponentId = PartId;
 	New.Role = Settings.Role;
 	New.Source = bSensor ? Settings.Source : ESlgSensorSource::Lever;
 	New.ActuatorKind = bSensor ? ESlgActuatorKind::PowerSwitch : Settings.Output;
 	New.Threshold = bSensor ? Settings.Threshold : -1;
-	New.bBelowThreshold = New.Threshold >= 0 && Settings.bBelow;
+	New.bExactly = New.Threshold >= 0 && Settings.bExact;
+	New.bBelowThreshold = New.Threshold >= 0 && Settings.bBelow && !New.bExactly;
+	New.OffThreshold = bMargin ? Settings.OffThreshold : -1;
+	New.bHeldOn = false;
+	New.SignMode = !bSensor && Settings.Output == ESlgActuatorKind::Sign ? Settings.SignMode : ESlgSignMode::Signal;
+	New.MessageText = Message;
 	New.Scale = New.Threshold >= 0 ? 0 : New.Scale; // "one step every N items" would win over the number
 	New.bDoorStaysOpen = Settings.bDoorStaysOpen;
 	New.Switch = nullptr;
@@ -1009,7 +1119,7 @@ ESlgResult ASatisfactoryLogicSubsystem::ConfigureLink(int64 PartId, const FSlgLi
 			New.SignTemplates = { Text != nullptr && Text->Contains(TEXT("{v}")) ? *Text : FString(TEXT("{v}")) };
 		}
 	}
-	if (!bSensor && TakenFrom == 0)
+	if (!bSensor && !bWorld && TakenFrom == 0)
 	{
 		// Two outputs on one machine are allowed (they may take turns), but the player should know.
 		for (const FSlgBinding& Other : Bindings)
@@ -1042,6 +1152,7 @@ ESlgResult ASatisfactoryLogicSubsystem::ConfigureLink(int64 PartId, const FSlgLi
 		Runtime->Driver->setSensorMode(static_cast<slg::ComponentId>(PartId), slg::host::SensorMode::Level);
 	}
 	ReleasedSides.Remove(PartId);
+	Tests.Remove(PartId);
 	if (ASatisfactoryLogicGate* Piece = FindPiece(PartId))
 	{
 		// Chosen now. Kept any longer, the first machine would come back by itself after /logic clear.
@@ -1116,6 +1227,151 @@ ESlgResult ASatisfactoryLogicSubsystem::DeleteLoosePart(int64 PartId, AFGPlayerC
 	return ESlgResult::Ok;
 }
 
+ESlgResult ASatisfactoryLogicSubsystem::AddMachine(int64 PartId, AFGBuildable* Building, AFGPlayerController* Player)
+{
+	if (const ESlgResult Allowed = CheckEdit(PartId, Player); Allowed != ESlgResult::Ok)
+	{
+		return Allowed;
+	}
+	FSlgBinding* Binding = FindBindingMutable(PartId);
+	if (Binding == nullptr || Binding->Role != ESlgBindingRole::Sensor || !SlgKinds::CanCombine(Binding->Source))
+	{
+		return ESlgResult::WrongKind;
+	}
+	if (!IsLive(Building) || Binding->Target.Get() == Building || Binding->MoreTargets.Contains(Building))
+	{
+		return ESlgResult::BadTarget;
+	}
+	const ESlgSensorSource Source = Binding->Source;
+	if (!SlgListKinds(Building, ESlgBindingRole::Sensor).ContainsByPredicate([Source](const FSlgKindRow& Row) { return Row.Source == Source; }))
+	{
+		return ESlgResult::WrongKind;
+	}
+	if (Player != nullptr)
+	{
+		const ASatisfactoryLogicGate* Piece = FindPiece(PartId);
+		const AActor* Near = Piece != nullptr ? static_cast<const AActor*>(Piece) : Player->GetPawn();
+		if (Near == nullptr || FVector::Dist(Near->GetActorLocation(), Building->GetActorLocation()) > TargetRadius * 1.1)
+		{
+			return ESlgResult::TooFar;
+		}
+	}
+	if (Binding->MoreTargets.Num() + 1 >= MaxMachines)
+	{
+		return ESlgResult::TooMany;
+	}
+	Binding->MoreTargets.Add(Building);
+	Binding->bHeldOn = false;
+	++ViewRevision;
+	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=MachineAdded part=%lld%s player=%s"), PartId, *DescribeBinding(*Binding),
+		*PlayerLabel(Player));
+	return ESlgResult::Ok;
+}
+
+ESlgResult ASatisfactoryLogicSubsystem::RemoveMachine(int64 PartId, const FString& Key, AFGPlayerController* Player)
+{
+	if (const ESlgResult Allowed = CheckEdit(PartId, Player); Allowed != ESlgResult::Ok)
+	{
+		return Allowed;
+	}
+	FSlgBinding* Binding = FindBindingMutable(PartId);
+	if (Binding == nullptr || Binding->Role != ESlgBindingRole::Sensor || !SlgKinds::CanCombine(Binding->Source))
+	{
+		return ESlgResult::WrongKind;
+	}
+	TArray<TObjectPtr<AFGBuildable>> Left;
+	int32 Taken = 0;
+	TArray<TObjectPtr<AFGBuildable>> All = { Binding->Target };
+	All.Append(Binding->MoreTargets);
+	for (const TObjectPtr<AFGBuildable>& Machine : All)
+	{
+		const bool bTake = Key.IsEmpty() ? !IsLive(Machine.Get()) : IsValid(Machine.Get()) && Machine->GetName() == Key;
+		Taken += bTake ? 1 : 0;
+		if (!bTake)
+		{
+			Left.Add(Machine);
+		}
+	}
+	if (Taken == 0 || Left.Num() == 0)
+	{
+		return ESlgResult::BadTarget; // the only machine is changed, not taken away
+	}
+	Binding->Target = Left[0];
+	Left.RemoveAt(0);
+	Binding->MoreTargets = MoveTemp(Left);
+	Binding->bHeldOn = false;
+	++ViewRevision;
+	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=MachineRemoved part=%lld%s player=%s"), PartId, *DescribeBinding(*Binding),
+		*PlayerLabel(Player));
+	return ESlgResult::Ok;
+}
+
+ESlgResult ASatisfactoryLogicSubsystem::SetTimes(int64 PartId, int32 TimeA, int32 TimeB, AFGPlayerController* Player)
+{
+	if (const ESlgResult Allowed = CheckEdit(PartId, Player); Allowed != ESlgResult::Ok)
+	{
+		return Allowed;
+	}
+	const slg::Kind Kind = FindSpec(Runtime->Sim, PartId)->kind;
+	if (!IsTimer(Kind))
+	{
+		return ESlgResult::WrongKind;
+	}
+	slg::Spec Spec;
+	if (!TimerSpec(Kind, TimeA, TimeB, Spec))
+	{
+		return ESlgResult::BadNumber;
+	}
+	slg::EditBatch Batch = Runtime->Sim.newBatch();
+	Batch.replace(static_cast<slg::ComponentId>(PartId), Spec, slg::restSeed(Spec));
+	if (Runtime->Driver->apply(Batch) != slg::Status::Ok)
+	{
+		return ESlgResult::Refused;
+	}
+	if (ASatisfactoryLogicGate* Piece = FindPiece(PartId))
+	{
+		TimesOf(Spec, Piece->SavedTimeA, Piece->SavedTimeB);
+	}
+	++ViewRevision;
+	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=TimesSet part=%lld a=%d b=%d player=%s"), PartId, TimeA, TimeB,
+		*PlayerLabel(Player));
+	return ESlgResult::Ok;
+}
+
+ESlgResult ASatisfactoryLogicSubsystem::TestOutput(int64 PartId, bool bOn, AFGPlayerController* Player)
+{
+	if (const ESlgResult Allowed = CheckEdit(PartId, Player); Allowed != ESlgResult::Ok)
+	{
+		return Allowed;
+	}
+	FSlgBinding* Binding = FindBindingMutable(PartId);
+	if (Binding == nullptr || Binding->Role != ESlgBindingRole::Actuator || SlgKinds::IsCommandOnly(SettingsOf(*Binding)))
+	{
+		return ESlgResult::WrongKind;
+	}
+	if (NeedsTarget(*Binding) && !IsLive(TargetOf(*Binding)))
+	{
+		return ESlgResult::BadTarget;
+	}
+	// Afterwards the circuit decides again. With nothing wired only a splitter (its own rules) and a message can go back.
+	if (Binding->ActuatorKind != ESlgActuatorKind::Splitter && Binding->ActuatorKind != ESlgActuatorKind::Message
+		&& !HasInputWire(Runtime->Sim, static_cast<slg::ComponentId>(PartId)))
+	{
+		return ESlgResult::NotWired;
+	}
+	Binding->bWasOn = false; // a fuse and a message act on the change to ON
+	Binding->bMessageSent = false;
+	Binding->LastWriteSeconds = -1.0;
+	FSlgOutputTest Test;
+	Test.Value = bOn ? 15 : 0;
+	Test.EndsAt = GetWorld()->GetTimeSeconds() + TestSeconds;
+	Tests.Add(PartId, Test);
+	Runtime->Driver->resync(static_cast<slg::ComponentId>(PartId));
+	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=Test part=%lld value=%d player=%s"), PartId, bOn ? 15 : 0,
+		*PlayerLabel(Player));
+	return ESlgResult::Ok;
+}
+
 void ASatisfactoryLogicSubsystem::ListTargetsNear(const FVector& Centre, ESlgBindingRole InRole,
 	TArray<FSlgTargetInfo>& OutTargets) const
 {
@@ -1140,6 +1396,23 @@ void ASatisfactoryLogicSubsystem::ListTargetsNear(const FVector& Centre, ESlgBin
 		Info.Building = Found[Index].Building;
 		Info.Name = NameOf(Found[Index].Building);
 		Info.Metres = FMath::RoundToInt32(Found[Index].Distance / 100.0);
+		if (InRole == ESlgBindingRole::Sensor)
+		{
+			// The first reading with a number tells apart eight machines of the same kind.
+			for (const FSlgKindRow& Row : SlgListKinds(Found[Index].Building, InRole))
+			{
+				FSlgBinding Probe;
+				Probe.Source = Row.Source;
+				uint8 Level = 0;
+				int64 Raw = -1;
+				if (Row.Unit != ESlgUnit::None && !UsesSwitch(Probe) && ReadOne(Probe, Found[Index].Building, Level, &Raw) && Raw >= 0)
+				{
+					Info.Raw = static_cast<int32>(FMath::Min<int64>(Raw, MAX_int32));
+					Info.RawSource = Row.Source;
+					break;
+				}
+			}
+		}
 		for (const FSlgBinding& Binding : Bindings)
 		{
 			if (InRole == ESlgBindingRole::Actuator && Binding.Role == ESlgBindingRole::Actuator
@@ -1184,7 +1457,10 @@ ESlgPieceStatus ASatisfactoryLogicSubsystem::StatusOf(int64 PartId, uint8 WiredI
 		{
 			return ESlgPieceStatus::NoTarget;
 		}
-		if (NeedsTarget(*Binding) && !IsLive(TargetOf(*Binding)))
+		int32 LiveMachines = 0;
+		int32 GoneMachines = 0;
+		CountMachines(*Binding, LiveMachines, GoneMachines);
+		if (NeedsTarget(*Binding) && LiveMachines == 0)
 		{
 			return ESlgPieceStatus::TargetGone;
 		}
@@ -1193,6 +1469,10 @@ ESlgPieceStatus ASatisfactoryLogicSubsystem::StatusOf(int64 PartId, uint8 WiredI
 		{
 			return ESlgPieceStatus::NoReading;
 		}
+		if (NeedsTarget(*Binding) && GoneMachines > 0)
+		{
+			return ESlgPieceStatus::SomeGone;
+		}
 		if (!bSensor && Binding->ActuatorKind == ESlgActuatorKind::Splitter && !Binding->bSplitterOverride)
 		{
 			const AFGBuildableSplitterSmart* Splitter = Cast<AFGBuildableSplitterSmart>(Binding->Target.Get());
@@ -1200,6 +1480,10 @@ ESlgPieceStatus ASatisfactoryLogicSubsystem::StatusOf(int64 PartId, uint8 WiredI
 			{
 				return ESlgPieceStatus::NoNormalRule;
 			}
+		}
+		if (!bSensor && Binding->ActuatorKind == ESlgActuatorKind::Splitter && SlgKinds::LacksBelts(Binding->Target.Get()))
+		{
+			return ESlgPieceStatus::NoBelt;
 		}
 	}
 	const uint8 Needed = NeededInputs(*Spec);
@@ -1244,9 +1528,37 @@ void ASatisfactoryLogicSubsystem::UpdateViews()
 			const std::optional<slg::Signal> Value = Piece->GetPieceKind() == ESlgPieceKind::Sensor
 				? Runtime->Driver->reading(CoreId) : Runtime->Sim.outputOf(CoreId);
 			View.Value = Value.has_value() ? static_cast<uint8>(*Value) : uint8(0);
+			if (const slg::Spec* Spec = FindSpec(Runtime->Sim, PartId); Spec != nullptr && IsTimer(Spec->kind))
+			{
+				TimesOf(*Spec, View.TimeA, View.TimeB);
+			}
+			if (const FSlgOutputTest* Test = Tests.Find(PartId))
+			{
+				View.bTesting = true;
+				View.Value = Test->Value; // what the machine gets, not what the circuit says
+			}
 		}
+		FSlgPieceNames Names;
+		Names.Name = PartNameOf(PartId);
 		if (const FSlgBinding* Binding = FindBinding(PartId))
 		{
+			if (AFGBuildable* Building = TargetOf(*Binding); IsLive(Building))
+			{
+				Names.TargetName = NameOf(Building);
+				Names.TargetClass = Building->GetClass();
+				Names.Machines.Add(Building);
+			}
+			for (const TObjectPtr<AFGBuildable>& More : Binding->MoreTargets)
+			{
+				if (IsLive(More.Get()))
+				{
+					Names.Machines.Add(More);
+				}
+			}
+			View.Machines = static_cast<uint8>(FMath::Min(Names.Machines.Num(), 255));
+			View.Combine = Binding->Combine;
+			View.bExact = Binding->bExactly;
+			View.OffThreshold = Binding->OffThreshold;
 			View.Source = Binding->Source;
 			View.Output = Binding->ActuatorKind;
 			View.Threshold = Binding->Threshold;
@@ -1257,6 +1569,10 @@ void ASatisfactoryLogicSubsystem::UpdateViews()
 			{
 				View.Raw = static_cast<int32>(FMath::Clamp<int64>(Raw, -1, MAX_int32));
 			}
+		}
+		if (!(Names == Piece->GetNames()))
+		{
+			Piece->SetNames(Names);
 		}
 		const FSlgPieceView& Before = Piece->GetView();
 		if (View == Before)
@@ -1308,6 +1624,7 @@ void ASatisfactoryLogicSubsystem::BuildSnapshot(AFGPlayerController* Player, TAr
 		Info.P0 = static_cast<int32>(Entry.second.p0);
 		Info.P1 = static_cast<int32>(Entry.second.p1);
 		Info.P2 = static_cast<int32>(Entry.second.p2);
+		Info.Name = PartNameOf(Info.Id);
 		Info.bHasBuilding = FindPiece(Info.Id) != nullptr;
 		Info.bMayEdit = bAllowed && CanTouch(Info.Id, Player);
 		Info.Status = StatusOf(Info.Id, Masks.FindRef(Info.Id));
@@ -1319,6 +1636,16 @@ void ASatisfactoryLogicSubsystem::BuildSnapshot(AFGPlayerController* Player, TAr
 			{
 				Info.TargetName = NameOf(Building);
 				Info.TargetClass = Building->GetClass();
+			}
+			for (const TObjectPtr<AFGBuildable>& More : Binding->MoreTargets)
+			{
+				FSlgMachineInfo& Machine = Info.MoreMachines.AddDefaulted_GetRef();
+				if (AFGBuildable* Building = More.Get(); IsLive(Building))
+				{
+					Machine.Key = Building->GetName();
+					Machine.Name = NameOf(Building);
+					Machine.Class = Building->GetClass();
+				}
 			}
 		}
 		else if (const FSlgReleasedSide* Released = ReleasedSides.Find(Info.Id))

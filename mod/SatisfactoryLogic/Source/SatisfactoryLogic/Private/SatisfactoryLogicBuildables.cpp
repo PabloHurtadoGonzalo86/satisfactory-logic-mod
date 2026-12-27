@@ -151,6 +151,7 @@ void ASatisfactoryLogicGate::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ASatisfactoryLogicGate, PartId);
 	DOREPLIFETIME(ASatisfactoryLogicGate, View);
+	DOREPLIFETIME(ASatisfactoryLogicGate, Names);
 	DOREPLIFETIME(ASatisfactoryLogicGate, SuggestedTarget);
 }
 
@@ -285,6 +286,13 @@ void ASatisfactoryLogicGate::SetView(const FSlgPieceView& InView)
 	OnRep_View();
 }
 
+void ASatisfactoryLogicGate::SetNames(const FSlgPieceNames& InNames)
+{
+	Names = InNames;
+	ForceNetUpdate();
+	OnRep_View();
+}
+
 void ASatisfactoryLogicGate::OnRep_View()
 {
 	RefreshLamp();
@@ -337,7 +345,7 @@ bool ASatisfactoryLogicGate::IsUseable_Implementation() const
 
 FText ASatisfactoryLogicGate::GetLookAtDecription_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state) const
 {
-	return SlgText::DescribePiece(Kind, View);
+	return SlgText::DescribePiece(Kind, View, Names);
 }
 
 void ASatisfactoryLogicGate::OnUse_Implementation(AFGCharacterPlayer* byCharacter, const FUseState& state)

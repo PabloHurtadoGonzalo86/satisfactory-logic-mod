@@ -130,6 +130,11 @@ public:
 	AFGBuildable* GetSuggestedTarget() const { return SuggestedTarget; }
 	void SetSuggestedTarget(AFGBuildable* Building) { SuggestedTarget = Building; }
 
+	/** 1.2: the names around the piece and its machines. */
+	const FSlgPieceNames& GetNames() const { return Names; }
+	/** Server, like SetView. */
+	void SetNames(const FSlgPieceNames& InNames);
+
 	/** Cables tell their two ends; both the server and the clients keep the list. */
 	void AddCable(ASatisfactoryLogicCable* Cable);
 	void RemoveCable(ASatisfactoryLogicCable* Cable);
@@ -147,6 +152,15 @@ public:
 	/** Server: when the view was last sent, and when a lever was last flipped (world seconds). */
 	double LastRawSeconds = -1.0;
 	double LastFlipSeconds = -1.0;
+
+	/**
+	 * 1.2, server: the times of a delay, a clock or a pulse in tenths of a second, 0 for any other piece. The core has the
+	 * times that count; these are for the day the piece needs a new part, and they travel in a blueprint.
+	 */
+	UPROPERTY(SaveGame)
+	int32 SavedTimeA = 0;
+	UPROPERTY(SaveGame)
+	int32 SavedTimeB = 0;
 
 protected:
 	/** Called by each subclass constructor: names it, says what it is, picks its mesh and hangs the port markers on it. */
@@ -177,6 +191,9 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_View)
 	FSlgPieceView View;
+
+	UPROPERTY(ReplicatedUsing = OnRep_View)
+	FSlgPieceNames Names;
 
 	UPROPERTY(ReplicatedUsing = OnRep_View)
 	TObjectPtr<AFGBuildable> SuggestedTarget = nullptr;

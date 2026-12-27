@@ -125,6 +125,7 @@ void ASatisfactoryLogicSubsystem::StartCore()
 	bFrozen = false;
 	FrozenReason.Reset();
 	ReleasedSides.Reset();
+	Tests.Reset();
 	++ViewRevision; // also when it ends frozen: an open window must hear of it
 
 	if (LogicSaveVersion > CurrentLogicSaveVersion)
@@ -290,7 +291,7 @@ void ASatisfactoryLogicSubsystem::UnregisterHandler()
 // The adapter call (spec 02 section 7.1)
 // -------------------------------------------------------------------------------------------------------------------
 
-bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& OutValue, int64* OutRaw) const
+bool ASatisfactoryLogicSubsystem::ReadOne(const FSlgBinding& Binding, AFGBuildable* Building, uint8& OutValue, int64* OutRaw) const
 {
 	const auto SetRaw = [OutRaw](int64 Raw)
 	{
@@ -408,8 +409,7 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 	if (!UsesSwitch(Binding))
 	{
 		// 0.2 sensors read any building; a dismantled one gives no reading and the logic keeps the last value.
-		AFGBuildable* Building = Binding.Target.Get();
-		if (!IsValid(Building) || Building->GetIsDismantled())
+		if (!IsLive(Building))
 		{
 			return false;
 		}
@@ -619,15 +619,16 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 	return true;
 }
 
-bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Value)
+bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Value, bool bTest)
 {
 	const bool bOn = Value > 0;
-	if (Runtime == nullptr || !HasInputWire(Runtime->Sim, static_cast<slg::ComponentId>(Binding.ComponentId)))
+	if (Runtime == nullptr || (!bTest && !HasInputWire(Runtime->Sim, static_cast<slg::ComponentId>(Binding.ComponentId))))
 	{
 		// Nothing connected: a resync (or a disconnect) must not switch a circuit off, put a machine in standby or turn
 		// a light off with the default 0. Acknowledged without writing; connecting an input delivers the real value.
 		Binding.bWasOn = false; // a fuse reset sees the next connected high signal as a rise
 		Binding.ChannelValue = 0; // a tx output with nothing connected sends 0
+		Binding.bMessageSent = false;
 		if (Binding.bSplitterOverride)
 		{
 			// 1.1: no signal will ever end the override now, so the player's own rules go back at once.
@@ -664,6 +665,11 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		// 0.7: no building; the rx inputs read the value on the next frame.
 		Binding.ChannelValue = Value;
 		return true;
+	}
+
+	if (Binding.ActuatorKind == ESlgActuatorKind::Message)
+	{
+		return WriteMessage(Binding, bOn);
 	}
 
 	AFGBuildable* Building = Binding.Target.Get();
@@ -792,6 +798,14 @@ bool ASatisfactoryLogicSubsystem::WriteActuator(FSlgBinding& Binding, uint8 Valu
 		if (Sign == nullptr || Binding.SignKeys.Num() == 0 || Binding.SignKeys.Num() != Binding.SignTemplates.Num())
 		{
 			return false;
+		}
+		if (Binding.SignMode != ESlgSignMode::Signal)
+		{
+			if (bTest)
+			{
+				WriteSign(Binding, bOn ? TEXT("ON") : TEXT("OFF"));
+			}
+			return true; // RefreshSigns writes these: they can change without a change of signal
 		}
 		// Every write makes each client redraw the sign: at most twice a second. A put-off write is not a failure;
 		// the driver offers the latest value again on the next call.
@@ -979,6 +993,10 @@ void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*Buil
 		{
 			continue;
 		}
+		if (Binding.OffThreshold >= 0)
+		{
+			Binding.bHeldOn = Value > 0;
+		}
 		if (Binding.bPulse)
 		{
 			const bool bChanged = Binding.LastReading >= 0 && Binding.LastReading != static_cast<int32>(Value);
@@ -990,6 +1008,9 @@ void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*Buil
 		}
 		Driver.offer(static_cast<slg::ComponentId>(Binding.ComponentId), Value);
 	}
+
+	// 1.2: outputs under test are written here, and the ones whose time is over go back to the core in this same call.
+	RunTests();
 
 	// 5. Run the steps.
 	const slg::Status Status = Driver.runCall(Steps, DtMicros);
@@ -1004,6 +1025,10 @@ void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*Buil
 				// An actuator that drives nothing: accept the value so it is not offered again on every call.
 				Driver.acknowledge(Change.id);
 				continue;
+			}
+			if (Tests.Contains(Binding->ComponentId))
+			{
+				continue; // not acknowledged: the core keeps the value for the end of the test, also through a save
 			}
 			if (!WriteActuator(*Binding, Change.value))
 			{
@@ -1023,6 +1048,8 @@ void ASatisfactoryLogicSubsystem::OnPreFactoryTick(AFGBuildableSubsystem* /*Buil
 	}
 	// 7.
 	Driver.endCall();
+
+	RefreshSigns();
 }
 
 // -------------------------------------------------------------------------------------------------------------------
@@ -1073,7 +1100,9 @@ void ASatisfactoryLogicSubsystem::RemoveBindingsOf(int64 ComponentId)
 	}
 	Bindings.RemoveAll([ComponentId](const FSlgBinding& Binding) { return Binding.ComponentId == ComponentId; });
 	PartOwners.RemoveAll([ComponentId](const FSlgPartOwner& Entry) { return Entry.ComponentId == ComponentId; });
+	PartNames.RemoveAll([ComponentId](const FSlgPartName& Entry) { return Entry.ComponentId == ComponentId; });
 	ReleasedSides.Remove(ComponentId);
+	Tests.Remove(ComponentId);
 }
 
 bool ASatisfactoryLogicSubsystem::IsAdmin(AFGPlayerController* Player) const
@@ -1120,6 +1149,21 @@ bool ASatisfactoryLogicSubsystem::CanTouch(int64 ComponentId, AFGPlayerControlle
 	return Piece != nullptr && Piece->GetBuilderHandle().IsValid() && Player->IsSameAccount(Piece->GetBuilderHandle());
 }
 
+/** In a template %1 is a part and $1 an argument, so a message that says "20%5" is written as "20% 5". */
+static FString TemplateSafe(const FString& Words)
+{
+	FString Safe;
+	for (int32 Index = 0; Index < Words.Len(); ++Index)
+	{
+		Safe.AppendChar(Words[Index]);
+		if ((Words[Index] == TEXT('%') || Words[Index] == TEXT('$')) && Index + 1 < Words.Len() && FChar::IsDigit(Words[Index + 1]))
+		{
+			Safe.AppendChar(TEXT(' '));
+		}
+	}
+	return Safe;
+}
+
 FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, bool& bOutNamed) const
 {
 	bOutNamed = true;
@@ -1141,8 +1185,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 		{
 			return FString::Printf(TEXT(" /%d"), Binding.Scale);
 		}
-		return Binding.Threshold < 0 ? FString()
-			: FString::Printf(TEXT(" %s%d%s"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold, Unit);
+		return Binding.Threshold < 0 ? FString() : TEXT(" ") + CompareText(Binding, Unit);
 	};
 	if (Binding.Role == ESlgBindingRole::Sensor)
 	{
@@ -1205,6 +1248,7 @@ FString ASatisfactoryLogicSubsystem::LinkCommand(const FSlgBinding& Binding, boo
 	case ESlgActuatorKind::ElevatorCall: return TEXT("actuator elevator") + NeedRef();
 	case ESlgActuatorKind::Door: return FString(Binding.bDoorStaysOpen ? TEXT("actuator door open") : TEXT("actuator door")) + NeedRef();
 	case ESlgActuatorKind::ChannelTx: return TEXT("actuator tx ") + Binding.Channel;
+	case ESlgActuatorKind::Message: return TEXT("actuator message ") + TemplateSafe(Binding.MessageText);
 	case ESlgActuatorKind::Recipe:
 	{
 		TArray<FString> Tokens;
@@ -1417,14 +1461,14 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 		if (Binding.Source == ESlgSensorSource::Hour)
 		{
 			return Binding.Threshold < 0 ? FString(TEXT(" <- hour of the day / 2 (0-11)"))
-				: FString::Printf(TEXT(" <- hour of the day %s%d"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold);
+				: TEXT(" <- hour of the day ") + CompareText(Binding, TEXT(""));
 		}
 		if (Binding.Source == ESlgSensorSource::Sink || Binding.Source == ESlgSensorSource::Coupons
 			|| Binding.Source == ESlgSensorSource::Phase || Binding.Source == ESlgSensorSource::Players)
 		{
 			const bool bPercent = Binding.Source == ESlgSensorSource::Sink;
 			const FString Threshold = Binding.Threshold < 0 ? FString()
-				: FString::Printf(TEXT(" %s%d%s"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold, bPercent ? TEXT("%") : TEXT(""));
+				: TEXT(" ") + CompareText(Binding, bPercent ? TEXT("%") : TEXT(""));
 			const TCHAR* What = Binding.Source == ESlgSensorSource::Sink ? TEXT("AWESOME Sink progress to the next coupon")
 				: (Binding.Source == ESlgSensorSource::Coupons ? TEXT("AWESOME Sink coupons")
 					: (Binding.Source == ESlgSensorSource::Phase ? TEXT("game phase (0 = first)") : TEXT("players connected")));
@@ -1439,8 +1483,7 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 			}
 			return Binding.Threshold < 0
 				? FString::Printf(TEXT(" <- dimensional depot: %s, how full against its limit"), *ItemName)
-				: FString::Printf(TEXT(" <- dimensional depot: %s %s%d items"), *ItemName, Binding.bBelowThreshold ? TEXT("<") : TEXT(">="),
-					Binding.Threshold);
+				: FString::Printf(TEXT(" <- dimensional depot: %s %s items"), *ItemName, *CompareText(Binding, TEXT("")));
 		}
 		if (Binding.Source == ESlgSensorSource::ChannelRx)
 		{
@@ -1456,15 +1499,22 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 			return FString::Printf(TEXT(" <- warning of %s (0 none, 1 waste full, 2 fuel and waste differ)"), *BuildingLabel(Binding.Target.Get()));
 		}
 		const bool bPercent = Binding.Source == ESlgSensorSource::Battery || Binding.Source == ESlgSensorSource::Load
-			|| Binding.Source == ESlgSensorSource::Flow;
+			|| Binding.Source == ESlgSensorSource::Flow || Binding.Source == ESlgSensorSource::Fluid;
 		const FString Threshold = Binding.Scale > 0
 			? FString::Printf(TEXT(", one step every %d items"), Binding.Scale)
 			: (Binding.Threshold < 0
 				? FString()
-				: FString::Printf(TEXT(" %s%d%s"), Binding.bBelowThreshold ? TEXT("<") : TEXT(">="), Binding.Threshold,
-					bPercent ? TEXT("%") : TEXT(" items")));
-		return FString::Printf(TEXT(" <- %s of %s%s"), SourceName(Binding.Source), *BuildingLabel(Binding.Target.Get()),
-			*Threshold);
+				: TEXT(" ") + CompareText(Binding, bPercent ? TEXT("%") : TEXT("")) + (bPercent ? TEXT("") : TEXT(" items")));
+		FString Machines = BuildingLabel(Binding.Target.Get());
+		for (const TObjectPtr<AFGBuildable>& More : Binding.MoreTargets)
+		{
+			Machines += TEXT(" + ") + BuildingLabel(More.Get());
+		}
+		if (Binding.MoreTargets.Num() > 0)
+		{
+			Machines += FString::Printf(TEXT(" (%s)"), CombineWord(Binding.Combine));
+		}
+		return FString::Printf(TEXT(" <- %s of %s%s"), SourceName(Binding.Source), *Machines, *Threshold);
 	}
 	switch (Binding.ActuatorKind)
 	{
@@ -1483,8 +1533,8 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 	case ESlgActuatorKind::Valve:
 		return FString::Printf(TEXT(" -> flow limit of %s (0 closed, 15 fully open)"), *BuildingLabel(Binding.Target.Get()));
 	case ESlgActuatorKind::Sign:
-		return FString::Printf(TEXT(" -> sign %s (%d text%s with {v})"), *BuildingLabel(Binding.Target.Get()),
-			Binding.SignKeys.Num(), Binding.SignKeys.Num() == 1 ? TEXT("") : TEXT("s"));
+		return FString::Printf(TEXT(" -> sign %s (%d text%s with {v}, shows %s)"), *BuildingLabel(Binding.Target.Get()),
+			Binding.SignKeys.Num(), Binding.SignKeys.Num() == 1 ? TEXT("") : TEXT("s"), SignModeWord(Binding.SignMode));
 	case ESlgActuatorKind::LoadMode:
 		return FString::Printf(TEXT(" -> load mode of %s (loads when > 0, unloads with 0)"), *BuildingLabel(Binding.Target.Get()));
 	case ESlgActuatorKind::RailSwitch:
@@ -1496,6 +1546,8 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 			Binding.bDoorStaysOpen ? TEXT("held open") : TEXT("automatic"));
 	case ESlgActuatorKind::ChannelTx:
 		return FString::Printf(TEXT(" -> channel %s"), *Binding.Channel);
+	case ESlgActuatorKind::Message:
+		return FString::Printf(TEXT(" -> chat message \"%s\" (when it goes from 0 to > 0)"), *Binding.MessageText);
 	case ESlgActuatorKind::Recipe:
 	{
 		TArray<FString> Names;
@@ -1514,9 +1566,10 @@ FString ASatisfactoryLogicSubsystem::DescribeBinding(const FSlgBinding& Binding)
 // /logic
 // -------------------------------------------------------------------------------------------------------------------
 
-TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString>& Args, AFGPlayerController* Player)
+TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString>& GivenArgs, AFGPlayerController* Player)
 {
 	TArray<FString> Out;
+	const TArray<FString> Args = ResolvePartNames(GivenArgs);
 	FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("help"));
 
 	if (Verb == TEXT("help"))
@@ -1836,11 +1889,10 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 
 	if (Verb == TEXT("name"))
 	{
-		const FString NewName = Args.Num() > 1 ? Args[1] : FString();
-		if (NewName.IsEmpty() || NewName.StartsWith(TEXT("@")) || NewName.StartsWith(TEXT("#"))
-			|| NewName.Equals(TEXT("here"), ESearchCase::IgnoreCase))
+		FString NewName;
+		if (Args.Num() < 2 || !CleanName(Args[1], NewName))
 		{
-			Out.Add(TEXT("Usage: /logic name <name> [@n | here]  (one word; not starting with @ or #)"));
+			Out.Add(TEXT("Usage: /logic name <name> [@n | here]  (one word of letters, digits, - and _; at least one letter)"));
 			return Out;
 		}
 		FString Error;
@@ -1850,35 +1902,108 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(Error);
 			return Out;
 		}
-		BuildingNames.RemoveAll([](const FSlgBuildingName& Entry) { return !IsValid(Entry.Building.Get()); });
-		for (const FSlgBuildingName& Entry : BuildingNames)
+		switch (SetBuildingName(Building, NewName, Player))
 		{
-			if (Entry.Name.Equals(NewName, ESearchCase::IgnoreCase) && Entry.Building.Get() != Building)
+		case ESlgResult::Ok:
+			Out.Add(FString::Printf(TEXT("Named %s."), *BuildingLabel(Building)));
+			break;
+		case ESlgResult::NameTaken:
+			Out.Add(FString::Printf(TEXT("Refused: \"%s\" is already the name of another building. /logic unname %s first."), *NewName, *NewName));
+			break;
+		case ESlgResult::NoPermission:
+			Out.Add(FString::Printf(TEXT("Refused: %s has a name already; only an admin can rename it while /logic permissions is owners."),
+				*BuildingLabel(Building)));
+			break;
+		default:
+			Out.Add(FString::Printf(TEXT("Refused: %s cannot be named."), *BuildingLabel(Building)));
+			break;
+		}
+		return Out;
+	}
+
+	// 1.2: the name of a part, not of a machine.
+	if (Verb == TEXT("label"))
+	{
+		int32 Id = 0;
+		if (Args.Num() < 2 || !ParseId(Args[1], Id))
+		{
+			Out.Add(TEXT("Usage: /logic label #<part> [name]  (letters, digits, spaces, - and _; without a name it is taken away)"));
+			return Out;
+		}
+		switch (SetPartName(Id, Rest(2), Player))
+		{
+		case ESlgResult::Ok:
+			Out.Add(Args.Num() > 2 ? FString::Printf(TEXT("#%d is now%s."), Id, *PartNameSuffix(Id)) : FString::Printf(TEXT("#%d has no name now."), Id));
+			break;
+		case ESlgResult::NameTaken: Out.Add(TEXT("Not named: another part has that name.")); break;
+		case ESlgResult::BadName: Out.Add(TEXT("Not named: use 1 to 32 letters, digits, spaces, - and _, with at least one letter.")); break;
+		case ESlgResult::UnknownPart: Out.Add(FString::Printf(TEXT("There is no part #%d."), Id)); break;
+		default: Out.Add(FString::Printf(TEXT("#%d is not yours to name."), Id)); break;
+		}
+		return Out;
+	}
+
+	// 1.2: one sensor, several machines; and what a sign shows. "Refused" stops an import.
+	if (Verb == TEXT("also") || Verb == TEXT("combine") || Verb == TEXT("show"))
+	{
+		int32 Id = 0;
+		FSlgBinding* Link = Args.Num() > 1 && ParseId(Args[1], Id) ? FindBindingMutable(Id) : nullptr;
+		if (Link == nullptr)
+		{
+			Out.Add(TEXT("Usage: /logic also #<sensor> [building] | combine #<sensor> lowest|highest|total | show #<sign output> signal|onoff|number"));
+			return Out;
+		}
+		if (const FString Why = Refusal(Id); !Why.IsEmpty())
+		{
+			Out.Add(Why);
+			return Out;
+		}
+		const FString Word = Args.Num() > 2 ? Args[2].ToLower() : FString();
+		if (Verb == TEXT("also"))
+		{
+			FString Error;
+			AFGBuildable* Building = FindBuilding(Rest(2), Player, Error);
+			if (Building == nullptr)
 			{
-				Out.Add(FString::Printf(TEXT("\"%s\" is already the name of %s. /logic unname %s first."), *NewName,
-					*BuildingLabel(Entry.Building.Get()), *NewName));
+				Out.Add(TEXT("Refused: ") + Error);
 				return Out;
 			}
+			// No player: a command reaches any machine, as /logic sensor does. The part itself was checked above.
+			const ESlgResult Result = AddMachine(Id, Building, nullptr);
+			Link = FindBindingMutable(Id);
+			Out.Add(Result == ESlgResult::Ok && Link != nullptr
+				? FString::Printf(TEXT("#%d%s"), Id, *DescribeBinding(*Link))
+				: (Result == ESlgResult::TooMany ? FString::Printf(TEXT("Refused: a sensor reads at most %d machines."), MaxMachines)
+					: FString(TEXT("Refused: that sensor cannot read that building, or reads it already."))));
+			return Out;
 		}
-		// 0.6: renaming a named building is an unname in disguise, which owners mode keeps for admins.
-		if (Permission == ESlgPermission::Owners && !IsAdmin(Player))
+		if (Verb == TEXT("combine"))
 		{
-			for (const FSlgBuildingName& Entry : BuildingNames)
+			const bool bTotal = Word == TEXT("total");
+			if (Link->Role != ESlgBindingRole::Sensor || !SlgKinds::CanCombine(Link->Source)
+				|| (bTotal && SlgKinds::UnitOf(Link->Source) != ESlgUnit::Items)
+				|| (!bTotal && Word != TEXT("lowest") && Word != TEXT("highest")))
 			{
-				if (Entry.Building.Get() == Building && !Entry.Name.Equals(NewName, ESearchCase::IgnoreCase))
-				{
-					Out.Add(FString::Printf(TEXT("%s is already called \"%s\"; only an admin can rename it while /logic permissions is owners."),
-						*BuildingLabel(Building), *Entry.Name));
-					return Out;
-				}
+				Out.Add(TEXT("Refused: use /logic combine #<sensor> lowest|highest|total  (total only counts items)"));
+				return Out;
 			}
+			Link->Combine = bTotal ? ESlgCombine::Total : (Word == TEXT("highest") ? ESlgCombine::Highest : ESlgCombine::Lowest);
+			Link->bHeldOn = false;
 		}
-		BuildingNames.RemoveAll([Building](const FSlgBuildingName& Entry) { return Entry.Building.Get() == Building; });
-		FSlgBuildingName NewEntry;
-		NewEntry.Name = NewName;
-		NewEntry.Building = Building;
-		BuildingNames.Add(NewEntry);
-		Out.Add(FString::Printf(TEXT("Named %s."), *BuildingLabel(Building)));
+		else
+		{
+			const bool bNumber = Word == TEXT("number");
+			if (Link->Role != ESlgBindingRole::Actuator || Link->ActuatorKind != ESlgActuatorKind::Sign
+				|| (!bNumber && Word != TEXT("onoff") && Word != TEXT("signal")))
+			{
+				Out.Add(TEXT("Refused: use /logic show #<sign output> signal|onoff|number"));
+				return Out;
+			}
+			Link->SignMode = bNumber ? ESlgSignMode::Number : (Word == TEXT("onoff") ? ESlgSignMode::OnOff : ESlgSignMode::Signal);
+			Link->LastSignText.Reset();
+			Driver.resync(static_cast<slg::ComponentId>(Id));
+		}
+		Out.Add(FString::Printf(TEXT("#%d%s"), Id, *DescribeBinding(*Link)));
 		return Out;
 	}
 
@@ -1889,6 +2014,18 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		{
 			return Entry.Name.Equals(OldName, ESearchCase::IgnoreCase);
 		});
+		// 1.2: a name given in a window to a power switch is the game's own tag.
+		if (Removed == 0 && !OldName.IsEmpty())
+		{
+			for (AFGBuildableCircuitSwitch* Switch : ListSwitches())
+			{
+				if (NameOf(Switch).Equals(OldName, ESearchCase::IgnoreCase) && SetBuildingName(Switch, FString(), Player) == ESlgResult::Ok)
+				{
+					Out.Add(FString::Printf(TEXT("Name \"%s\" removed."), *OldName));
+					return Out;
+				}
+			}
+		}
 		Out.Add(Removed > 0 ? FString::Printf(TEXT("Name \"%s\" removed."), *OldName)
 			: FString::Printf(TEXT("No building is named \"%s\"."), *OldName));
 		return Out;
@@ -1922,19 +2059,15 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Side = Args[From].ToLower();
 				++From;
 			}
-			int32 Threshold = -1;
-			bool bBelow = false;
 			int32 Scale = 0;
-			if (Kind == TEXT("fill") && To > From && ParseThreshold(Args[To - 1], Threshold, bBelow))
+			if (Kind != TEXT("running") && To > From && LooksLikeCompare(Args[To - 1]))
 			{
-				Link.Threshold = Threshold;
-				Link.bBelowThreshold = bBelow;
-				--To;
-			}
-			else if (Kind == TEXT("fluid") && To > From && ParsePercent(Args[To - 1], 100, Threshold, bBelow))
-			{
-				Link.Threshold = Threshold;
-				Link.bBelowThreshold = bBelow;
+				const bool bFluid = Kind == TEXT("fluid");
+				if (!ParseCompare(Args[To - 1], bFluid ? 100 : 1000000000, bFluid, Link))
+				{
+					Out.Add(FString::Printf(TEXT("\"%s\": use >=N, <N or =N; >=N:M turns off below M, <N:M turns off from M on."), *Args[To - 1]));
+					return Out;
+				}
 				--To;
 			}
 			else if (Kind == TEXT("fill") && To > From && Args[To - 1].StartsWith(TEXT("/")))
@@ -1992,30 +2125,22 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		{
 			if (Kind == TEXT("hour") && Args.Num() > 2)
 			{
-				int32 Hour = -1;
-				bool bBelow = false;
-				if (Args.Num() > 3 || !ParseThreshold(Args[2], Hour, bBelow) || Hour > 23)
+				if (Args.Num() > 3 || !ParseCompare(Args[2], 23, false, Link))
 				{
 					Out.Add(TEXT("Usage: /logic sensor hour [>=H|<H]  (H is 0-23; without it the sensor reads the hour / 2)"));
 					return Out;
 				}
-				Link.Threshold = Hour;
-				Link.bBelowThreshold = bBelow;
 			}
 			Link.Source = Kind == TEXT("day") ? ESlgSensorSource::Day : ESlgSensorSource::Hour;
 		}
 		else if (Kind == TEXT("flow"))
 		{
 			int32 To = Args.Num();
-			int32 Percent = -1;
-			bool bBelow = false;
-			if (To > 2 && ParsePercent(Args[To - 1], 100, Percent, bBelow))
+			if (To > 2 && ParseCompare(Args[To - 1], 100, true, Link))
 			{
-				Link.Threshold = Percent;
-				Link.bBelowThreshold = bBelow;
 				--To;
 			}
-			if (Percent < 0 && To > 2 && (Args[To - 1].StartsWith(TEXT(">=")) || Args[To - 1].StartsWith(TEXT("<"))))
+			if (Link.Threshold < 0 && To > 2 && LooksLikeCompare(Args[To - 1]))
 			{
 				Out.Add(FString::Printf(TEXT("\"%s\": use >=N%% or <N%% with N from 0 to %d."), *Args[To - 1],
 					Kind == TEXT("load") ? 1000 : 100));
@@ -2038,16 +2163,12 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		else if (Kind == TEXT("battery") || Kind == TEXT("fuse") || Kind == TEXT("load"))
 		{
 			int32 To = Args.Num();
-			int32 Percent = -1;
-			bool bBelow = false;
 			// Load can pass 100 % (that is what blows the fuse), the battery charge cannot.
-			if (Kind != TEXT("fuse") && To > 2 && ParsePercent(Args[To - 1], Kind == TEXT("load") ? 1000 : 100, Percent, bBelow))
+			if (Kind != TEXT("fuse") && To > 2 && ParseCompare(Args[To - 1], Kind == TEXT("load") ? 1000 : 100, true, Link))
 			{
-				Link.Threshold = Percent;
-				Link.bBelowThreshold = bBelow;
 				--To;
 			}
-			if (Percent < 0 && To > 2 && (Args[To - 1].StartsWith(TEXT(">=")) || Args[To - 1].StartsWith(TEXT("<"))))
+			if (Link.Threshold < 0 && To > 2 && LooksLikeCompare(Args[To - 1]))
 			{
 				Out.Add(FString::Printf(TEXT("\"%s\": use >=N%% or <N%% with N from 0 to %d."), *Args[To - 1],
 					Kind == TEXT("load") ? 1000 : 100));
@@ -2112,17 +2233,14 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			// 0.6: world-wide readings, no building. Sink takes a percent, coupons and players a count; phase nothing.
 			if (Args.Num() > 2)
 			{
-				int32 Threshold = -1;
-				bool bBelow = false;
+				const bool bSink = Kind == TEXT("sink");
 				const bool bOk = Args.Num() == 3 && Kind != TEXT("phase")
-					&& (Kind == TEXT("sink") ? ParsePercent(Args[2], 100, Threshold, bBelow) : ParseThreshold(Args[2], Threshold, bBelow));
+					&& ParseCompare(Args[2], bSink ? 100 : 1000000000, bSink, Link);
 				if (!bOk)
 				{
 					Out.Add(TEXT("Usage: /logic sensor sink [>=N%|<N%] | coupons [>=N|<N] | phase | players [>=N|<N]"));
 					return Out;
 				}
-				Link.Threshold = Threshold;
-				Link.bBelowThreshold = bBelow;
 			}
 			Link.Source = Kind == TEXT("sink") ? ESlgSensorSource::Sink
 				: (Kind == TEXT("coupons") ? ESlgSensorSource::Coupons
@@ -2219,13 +2337,9 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		else if (Kind == TEXT("depot"))
 		{
 			int32 To = Args.Num();
-			int32 Threshold = -1;
-			bool bBelow = false;
 			int32 Scale = 0;
-			if (To > 3 && ParseThreshold(Args[To - 1], Threshold, bBelow))
+			if (To > 3 && ParseCompare(Args[To - 1], 1000000000, false, Link))
 			{
-				Link.Threshold = Threshold;
-				Link.bBelowThreshold = bBelow;
 				--To;
 			}
 			else if (To > 3 && Args[To - 1].StartsWith(TEXT("/")) && ParseInt(Args[To - 1].RightChop(1), 1, 1000000000, Scale))
@@ -2233,7 +2347,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Link.Scale = Scale;
 				--To;
 			}
-			else if (To > 3 && (Args[To - 1].StartsWith(TEXT(">=")) || Args[To - 1].StartsWith(TEXT("<")) || Args[To - 1].StartsWith(TEXT("/"))))
+			else if (To > 3 && (LooksLikeCompare(Args[To - 1]) || Args[To - 1].StartsWith(TEXT("/"))))
 			{
 				Out.Add(FString::Printf(TEXT("\"%s\": use >=N or <N with N a number of items."), *Args[To - 1]));
 				return Out;
@@ -2477,6 +2591,15 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			Link.Channel = Channel;
 			Link.ActuatorKind = ESlgActuatorKind::ChannelTx;
+		}
+		else if (Kind == TEXT("message"))
+		{
+			if (!CleanMessage(Rest(2), Link.MessageText))
+			{
+				Out.Add(TEXT("Usage: /logic actuator message <text>  (up to 120 characters; everybody reads it when the signal turns on)"));
+				return Out;
+			}
+			Link.ActuatorKind = ESlgActuatorKind::Message;
 		}
 		else if (Kind == TEXT("recipe"))
 		{
@@ -2823,8 +2946,8 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			uint8 Reading = 0;
 			const bool bRead = ReadSensor(Binding, Reading);
 			Out.Add(bRead
-				? FString::Printf(TEXT("#%lld in %u%s"), Binding.ComponentId, static_cast<uint32>(Reading), *DescribeBinding(Binding))
-				: FString::Printf(TEXT("#%lld in ?%s (nothing to read)"), Binding.ComponentId, *DescribeBinding(Binding)));
+				? FString::Printf(TEXT("#%lld%s in %u%s"), Binding.ComponentId, *PartNameSuffix(Binding.ComponentId), static_cast<uint32>(Reading), *DescribeBinding(Binding))
+				: FString::Printf(TEXT("#%lld%s in ?%s (nothing to read)"), Binding.ComponentId, *PartNameSuffix(Binding.ComponentId), *DescribeBinding(Binding)));
 		}
 		const std::span<const slg::ComponentId> ActuatorIds = Sim.actuatorIds();
 		const std::span<const slg::Signal> Commands = Sim.commands();
@@ -2837,7 +2960,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			const int64 Id = static_cast<int64>(ActuatorIds[Index]);
 			const FSlgBinding* Binding = FindBinding(Id);
-			Out.Add(FString::Printf(TEXT("#%lld out %u%s"), Id, static_cast<uint32>(Commands[Index]),
+			Out.Add(FString::Printf(TEXT("#%lld%s out %u%s"), Id, *PartNameSuffix(Id), static_cast<uint32>(Commands[Index]),
 				Binding != nullptr ? *DescribeBinding(*Binding) : TEXT(" (not connected)")));
 		}
 		if (bCut)
@@ -2861,7 +2984,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				Out.Add(TEXT("... (list cut)"));
 				break;
 			}
-			FString Line = FString::Printf(TEXT("#%u %s"), static_cast<uint32>(Entry.first), *DescribeSpec(Entry.second));
+			FString Line = FString::Printf(TEXT("#%u%s %s"), static_cast<uint32>(Entry.first), *PartNameSuffix(static_cast<int64>(Entry.first)), *DescribeSpec(Entry.second));
 			if (const FSlgBinding* Binding = FindBinding(static_cast<int64>(Entry.first)))
 			{
 				Line += DescribeBinding(*Binding);
@@ -2915,8 +3038,10 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			Bindings.Reset();
 			ReleasedSides.Reset();
-			// The placed pieces get new parts in the next drain and take their owners along.
+			// The placed pieces get new parts in the next drain and take their owners and names along.
 			PartOwners.RemoveAll([this](const FSlgPartOwner& Entry) { return FindPiece(Entry.ComponentId) == nullptr; });
+			PartNames.RemoveAll([this](const FSlgPartName& Entry) { return FindPiece(Entry.ComponentId) == nullptr; });
+			Tests.Reset();
 			Out.Add(TEXT("All logic removed. Switches, machines and lights keep their current state; overridden splitters get their own rules back."));
 			TellLostCables();
 		}
@@ -3016,6 +3141,25 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			if (Binding != nullptr && Binding->bPulse)
 			{
 				Lines.Add(FString::Printf(TEXT("pulse %%%d"), Order.Num()));
+			}
+			// 1.2.
+			if (Binding != nullptr && Binding->MoreTargets.Num() > 0)
+			{
+				for (const TObjectPtr<AFGBuildable>& More : Binding->MoreTargets)
+				{
+					const FString MachineName = NameOf(More.Get());
+					Unnamed += MachineName.IsEmpty() ? 1 : 0;
+					Lines.Add(FString::Printf(TEXT("also %%%d %s"), Order.Num(), *MachineName));
+				}
+				Lines.Add(FString::Printf(TEXT("combine %%%d %s"), Order.Num(), CombineWord(Binding->Combine)));
+			}
+			if (Binding != nullptr && Binding->SignMode != ESlgSignMode::Signal)
+			{
+				Lines.Add(FString::Printf(TEXT("show %%%d %s"), Order.Num(), SignModeWord(Binding->SignMode)));
+			}
+			if (const FString PartName = PartNameOf(static_cast<int64>(Entry.first)); !PartName.IsEmpty())
+			{
+				Lines.Add(FString::Printf(TEXT("label %%%d %s"), Order.Num(), *PartName));
 			}
 		}
 		for (const slg::Wire& Wire : Sim.netlist().wires())
@@ -3167,7 +3311,8 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			const FString LineVerb = LineArgs.Num() > 0 ? LineArgs[0].ToLower() : FString();
 			const bool bMakes = LineVerb == TEXT("add") || LineVerb == TEXT("sensor") || LineVerb == TEXT("actuator");
 			const bool bAllowed = bMakes || LineVerb == TEXT("connect") || LineVerb == TEXT("pulse") || LineVerb == TEXT("level")
-				|| LineVerb == TEXT("set");
+				|| LineVerb == TEXT("set") || LineVerb == TEXT("also") || LineVerb == TEXT("combine") || LineVerb == TEXT("show")
+				|| LineVerb == TEXT("label"); // a name that is taken here is left out: the circuit works without it
 			if (!bAllowed || bUnresolved)
 			{
 				Undo();

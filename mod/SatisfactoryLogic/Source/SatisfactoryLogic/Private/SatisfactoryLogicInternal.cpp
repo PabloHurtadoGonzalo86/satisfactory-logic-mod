@@ -64,6 +64,8 @@
 #include "Subsystem/SubsystemActorManager.h"
 #include "TimerManager.h"
 
+#include <algorithm>
+
 namespace SlgInternal
 {
 	const TCHAR* StatusName(slg::Status Status)
@@ -691,25 +693,135 @@ namespace SlgInternal
 		return true;
 	}
 
-	bool ParseThreshold(const FString& Text, int32& OutThreshold, bool& bOutBelow)
+	const slg::Spec* FindSpec(const slg::Simulator& Sim, int64 PartId)
 	{
-		if (Text.StartsWith(TEXT(">=")))
-		{
-			bOutBelow = false;
-			return ParseInt(Text.RightChop(2), 0, 1000000000, OutThreshold);
-		}
-		if (Text.StartsWith(TEXT("<")))
-		{
-			bOutBelow = true;
-			return ParseInt(Text.RightChop(1), 0, 1000000000, OutThreshold);
-		}
-		return false;
+		// Ascending by id. This runs for every part several times a second, so it does not walk the list.
+		const auto Parts = Sim.netlist().components();
+		const auto Found = std::lower_bound(Parts.begin(), Parts.end(), PartId,
+			[](const auto& Entry, int64 Id) { return static_cast<int64>(Entry.first) < Id; });
+		return Found != Parts.end() && static_cast<int64>(Found->first) == PartId ? &Found->second : nullptr;
 	}
 
-	bool ParsePercent(const FString& Text, int32 Max, int32& OutPercent, bool& bOutBelow)
+	bool IsLive(const AFGBuildable* Building)
 	{
-		const FString Plain = Text.EndsWith(TEXT("%")) ? Text.LeftChop(1) : Text;
-		return ParseThreshold(Plain, OutPercent, bOutBelow) && OutPercent <= Max;
+		return IsValid(Building) && !Building->GetIsDismantled();
+	}
+
+	AFGBuildable* TargetOf(const FSlgBinding& Binding)
+	{
+		return UsesSwitch(Binding) ? static_cast<AFGBuildable*>(Binding.Switch.Get()) : Binding.Target.Get();
+	}
+
+	bool CleanName(const FString& Text, FString& OutName)
+	{
+		OutName.Reset();
+		bool bLetter = false;
+		// Bounded before anything else: the text comes from a player's machine.
+		for (int32 Index = 0; Index < Text.Len() && Index < 4 * MaxNameLength; ++Index)
+		{
+			const uint32 Code = static_cast<uint32>(Text[Index]);
+			if (Code == TEXT(' ') || Code == 0xA0)
+			{
+				if (!OutName.IsEmpty() && !OutName.EndsWith(TEXT(" ")))
+				{
+					OutName.AppendChar(TEXT(' '));
+				}
+				continue;
+			}
+			const bool bAscii = (Code >= 'a' && Code <= 'z') || (Code >= 'A' && Code <= 'Z');
+			// Letters of other languages; not the invisible and direction marks, nor half characters.
+			const bool bOther = (Code >= 0xC0 || Code == 0xAA || Code == 0xBA) && Code != 0xD7 && Code != 0xF7 && !(Code >= 0x2000 && Code <= 0x2BFF)
+				&& Code != 0x3000 && !(Code >= 0xD800 && Code <= 0xF8FF) && Code < 0xFE00;
+			const bool bDigit = Code >= '0' && Code <= '9';
+			if (!bAscii && !bOther && !bDigit && Code != '-' && Code != '_')
+			{
+				return false;
+			}
+			bLetter = bLetter || bAscii || bOther;
+			OutName.AppendChar(Text[Index]);
+		}
+		OutName.TrimEndInline();
+		return bLetter && Text.Len() < 4 * MaxNameLength && OutName.Len() <= MaxNameLength
+			&& !OutName.Equals(TEXT("here"), ESearchCase::IgnoreCase);
+	}
+
+	bool CleanMessage(const FString& Text, FString& OutMessage)
+	{
+		OutMessage.Reset();
+		for (int32 Index = 0; Index < Text.Len() && OutMessage.Len() < MaxMessageLength; ++Index)
+		{
+			const uint32 Code = static_cast<uint32>(Text[Index]);
+			// < and > are markup in the game's chat. A line break or a tab becomes a space.
+			if (Code < 0x20 || Code == 0x7F || Code == 0x2028 || Code == 0x2029)
+			{
+				OutMessage.AppendChar(TEXT(' '));
+			}
+			else if (Code != '<' && Code != '>')
+			{
+				OutMessage.AppendChar(Text[Index]);
+			}
+		}
+		OutMessage.TrimStartAndEndInline();
+		return !OutMessage.IsEmpty();
+	}
+
+	FString CompareText(const FSlgBinding& Binding, const TCHAR* Unit)
+	{
+		if (Binding.Threshold < 0)
+		{
+			return FString();
+		}
+		const TCHAR* Sign = Binding.bExactly ? TEXT("=") : (Binding.bBelowThreshold ? TEXT("<") : TEXT(">="));
+		FString Words = FString::Printf(TEXT("%s%d%s"), Sign, Binding.Threshold, Unit);
+		if (!Binding.bExactly && Binding.OffThreshold >= 0)
+		{
+			Words += FString::Printf(TEXT(":%d%s"), Binding.OffThreshold, Unit);
+		}
+		return Words;
+	}
+
+	const TCHAR* CombineWord(ESlgCombine How)
+	{
+		return How == ESlgCombine::Total ? TEXT("total") : (How == ESlgCombine::Highest ? TEXT("highest") : TEXT("lowest"));
+	}
+
+	const TCHAR* SignModeWord(ESlgSignMode Mode)
+	{
+		return Mode == ESlgSignMode::Number ? TEXT("number") : (Mode == ESlgSignMode::OnOff ? TEXT("onoff") : TEXT("signal"));
+	}
+
+	bool LooksLikeCompare(const FString& Text)
+	{
+		return Text.StartsWith(TEXT(">=")) || Text.StartsWith(TEXT("<")) || Text.StartsWith(TEXT("="));
+	}
+
+	bool ParseCompare(const FString& Text, int32 Max, bool bPercent, FSlgBinding& OutLink)
+	{
+		if (!LooksLikeCompare(Text))
+		{
+			return false;
+		}
+		const bool bExactly = Text.StartsWith(TEXT("="));
+		const bool bBelow = Text.StartsWith(TEXT("<"));
+		const FString Numbers = Text.RightChop(bExactly || bBelow ? 1 : 2);
+		FString First = Numbers;
+		FString Second;
+		const bool bMargin = Numbers.Split(TEXT(":"), &First, &Second);
+		const auto Number = [Max, bPercent](const FString& Word, int32& Out)
+		{
+			return ParseInt(bPercent && Word.EndsWith(TEXT("%")) ? Word.LeftChop(1) : Word, 0, Max, Out);
+		};
+		int32 On = -1;
+		int32 Off = -1;
+		if (!Number(First, On) || (bMargin && (bExactly || !Number(Second, Off) || (bBelow ? Off < On : Off > On))))
+		{
+			return false;
+		}
+		OutLink.Threshold = On;
+		OutLink.bBelowThreshold = bBelow;
+		OutLink.bExactly = bExactly;
+		OutLink.OffThreshold = Off;
+		return true;
 	}
 
 	int64 ToLitres(float CubicMeters)
@@ -1044,10 +1156,14 @@ namespace SlgInternal
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 1.1.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("Satisfactory Logic 1.2.0 - signals are 0..15, one logic step every 0.1 s."),
 			TEXT("/logic ui  -> the logic panel on screen (buttons, live values, a command box) | values  -> every part's value now"),
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),
+			TEXT("/logic label #part [name]  -> names a part (nothing: takes it away); a name works wherever #part does, with _ for spaces"),
+			TEXT("N can be a margin in any sensor: >=80:60 is ON from 80 and OFF below 60; <20:80 the other way round; =80 is exactly 80"),
+			TEXT("/logic also #sensor [building] | combine #sensor lowest|highest|total  -> one sensor, several machines (all, any, together)"),
+			TEXT("/logic actuator message <text>  -> a chat message when it turns on | show #output signal|onoff|number  -> what a sign shows"),
 			TEXT("/logic sensor fill [in|out] [building] [>=N|<N]  -> how full (0-15), or 15/0 against N items"),
 			TEXT("/logic sensor fluid [building] [>=N%|<N%] | running [building] | lever|power0|power1 [switch]  (switches: /logic switches)"),
 			TEXT("/logic actuator standby [building] (runs while > 0) | light [building] | splitter left|center|right [building]"),

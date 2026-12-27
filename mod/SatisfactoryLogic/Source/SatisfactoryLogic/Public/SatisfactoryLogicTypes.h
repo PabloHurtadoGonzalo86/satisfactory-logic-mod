@@ -111,7 +111,32 @@ enum class ESlgActuatorKind : uint8
 	/** 0.7: a manufacturer is set to Recipes[min(signal, count - 1)] once its input and output inventories are empty. */
 	Recipe,
 	/** 0.7: sends the signal on a named wireless channel (FSlgBinding::Channel), read by the rx inputs. */
-	ChannelTx
+	ChannelTx,
+	/** 1.2: no machine; when the signal goes from 0 to > 0, a text in everybody's chat (FSlgBinding::MessageText). */
+	Message
+};
+
+/** 1.2: how a sensor with several machines makes one number of them. Saved by name. */
+UENUM()
+enum class ESlgCombine : uint8
+{
+	/** The machine with the least: "all of them have at least N". */
+	Lowest,
+	/** The machine with the most: "any of them has at least N". */
+	Highest,
+	/** Items only: all of them together. */
+	Total
+};
+
+/** 1.2: what a sign shows. Saved by name. */
+UENUM()
+enum class ESlgSignMode : uint8
+{
+	/** The signal 0..15, the only way before 1.2. */
+	Signal,
+	OnOff,
+	/** The number behind the sensor that is wired to it; ON or OFF when there is none. */
+	Number
 };
 
 /** What a placed piece is. */
@@ -129,7 +154,11 @@ enum class ESlgPieceKind : uint8
 	Toggle,
 	Sensor,
 	Output,
-	Lever
+	Lever,
+	// Added in 1.2.
+	Delay,
+	Clock,
+	Pulse
 };
 
 /** Why a piece does or does not work; the windows turn it into one sentence. */
@@ -150,7 +179,11 @@ enum class ESlgPieceStatus : uint8
 	NoNormalRule,
 	PartFailed,
 	/** The saved logic could not be read and nothing runs. */
-	Frozen
+	Frozen,
+	/** 1.2: a splitter with no belt on its input, or on none of its outputs. */
+	NoBelt,
+	/** 1.2: a sensor with several machines that lost some of them; it reads the others. */
+	SomeGone
 };
 
 /** The answer to one request of a player. */
@@ -178,7 +211,14 @@ enum class ESlgResult : uint8
 	NoNormalRule,
 	RateLimited,
 	StaleView,
-	Refused
+	Refused,
+	// Added in 1.2.
+	NameTaken,
+	BadName,
+	/** The sensor has as many machines as it can read. */
+	TooMany,
+	/** A test needs a cable on the piece, so that there is something to go back to. */
+	NotWired
 };
 
 /** One port of a piece. The table is fixed per kind, so client and server agree without replicating it. */
@@ -225,6 +265,32 @@ struct FSlgPieceView
 	UPROPERTY()
 	int32 Raw = -1;
 
+	/** 1.2: ON only when the number is exactly the threshold. */
+	UPROPERTY()
+	bool bExact = false;
+
+	/** 1.2: the number that turns it OFF again, or -1 when it is the threshold itself. */
+	UPROPERTY()
+	int32 OffThreshold = -1;
+
+	/** 1.2: how many machines a sensor reads. */
+	UPROPERTY()
+	uint8 Machines = 0;
+
+	UPROPERTY()
+	ESlgCombine Combine = ESlgCombine::Lowest;
+
+	/** 1.2: a player is testing this output now. */
+	UPROPERTY()
+	bool bTesting = false;
+
+	/** 1.2, delay, clock and pulse: tenths of a second (a clock: ON, then OFF). */
+	UPROPERTY()
+	int32 TimeA = 0;
+
+	UPROPERTY()
+	int32 TimeB = 0;
+
 	bool operator==(const FSlgPieceView& Other) const
 	{
 		return EqualsIgnoringRaw(Other) && Raw == Other.Raw;
@@ -233,7 +299,37 @@ struct FSlgPieceView
 	bool EqualsIgnoringRaw(const FSlgPieceView& Other) const
 	{
 		return Value == Other.Value && Status == Other.Status && InputMask == Other.InputMask && Source == Other.Source
-			&& Output == Other.Output && Threshold == Other.Threshold && bBelow == Other.bBelow;
+			&& Output == Other.Output && Threshold == Other.Threshold && bBelow == Other.bBelow && bExact == Other.bExact
+			&& OffThreshold == Other.OffThreshold && Machines == Other.Machines && Combine == Other.Combine
+			&& bTesting == Other.bTesting && TimeA == Other.TimeA && TimeB == Other.TimeB;
+	}
+};
+
+/** 1.2: the names around one piece. Apart from the view, because they hardly ever change. */
+USTRUCT()
+struct FSlgPieceNames
+{
+	GENERATED_BODY()
+
+	/** The name of the piece itself; often empty. */
+	UPROPERTY()
+	FString Name;
+
+	/** The name of its (first) machine; often empty. */
+	UPROPERTY()
+	FString TargetName;
+
+	UPROPERTY()
+	TSubclassOf<AFGBuildable> TargetClass = nullptr;
+
+	/** Every machine it reads or drives. A machine that is far away is null on a client. */
+	UPROPERTY()
+	TArray<TObjectPtr<AFGBuildable>> Machines;
+
+	bool operator==(const FSlgPieceNames& Other) const
+	{
+		return Name.Equals(Other.Name, ESearchCase::CaseSensitive) && TargetName.Equals(Other.TargetName, ESearchCase::CaseSensitive)
+			&& TargetClass == Other.TargetClass && Machines == Other.Machines;
 	}
 };
 
@@ -276,6 +372,39 @@ struct FSlgLinkSettings
 	/** The text field of a sign that shows the value. */
 	UPROPERTY()
 	FString SignField;
+
+	// Added in 1.2.
+	UPROPERTY()
+	bool bExact = false;
+
+	UPROPERTY()
+	int32 OffThreshold = -1;
+
+	UPROPERTY()
+	ESlgCombine Combine = ESlgCombine::Lowest;
+
+	UPROPERTY()
+	ESlgSignMode SignMode = ESlgSignMode::Signal;
+
+	UPROPERTY()
+	FString MessageText;
+};
+
+/** 1.2: one more machine of a sensor, as the window lists it. */
+USTRUCT()
+struct FSlgMachineInfo
+{
+	GENERATED_BODY()
+
+	/** The server's own name of the actor: what the window sends back to take it away or find it. Empty: it is gone. */
+	UPROPERTY()
+	FString Key;
+
+	UPROPERTY()
+	FString Name;
+
+	UPROPERTY()
+	TSubclassOf<AFGBuildable> Class = nullptr;
 };
 
 /** One part of the circuit for the Terminal's list and the piece window. */
@@ -300,6 +429,10 @@ struct FSlgPartInfo
 	UPROPERTY()
 	int32 P2 = 0;
 
+	/** 1.2: the name of the part itself; often empty. */
+	UPROPERTY()
+	FString Name;
+
 	UPROPERTY()
 	bool bHasLink = false;
 
@@ -312,6 +445,10 @@ struct FSlgPartInfo
 
 	UPROPERTY()
 	TSubclassOf<AFGBuildable> TargetClass = nullptr;
+
+	/** 1.2: the machines of a sensor after the first one. */
+	UPROPERTY()
+	TArray<FSlgMachineInfo> MoreMachines;
 
 	/** A placed piece owns this part; false for parts made with /logic. */
 	UPROPERTY()
@@ -363,4 +500,11 @@ struct FSlgTargetInfo
 	/** The part that already drives this machine, or 0. */
 	UPROPERTY()
 	int64 ControlledBy = 0;
+
+	/** 1.2, sensors: what its usual reading counts now, or -1. */
+	UPROPERTY()
+	int32 Raw = -1;
+
+	UPROPERTY()
+	ESlgSensorSource RawSource = ESlgSensorSource::Lever;
 };
