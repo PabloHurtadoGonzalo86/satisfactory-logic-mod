@@ -111,7 +111,8 @@ namespace SlgNamePageLocal
 			}
 			bKnown = true;
 			Message.Reset();
-			if (!bTyped)
+			// An empty box was emptied before this name could be seen, so that does not mean "take it away".
+			if (!bTyped || Box->GetText().ToString().TrimStartAndEnd().IsEmpty())
 			{
 				bFilling = true;
 				Box->SetText(FText::FromString(Name));

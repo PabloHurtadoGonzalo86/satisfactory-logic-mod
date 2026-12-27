@@ -237,7 +237,8 @@ namespace SlgPiecePageLocal
 			}
 		}
 
-		void SaveMachineName()
+		/** bApplied: the chosen machine is already the one of the part, so the request goes through the part and works from afar. */
+		void SaveMachineName(bool bApplied = false)
 		{
 			if (USatisfactoryLogicNet* Link = Net.Get())
 			{
@@ -246,12 +247,13 @@ namespace SlgPiecePageLocal
 					return; // an empty box would take away a name the player has not seen yet
 				}
 				const int32 Request = RequestFor(EBox::MachineName, *Link);
-				if (Draft.bChangeTarget)
+				if (Draft.bChangeTarget && !bApplied)
 				{
 					Link->Server_NameMachine(DraftTarget.Get(), Typed(EBox::MachineName), Request);
 					return;
 				}
-				Link->Server_RenameMachine(Piece.Get(), PartId(), MachineNameKey, Typed(EBox::MachineName), Request);
+				Link->Server_RenameMachine(Piece.Get(), PartId(), Draft.bChangeTarget ? FString() : MachineNameKey,
+					Typed(EBox::MachineName), Request);
 			}
 		}
 
@@ -502,19 +504,22 @@ namespace SlgPiecePageLocal
 		/** 1.2.1: the name of a machine that is chosen and not applied yet. Only the server knows it. */
 		void AskName(AFGBuildable* Building)
 		{
-			if (NameTarget.Get() == Building)
+			if (NameTarget.Get() != Building)
 			{
-				if (bNameKnown)
-				{
-					ShowChosenName();
-				}
+				NameTarget = Building;
+				bNameKnown = false;
+				NameRequest = 0;
+				IsChanged(EBox::MachineName) = false;
+				Typed(EBox::MachineName).Reset();
+			}
+			if (bNameKnown)
+			{
+				ShowChosenName();
+			}
+			if (bNameKnown || NameRequest != 0)
+			{
 				return; // asked already
 			}
-			NameTarget = Building;
-			bNameKnown = false;
-			NameRequest = 0;
-			IsChanged(EBox::MachineName) = false;
-			Typed(EBox::MachineName).Reset();
 			if (USatisfactoryLogicNet* Link = Net.Get())
 			{
 				NameRequest = Link->NextRequestId();
@@ -524,14 +529,21 @@ namespace SlgPiecePageLocal
 
 		void OnMachineName(int32 RequestId, const FString& Name)
 		{
-			if (RequestId != NameRequest || !Draft.bChangeTarget)
+			if (RequestId != NameRequest)
 			{
 				return;
 			}
+			NameRequest = 0;
+			if (!Draft.bChangeTarget)
+			{
+				return; // no longer chosen; it is asked again if it is chosen again
+			}
 			bNameKnown = true;
 			ChosenName = Name;
-			if (!IsChanged(EBox::MachineName))
+			// An empty box was emptied before this name could be seen, so that does not mean "take it away".
+			if (!IsChanged(EBox::MachineName) || Typed(EBox::MachineName).TrimStartAndEnd().IsEmpty())
 			{
+				IsChanged(EBox::MachineName) = false;
 				Typed(EBox::MachineName) = Name;
 			}
 			ShowChosenName();
@@ -745,20 +757,18 @@ namespace SlgPiecePageLocal
 			{
 				BusyWith = 0; // 0 is news from the world, not the answer to a question of this page
 			}
+			if (RequestId != 0 && RequestId == NameRequest)
+			{
+				NameRequest = 0; // refused: the next time it is asked again
+			}
+			bool bApplied = false;
 			if (RequestId == ConfigureRequest)
 			{
 				if (Result == ESlgResult::Ok)
 				{
-					// 1.2.1: a name that was typed and not saved goes with it. After it, so that a refused name is the last
-					// thing the player reads. The part has the machine now, so the request can still speak of the chosen one.
-					if (IsChanged(EBox::MachineName) && !bWorld)
-					{
-						const int32 Before = BoxRequests[static_cast<int32>(EBox::MachineName)];
-						SaveMachineName();
-						bNameAfterApply = BoxRequests[static_cast<int32>(EBox::MachineName)] != Before;
-					}
 					// The next snapshot is the truth again, unless the player went on choosing before this answer came.
 					bDirty = DraftEdits != SentEdits;
+					bApplied = !bDirty;
 				}
 				else if (Result == ESlgResult::TargetBusy)
 				{
@@ -796,6 +806,15 @@ namespace SlgPiecePageLocal
 				bMessageIsGood = Result == ESlgResult::Ok && Detail == 0;
 			}
 			Rebuild();
+			// 1.2.1: a name that was typed and not saved goes with Apply. The very last thing here, because without a
+			// dedicated server the answer comes back inside the request.
+			if (bApplied && !bWorld && IsChanged(EBox::MachineName))
+			{
+				const int32 Before = BoxRequests[static_cast<int32>(EBox::MachineName)];
+				bNameAfterApply = true;
+				SaveMachineName(true);
+				bNameAfterApply &= BoxRequests[static_cast<int32>(EBox::MachineName)] != Before;
+			}
 		}
 
 		void OnTargets(int32 RequestId, const TArray<FSlgTargetInfo>& InTargets)
