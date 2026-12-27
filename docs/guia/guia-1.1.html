@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guía de Satisfactory Logic 1.1</title><meta name="claude:search" content="Guía en español para principiantes del mod Satisfactory Logic 1.1: qué es cada pieza, seis lecciones paso a paso con dibujos, recetas cortas y una lista de avisos con su solución. Manual, tutorial, circuitos lógicos en Satisfactory."><style>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guía de Satisfactory Logic 1.2</title><meta name="claude:search" content="Guía en español para principiantes del mod Satisfactory Logic 1.1: qué es cada pieza, seis lecciones paso a paso con dibujos, recetas cortas y una lista de avisos con su solución. Manual, tutorial, circuitos lógicos en Satisfactory."><style>
 :root{color-scheme:light dark;--bg:#f7f6f3;--fg:#22242a;--mut:#5c606c;--card:#fff;--line:#d9d6ce;--or:#b9560d;--bl:#2f62b5;--gr:#2b7a4b;--ui:#eae6dc;--on:#e0a100}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#17191d;--fg:#e8e8ea;--mut:#a9adb9;--card:#202329;--line:#363a43;--or:#f0914a;--bl:#82aef5;--gr:#6cc791;--ui:#30353f;--on:#ffd24a}}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark;--bg:#17191d;--fg:#e8e8ea;--mut:#a9adb9;--card:#202329;--line:#363a43;--or:#f0914a;--bl:#82aef5;--gr:#6cc791;--ui:#30353f;--on:#ffd24a}
@@ -13,9 +13,9 @@ figure{margin:18px auto;max-width:460px;background:var(--card);border:1px solid 
 svg text{fill:var(--fg);font-family:system-ui,sans-serif;font-size:13px}svg .t{font-size:15px;font-weight:700}svg .s{fill:var(--mut)}.b{fill:var(--bg);stroke-width:2}.b.i{stroke:var(--bl)}.b.g{stroke:var(--or)}.b.o{stroke:var(--gr)}.b.m{stroke:var(--mut)}.c{stroke:var(--fg);stroke-width:3;fill:none}.d{stroke:var(--mut);stroke-width:2;stroke-dasharray:5 5;fill:none}.p{fill:var(--fg)}.l{fill:var(--on)}
 </style></head><body><main>
 <h1>Satisfactory Logic, desde cero</h1>
-<p class="mut">Guía para la versión 1.1. No hace falta saber nada de lógica.</p>
+<p class="mut">Guía para la versión 1.2. No hace falta saber nada de lógica.</p>
 
-<div class="box warn" id="aviso"><p><b>Antes de empezar, la verdad.</b> Colocar los cables a mano <b>todavía no lo ha probado nadie jugando</b>. Puede fallar. Si falla, no es culpa tuya. Hay otra forma de unir las piezas: <a href="#ventana">desde la ventana</a>. Esa tampoco la ha probado nadie jugando todavía, pero no depende de la puntería.</p></div>
+<div class="box warn" id="aviso"><p><b>Antes de empezar, la verdad.</b> Las piezas, los cables a mano y la ventana de la 1.1 ya funcionan en una partida real. Lo nuevo de la 1.2 (nombres, tiempos, varias máquinas, probar, localizar) ha pasado una prueba automática en el servidor, pero <b>todavía no lo ha usado nadie jugando</b>. Guarda una copia de la partida.</p></div>
 
 <h2>Qué es</h2>
 <ol><li>Es un mod para que tu fábrica haga cosas sola.</li><li>Una pieza <b>mira</b> algo. Por ejemplo, cuánto hay en un contenedor.</li><li>Otra pieza <b>decide</b>. Por ejemplo, «¿ya hay bastante?».</li><li>Otra pieza <b>actúa</b>. Por ejemplo, enciende una luz.</li><li>Tú colocas las piezas y las unes con cables.</li></ol>
@@ -55,6 +55,9 @@ svg text{fill:var(--fg);font-family:system-ui,sans-serif;font-size:13px}svg .t{f
 <div class="card"><h3>Puerta NOR / NOR Gate</h3><p><b>Como un cartel de «libre» en un cuarto con dos sillas.</b> Solo se enciende si no hay nadie en ninguna.</p><p><span class="ui">ON solo mientras las dos entradas están OFF.</span></p></div>
 <div class="card"><h3>Memoria / Latch</h3><p><b>Como una nota en la nevera.</b> La pones y ahí sigue, hasta que alguien la quita.</p><p>Tiene dos entradas: <span class="ui">ENCENDER</span> y <span class="ui">APAGAR</span>. Si le llegan las dos a la vez, gana <span class="ui">APAGAR</span>.</p></div>
 <div class="card"><h3>Conmutador / Toggle</h3><p><b>Como un bolígrafo de clic.</b> Un clic lo saca. Otro clic lo mete.</p><p><span class="ui">Cambia entre ON y OFF cada vez que su entrada pasa a ON.</span></p></div>
+<div class="card"><h3>Retardo / Delay</h3><p><b>Como la luz del coche, que tarda un poco en apagarse.</b> Lo que entra sale igual, pero unos segundos después.</p><p>Eliges los segundos en su ventana. Como mucho, 25,5.</p></div>
+<div class="card"><h3>Reloj / Clock</h3><p><b>Como un intermitente.</b> Se enciende y se apaga solo, una y otra vez. No tiene entrada.</p></div>
+<div class="card"><h3>Pulso / Pulse</h3><p><b>Como la luz de la escalera.</b> Un toque la enciende y se apaga sola al rato.</p><p><span class="ui">Se pone en ON unos segundos cada vez que su entrada pasa a ON.</span></p></div>
 <div class="card"><h3>Cable lógico / Logic Cable</h3><p><b>Como el cable de un timbre.</b> Lleva el sí o el no de una pieza a otra.</p></div>
 <p>«Puerta» no es una puerta para pasar. Es el nombre de las piezas que deciden. En inglés, <i>gate</i>.</p>
 
@@ -270,10 +273,37 @@ svg text{fill:var(--fg);font-family:system-ui,sans-serif;font-size:13px}svg .t{f
 <li>Coloca una Palanca.</li><li>Palanca → Control.</li></ol>
 <p>Palanca en OFF: puerta bloqueada. Palanca en ON: se puede pasar.</p>
 
+<h2 id="nuevo">Lo nuevo de la 1.2</h2>
+<h3>Ponle nombre a las cosas</h3>
+<ol>
+<li>Abre la ventana de una pieza.</li>
+<li>En <span class="ui">Nombre de esta pieza</span>, escribe, por ejemplo, <b>Aviso carbón</b>.</li>
+<li>Pulsa <span class="ui">Guardar</span>.</li></ol>
+<p>El nombre sale encima de la pieza y en todas las listas. Debajo de la máquina hay otra casilla, <span class="ui">Nombre de la máquina</span>. Si miras una máquina que usa la lógica, sale su nombre y qué piezas la usan. Para quitar un nombre, deja la casilla vacía y guarda.</p>
+<h3>Que el sensor no parpadee: dos números</h3>
+<p>Un contenedor que sube y baja cerca de 80 haría parpadear el sensor. Pon dos números: se enciende con <b>80</b> y no se apaga hasta bajar de <b>60</b>.</p>
+<ol>
+<li>En <span class="ui">Cuándo está en ON</span>, pulsa <span class="ui">este número o más</span> y escribe 80.</li>
+<li>Debajo, en <span class="ui">Se apaga por debajo de (opcional)</span>, escribe 60.</li>
+<li>Pulsa <span class="ui">Aplicar</span>.</li></ol>
+<h3>Un sensor para varias máquinas</h3>
+<ol>
+<li>Configura el Sensor con la primera máquina y pulsa <span class="ui">Aplicar</span>.</li>
+<li>Pulsa <span class="ui">Añadir otra máquina...</span> y elige otra. Hasta 16.</li>
+<li>Elige <span class="ui">Qué número cuenta</span>: el más bajo, el más alto o la suma. Pulsa <span class="ui">Aplicar</span>.</li></ol>
+<p>Para «todos los generadores tienen 80 o más», elige <span class="ui">el más bajo de todas</span>. Te ahorras varios sensores y una AND.</p>
+<h3>Probar sin esperar</h3>
+<p>En la ventana de un Control, <span class="ui">Probar ON</span> y <span class="ui">Probar OFF</span> lo dejan así 5 segundos. Luego vuelve a mandar el circuito.</p>
+<h3>Localizar</h3>
+<p><span class="ui">Localizar</span> cierra la ventana y pone una marca en el mundo, con los metros que faltan. Está en la ventana de cada pieza y en el Terminal.</p>
+<h3>Carteles y mensajes</h3>
+<ul><li>Un Control sobre un cartel puede mostrar <span class="ui">el número del sensor conectado</span>. Conecta el Sensor directamente a ese Control.</li><li>Un Control con <span class="ui">El chat</span> escribe tu mensaje cuando pasa a ON. Como mucho, uno cada 10 segundos.</li></ul>
+
 <h2>El Terminal: todas tus piezas en una lista</h2>
 <p>En el menú se llama <b>Terminal lógico / Logic Terminal</b>. Colócalo y ábrelo con la tecla de usar. La pestaña <span class="ui">Piezas</span> enseña cada pieza y si está en ON o en OFF.</p>
 <p>Pulsa <span class="ui">Abrir</span> para ver la ventana de una pieza. La otra pestaña, <span class="ui">Avanzado</span>, no la necesitas.</p>
 <p>También dice qué cables faltan. Por ejemplo, <span class="ui">Falta un cable en Entrada 2.</span> Es un buen sitio para repasar un circuito entero.</p>
+<p>Arriba tienes una casilla para <span class="ui">buscar</span> por nombre y <span class="ui">Solo con problemas</span>, que esconde las piezas que van bien.</p>
 
 <h2 id="ventana">Si la herramienta de cables no va</h2>
 <p>Puedes unir las piezas desde su ventana. El resultado es el mismo cable. También cuesta 1 de Iron Ore.</p>
@@ -298,6 +328,8 @@ svg text{fill:var(--fg);font-family:system-ui,sans-serif;font-size:13px}svg .t{f
 <dt><span class="ui">Ahora no se puede leer. Se mantiene el último valor.</span></dt><dd>La máquina está, pero no da el dato. Por ejemplo, no está unida a la red eléctrica. Dale energía o espera.</dd>
 <dt><span class="ui">Falta un cable en Entrada 1.</span></dt><dd>Esa entrada está vacía. Ponle un cable. En vez de «Entrada 1» puede salir otra, o varias.</dd>
 <dt><span class="ui">El divisor necesita primero su regla normal.</span></dt><dd>Abre el Smart Splitter. Elige <b>Any</b> en el lado que usa normalmente. Es la parte A de la lección 6.</dd>
+<dt><span class="ui">Al divisor le falta una cinta en la entrada o en las salidas.</span></dt><dd>El Smart Splitter está suelto. Conéctale las cintas.</dd>
+<dt><span class="ui">Una de sus máquinas ya no existe. Lee las demás.</span></dt><dd>Desmontaron una de las máquinas del Sensor. Abre el Sensor y pulsa <span class="ui">Quitar</span> en la que falta.</dd>
 <dt><span class="ui">No se pudo crear la pieza lógica.</span></dt><dd>El servidor no la ha aceptado. Lo vuelve a intentar solo. Si no cambia, desmóntala y ponla otra vez. Puede que solo dejen construir lógica a administradores: pregunta a quien lleva el servidor.</dd>
 <dt><span class="ui">La lógica está congelada: no se pudo leer el circuito guardado. No se ejecuta nada y no se pierde nada.</span></dt><dd>No borres nada. Puede pasar si la partida se guardó con un mod más nuevo. Si es por eso, hay que poner esa versión nueva en el servidor. Si no, pide ayuda.</dd>
 </dl>
@@ -333,6 +365,10 @@ svg text{fill:var(--fg);font-family:system-ui,sans-serif;font-size:13px}svg .t{f
 <dt><span class="ui">Revisa el número o el lado.</span></dt><dd>El número es demasiado grande, o falta el lado.</dd>
 <dt><span class="ui">Este divisor ya lo controla la pieza #9.</span></dt><dd><span class="ui">Cancelar</span> lo deja como está. <span class="ui">Usarlo aquí</span> se lo quita a la otra pieza.</dd>
 <dt><span class="ui">Dale primero al divisor su regla normal (por ejemplo, Any / Cualquiera en la salida que usa ahora).</span></dt><dd>Elige <b>Any</b> en el lado que usa normalmente. Es la parte A de la lección 6.</dd>
+<dt><span class="ui">Ese nombre ya está usado.</span></dt><dd>Dos piezas no pueden llamarse igual. Dos máquinas, tampoco. Elige otro.</dd>
+<dt><span class="ui">Usa letras, números, espacios, - y _ (32 como mucho, al menos una letra).</span></dt><dd>El nombre tiene algo que no vale. Cámbialo.</dd>
+<dt><span class="ui">No puede leer más máquinas.</span></dt><dd>Un Sensor lee 16 como mucho. Pon otro Sensor.</dd>
+<dt><span class="ui">Conéctale primero un cable.</span></dt><dd>Para probar un Control, tiene que llegarle un cable. Si no, nadie sabría cómo dejarlo después.</dd>
 <dt><span class="ui">Demasiado rápido. Espera un segundo.</span></dt><dd>Has pulsado muchas veces seguidas. Espera y repite.</dd>
 <dt><span class="ui">El servidor lo ha rechazado (código 20).</span></dt><dd>No es lo normal. Prueba otra vez. Si sigue, apunta el número y pide ayuda.</dd>
 </dl>

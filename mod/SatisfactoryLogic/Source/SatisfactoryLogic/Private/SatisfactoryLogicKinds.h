@@ -41,6 +41,18 @@ namespace SlgKinds
 
 	int32 MaxNumber(ESlgUnit Unit);
 
+	/** 1.2: what the number of a source counts. */
+	ESlgUnit UnitOf(ESlgSensorSource Source);
+
+	/** 1.2: true for the outputs that need no machine. */
+	bool IsWorldOutput(ESlgActuatorKind Output);
+
+	/** 1.2: a sensor of this source can read several machines at once. */
+	bool CanCombine(ESlgSensorSource Source);
+
+	/** 1.2: a splitter with no belt on its input, or on none of its outputs. Server only: a client does not know. */
+	bool LacksBelts(const AFGBuildable* Building);
+
 	/** A lift splitter's outputs are stacked, so left and right mean nothing on it. */
 	bool IsLiftSplitter(const AFGBuildable* Building);
 

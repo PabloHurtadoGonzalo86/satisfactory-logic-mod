@@ -3,6 +3,7 @@
 
 #include "SatisfactoryLogicBuildables.h"
 #include "SatisfactoryLogicCable.h"
+#include "SatisfactoryLogicInternal.h"
 #include "SatisfactoryLogicKinds.h"
 #include "SatisfactoryLogicNet.h"
 #include "SatisfactoryLogicPieceParts.h"
@@ -30,8 +31,11 @@ namespace SlgPiecePageLocal
 	constexpr double PickRadius = 6000.0;
 	constexpr int32 MaxPicks = 40;
 
-	enum class ECompare : uint8 { Any, AtLeast, Below };
-	enum class EPicking : uint8 { Nothing, Machine, FromPiece, ToPiece };
+	enum class ECompare : uint8 { Any, AtLeast, Below, Exactly };
+	enum class EPicking : uint8 { Nothing, Machine, MoreMachines, FromPiece, ToPiece };
+	/** The boxes one can type in. What is typed lives in the page, because the widgets are made again on every change. */
+	enum class EBox : uint8 { PartName, MachineName, Number, OffNumber, TimeA, TimeB, Message, Filter, Count };
+	constexpr int32 BoxCount = static_cast<int32>(EBox::Count);
 
 	class SSlgPiecePage : public SSlgPage
 	{
@@ -77,11 +81,22 @@ namespace SlgPiecePageLocal
 			{
 				return;
 			}
+			if (IsTyping())
+			{
+				return; // drawing again would take the box away from under the player's fingers; it is done afterwards
+			}
 			LastSignature = Signature;
 			if (!bDirty)
 			{
 				LoadDraft();
 			}
+			else if (const FSlgPartInfo* Info = Part(); Info != nullptr && Info->bHasLink && !Draft.bChangeTarget && !bWorld)
+			{
+				// The choices wait for Apply, but the machine they are for may have changed meanwhile.
+				LoadMachine(*Info);
+				DraftTarget = Info->Link.Target.Get();
+			}
+			LoadNamesAndTimes();
 			Rebuild();
 		}
 
@@ -97,7 +112,186 @@ namespace SlgPiecePageLocal
 			FString Name;
 			int32 Metres = 0;
 			int64 ControlledBy = 0;
+			int32 Raw = -1;
+			ESlgSensorSource RawSource = ESlgSensorSource::Lever;
 		};
+
+		// -- Typing ----------------------------------------------------------------------------------------------------
+
+		FString& Typed(EBox Box) { return TypedText[static_cast<int32>(Box)]; }
+		const FString& Typed(EBox Box) const { return TypedText[static_cast<int32>(Box)]; }
+		bool& IsChanged(EBox Box) { return bTypedChanged[static_cast<int32>(Box)]; }
+
+		/** The choices differ from what the server has until they are applied. */
+		void MarkEdited(bool bEditsDraft)
+		{
+			bDirty |= bEditsDraft;
+			DraftEdits += bEditsDraft ? 1 : 0;
+		}
+
+		/** A new request that saves a box; the text is kept to know if the player writes on before the answer. */
+		int32 RequestFor(EBox Box, USatisfactoryLogicNet& Link)
+		{
+			const int32 Index = static_cast<int32>(Box);
+			SentText[Index] = TypedText[Index];
+			BoxRequests[Index] = Link.NextRequestId();
+			return BoxRequests[Index];
+		}
+
+		bool IsTyping() const
+		{
+			for (const TSharedPtr<SEditableTextBox>& Box : Boxes)
+			{
+				if (Box.IsValid() && Box->HasAnyUserFocusOrFocusedDescendants())
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/** A box whose text stays in the page. OnEnter runs with the Enter key. */
+		TSharedRef<SWidget> TextBox(EBox Box, float Width, const FString& Hint, bool bEnabled, bool bEditsDraft,
+			TFunction<void()> OnEnter = TFunction<void()>())
+		{
+			return SNew(SBox).WidthOverride(Width)
+			[
+				SAssignNew(Boxes[static_cast<int32>(Box)], SEditableTextBox)
+				.Text(FText::FromString(Typed(Box)))
+				.HintText(FText::FromString(Hint))
+				.IsEnabled(bEnabled)
+				.ClearKeyboardFocusOnCommit(true) // or the page would wait for the end of the typing
+				.OnTextChanged_Lambda([this, Box, bEditsDraft](const FText& NewText)
+				{
+					Typed(Box) = NewText.ToString();
+					IsChanged(Box) = true;
+					MarkEdited(bEditsDraft);
+				})
+				.OnTextCommitted_Lambda([OnEnter](const FText&, ETextCommit::Type How)
+				{
+					if (How == ETextCommit::OnEnter && OnEnter)
+					{
+						OnEnter();
+					}
+				})
+			];
+		}
+
+		/** "Label: [box] [Save]" */
+		void AddTextRow(const FString& Label, TSharedRef<SWidget> Box, TFunction<void()> OnSave, bool bEnabled, float Above = 4.0f)
+		{
+			Add(SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SBox).WidthOverride(210.0f) [ Text(Label + TEXT(":")) ]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center) [ Box ]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(6.0f, 0.0f, 0.0f, 0.0f)
+				[
+					Button(SlgText::Str(ESlgText::Save), OnSave, false, bEnabled)
+				], Above);
+		}
+
+		/** What the server has, in every box the player has not touched. */
+		void LoadNamesAndTimes()
+		{
+			const FSlgPartInfo* Info = Part();
+			if (Info == nullptr)
+			{
+				return;
+			}
+			if (!IsChanged(EBox::PartName))
+			{
+				Typed(EBox::PartName) = Info->Name;
+			}
+			if (Info->TargetKey != MachineNameKey)
+			{
+				// Another machine now: what was typed was for the one before.
+				MachineNameKey = Info->TargetKey;
+				IsChanged(EBox::MachineName) = false;
+			}
+			if (!IsChanged(EBox::MachineName))
+			{
+				Typed(EBox::MachineName) = Info->TargetName;
+			}
+			if (!IsChanged(EBox::TimeA) && !IsChanged(EBox::TimeB))
+			{
+				const bool bClock = Kind() == ESlgPieceKind::Clock;
+				Typed(EBox::TimeA) = SlgText::Seconds(bClock ? Info->P1 : Info->P0);
+				Typed(EBox::TimeB) = SlgText::Seconds(bClock ? Info->P0 - Info->P1 : 0);
+			}
+		}
+
+		void SavePartName()
+		{
+			if (USatisfactoryLogicNet* Link = Net.Get())
+			{
+				const int32 Request = RequestFor(EBox::PartName, *Link);
+				Link->Server_RenamePart(Piece.Get(), PartId(), Typed(EBox::PartName), Request);
+			}
+		}
+
+		void SaveMachineName()
+		{
+			if (USatisfactoryLogicNet* Link = Net.Get())
+			{
+				const int32 Request = RequestFor(EBox::MachineName, *Link);
+				Link->Server_RenameMachine(Piece.Get(), PartId(), MachineNameKey, Typed(EBox::MachineName), Request);
+			}
+		}
+
+		/** "2", "2.5" or "2,5" seconds as tenths; false when it is anything else. */
+		static bool ParseSeconds(const FString& Words, int32& OutTenths)
+		{
+			const FString Clean = Words.TrimStartAndEnd().Replace(TEXT(","), TEXT("."));
+			FString Whole = Clean;
+			FString Tenth = TEXT("0");
+			Clean.Split(TEXT("."), &Whole, &Tenth);
+			if (Whole.IsEmpty() || Whole.Len() > 4 || Tenth.Len() != 1)
+			{
+				return false;
+			}
+			for (const TCHAR Digit : Whole + Tenth)
+			{
+				if (Digit < TEXT('0') || Digit > TEXT('9'))
+				{
+					return false;
+				}
+			}
+			OutTenths = FCString::Atoi(*Whole) * 10 + FCString::Atoi(*Tenth);
+			return OutTenths >= 1;
+		}
+
+		/** Longest delay, pulse and clock of the core (slg::Limits), in tenths of a second. */
+		int32 MaxTenths() const
+		{
+			return Kind() == ESlgPieceKind::Delay ? 255 : 4096;
+		}
+
+		/** Empty when the times can be saved. */
+		FString WhatTimesMiss(int32& OutA, int32& OutB) const
+		{
+			OutA = 0;
+			OutB = 0;
+			const bool bClock = Kind() == ESlgPieceKind::Clock;
+			const bool bGood = ParseSeconds(Typed(EBox::TimeA), OutA) && (!bClock || ParseSeconds(Typed(EBox::TimeB), OutB))
+				&& OutA + OutB <= MaxTenths();
+			return bGood ? FString()
+				: SlgText::Fill(bClock ? ESlgText::TimeRangeClock : ESlgText::TimeRange, SlgText::Seconds(MaxTenths()));
+		}
+
+		void SaveTimes()
+		{
+			int32 TimeA = 0;
+			int32 TimeB = 0;
+			USatisfactoryLogicNet* Link = Net.Get();
+			if (Link != nullptr && WhatTimesMiss(TimeA, TimeB).IsEmpty())
+			{
+				const int32 Request = RequestFor(EBox::TimeA, *Link);
+				SentText[static_cast<int32>(EBox::TimeB)] = Typed(EBox::TimeB); // both boxes go in one request
+				Link->Server_SetTimes(Piece.Get(), PartId(), TimeA, TimeB, Request);
+			}
+		}
 
 		// -- What the page is about ------------------------------------------------------------------------------------
 
@@ -142,6 +336,10 @@ namespace SlgPiecePageLocal
 				Line += FString::Printf(TEXT("  (%d %s"), Placed->GetView().Raw, *SlgText::UnitName(Placed->GetView().Source)).TrimEnd()
 					+ TEXT(")");
 			}
+			if (Placed != nullptr && Placed->GetView().bTesting)
+			{
+				Line += TEXT("  -  ") + SlgText::Str(ESlgText::Trying);
+			}
 			return Line;
 		}
 
@@ -185,7 +383,7 @@ namespace SlgPiecePageLocal
 		{
 			const USatisfactoryLogicNet* Link = Net.Get();
 			const FSlgPartInfo* Info = Link != nullptr ? Link->GetCircuit().FindPart(Id) : nullptr;
-			return FString::Printf(TEXT("%s #%lld"), Info != nullptr ? *SlgText::PartName(*Info) : TEXT("?"), Id);
+			return Info != nullptr ? SlgText::PartTitle(*Info) : FString::Printf(TEXT("? #%lld"), Id);
 		}
 
 		// -- The choices not applied yet -------------------------------------------------------------------------------
@@ -204,7 +402,9 @@ namespace SlgPiecePageLocal
 			TargetLabel.Reset();
 			bWorld = false;
 			Compare = ECompare::Any;
-			NumberText.Reset();
+			Typed(EBox::Number).Reset();
+			Typed(EBox::OffNumber).Reset();
+			Typed(EBox::Message).Reset();
 			const FSlgPartInfo* Info = Part();
 			if (Info != nullptr && Info->bHasLink)
 			{
@@ -212,13 +412,18 @@ namespace SlgPiecePageLocal
 				DraftTarget = Info->Link.Target.Get();
 				Draft.Target = nullptr;
 				Draft.bChangeTarget = false;
-				TargetClass = Info->TargetClass;
-				TargetLabel = Info->TargetName.IsEmpty() ? SlgText::BuildingName(TargetClass.Get()) : Info->TargetName;
-				bWorld = Draft.Role == ESlgBindingRole::Sensor && SlgKinds::IsWorldSource(Draft.Source);
+				LoadMachine(*Info);
+				bWorld = Draft.Role == ESlgBindingRole::Sensor ? SlgKinds::IsWorldSource(Draft.Source)
+					: SlgKinds::IsWorldOutput(Draft.Output);
+				Typed(EBox::Message) = Draft.MessageText;
 				if (Draft.Threshold >= 0)
 				{
-					Compare = Draft.bBelow ? ECompare::Below : ECompare::AtLeast;
-					NumberText = FString::FromInt(Draft.Threshold);
+					Compare = Draft.bExact ? ECompare::Exactly : (Draft.bBelow ? ECompare::Below : ECompare::AtLeast);
+					Typed(EBox::Number) = FString::FromInt(Draft.Threshold);
+					if (Draft.OffThreshold >= 0)
+					{
+						Typed(EBox::OffNumber) = FString::FromInt(Draft.OffThreshold);
+					}
 				}
 				return;
 			}
@@ -229,6 +434,22 @@ namespace SlgPiecePageLocal
 			}
 		}
 
+		/** The machine of the server; when the first of several is gone, the next one, which is also what the server takes. */
+		void LoadMachine(const FSlgPartInfo& Info)
+		{
+			TargetClass = Info.TargetClass;
+			FString Name = Info.TargetName;
+			for (const FSlgMachineInfo& Machine : Info.MoreMachines)
+			{
+				if (TargetClass == nullptr && Machine.Class != nullptr)
+				{
+					TargetClass = Machine.Class;
+					Name = Machine.Name;
+				}
+			}
+			TargetLabel = Name.IsEmpty() ? SlgText::BuildingName(TargetClass.Get()) : Name;
+		}
+
 		void ChooseTarget(AFGBuildable* Building, const FString& Name, int64 ControlledBy)
 		{
 			DraftTarget = Building;
@@ -236,7 +457,12 @@ namespace SlgPiecePageLocal
 			TargetClass = Building->GetClass();
 			TargetLabel = Name.IsEmpty() ? SlgText::BuildingName(TargetClass.Get()) : Name;
 			bWorld = false;
+			const ESlgCombine Combine = Draft.Combine;
 			ChooseFirstKind();
+			if (Combine != ESlgCombine::Total || ChosenUnit() == ESlgUnit::Items)
+			{
+				Draft.Combine = Combine; // the other machines of the sensor stay, and so does how they are joined
+			}
 			if (Draft.Output != ESlgActuatorKind::Splitter)
 			{
 				return;
@@ -308,9 +534,12 @@ namespace SlgPiecePageLocal
 			Draft.SplitterOutput = -1;
 			Draft.SignField.Reset();
 			Draft.bDoorStaysOpen = false;
+			Draft.SignMode = ESlgSignMode::Signal;
+			Draft.Combine = ESlgCombine::Lowest;
 			// An hour without a number would mean nothing to the player: that kind always asks for one.
 			Compare = Row.Unit == ESlgUnit::Hour ? ECompare::AtLeast : ECompare::Any;
-			NumberText.Reset();
+			Typed(EBox::Number).Reset();
+			Typed(EBox::OffNumber).Reset();
 			if (Draft.Role == ESlgBindingRole::Actuator && Row.Output == ESlgActuatorKind::Sign)
 			{
 				const TArray<FString> Fields = SlgKinds::SignFields(TargetForKinds());
@@ -333,9 +562,9 @@ namespace SlgPiecePageLocal
 			return ESlgUnit::None;
 		}
 
-		bool ParseNumber(int32& OutNumber) const
+		bool ParseNumber(EBox Box, int32& OutNumber) const
 		{
-			const FString Digits = NumberText.TrimStartAndEnd();
+			const FString Digits = Typed(Box).TrimStartAndEnd();
 			if (Digits.IsEmpty() || Digits.Len() > 9)
 			{
 				return false;
@@ -351,6 +580,17 @@ namespace SlgPiecePageLocal
 			return OutNumber <= SlgKinds::MaxNumber(ChosenUnit());
 		}
 
+		/** -1 without a second number; false when what is written cannot be used with the first one. */
+		bool ParseMargin(int32 Number, int32& OutOff) const
+		{
+			OutOff = -1;
+			if (Compare == ECompare::Exactly || Typed(EBox::OffNumber).TrimStartAndEnd().IsEmpty())
+			{
+				return true;
+			}
+			return ParseNumber(EBox::OffNumber, OutOff) && (Compare == ECompare::Below ? OutOff >= Number : OutOff <= Number);
+		}
+
 		/** Empty when it can be applied; otherwise what is missing. */
 		FString WhatIsMissing() const
 		{
@@ -363,9 +603,16 @@ namespace SlgPiecePageLocal
 			{
 				const ESlgUnit Unit = ChosenUnit();
 				int32 Number = 0;
-				if (Unit != ESlgUnit::None && Compare != ECompare::Any && !ParseNumber(Number))
+				if (Unit != ESlgUnit::None && Compare != ECompare::Any && !ParseNumber(EBox::Number, Number))
 				{
 					return SlgText::Fill(ESlgText::NumberRange, FString::FromInt(SlgKinds::MaxNumber(Unit)));
+				}
+				int32 Off = -1;
+				if (Unit != ESlgUnit::None && Compare != ECompare::Any && !ParseMargin(Number, Off))
+				{
+					return Compare == ECompare::Below
+						? SlgText::Fill(ESlgText::MarginRangeHigh, FString::FromInt(Number), FString::FromInt(SlgKinds::MaxNumber(Unit)))
+						: SlgText::Fill(ESlgText::MarginRangeLow, FString::FromInt(Number));
 				}
 				return FString();
 			}
@@ -376,6 +623,18 @@ namespace SlgPiecePageLocal
 			if (Draft.Output == ESlgActuatorKind::Sign && Draft.SignField.IsEmpty())
 			{
 				return SlgText::Str(ESlgText::SignNoFields);
+			}
+			if (Draft.Output == ESlgActuatorKind::Message)
+			{
+				const FString Words = Typed(EBox::Message).Replace(TEXT("<"), TEXT("")).Replace(TEXT(">"), TEXT("")).TrimStartAndEnd();
+				if (Words.IsEmpty())
+				{
+					return SlgText::Str(ESlgText::MessageMissing);
+				}
+				if (Words.Len() > SlgInternal::MaxMessageLength)
+				{
+					return SlgText::Fill(ESlgText::MessageTooLong, FString::FromInt(SlgInternal::MaxMessageLength));
+				}
 			}
 			return FString();
 		}
@@ -391,13 +650,22 @@ namespace SlgPiecePageLocal
 			Settings.Target = DraftTarget.Get();
 			int32 Number = -1;
 			if (Draft.Role != ESlgBindingRole::Sensor || ChosenUnit() == ESlgUnit::None || Compare == ECompare::Any
-				|| !ParseNumber(Number))
+				|| !ParseNumber(EBox::Number, Number))
 			{
 				Number = -1;
 			}
+			int32 Off = -1;
+			if (Number < 0 || !ParseMargin(Number, Off))
+			{
+				Off = -1;
+			}
 			Settings.Threshold = Number;
+			Settings.OffThreshold = Off;
 			Settings.bBelow = Number >= 0 && Compare == ECompare::Below;
+			Settings.bExact = Number >= 0 && Compare == ECompare::Exactly;
+			Settings.MessageText = Draft.Output == ESlgActuatorKind::Message ? Typed(EBox::Message) : FString();
 			ConfigureRequest = Link->NextRequestId();
+			SentEdits = DraftEdits;
 			Link->Server_Configure(Piece.Get(), PartId(), Settings, bTakeOver, ConfigureRequest);
 		}
 
@@ -413,11 +681,24 @@ namespace SlgPiecePageLocal
 			{
 				if (Result == ESlgResult::Ok)
 				{
-					bDirty = false; // the next snapshot is the truth again
+					// The next snapshot is the truth again, unless the player went on choosing before this answer came.
+					bDirty = DraftEdits != SentEdits;
 				}
 				else if (Result == ESlgResult::TargetBusy)
 				{
 					BusyWith = Detail;
+				}
+			}
+			for (int32 Box = 0; Box < BoxCount; ++Box)
+			{
+				if (RequestId == BoxRequests[Box] && Result == ESlgResult::Ok)
+				{
+					// Saved: the next snapshot fills the box again, unless the player wrote on before this answer came.
+					bTypedChanged[Box] = !TypedText[Box].Equals(SentText[Box]); // Equals, as != takes a and A for the same
+					if (static_cast<EBox>(Box) == EBox::TimeA)
+					{
+						IsChanged(EBox::TimeB) = !Typed(EBox::TimeB).Equals(SentText[static_cast<int32>(EBox::TimeB)]);
+					}
 				}
 			}
 			if (RequestId == TargetsRequest)
@@ -437,7 +718,8 @@ namespace SlgPiecePageLocal
 				Targets.Reset();
 				for (const FSlgTargetInfo& Target : InTargets)
 				{
-					Targets.Add(FTarget{ Target.Building.Get(), Target.Name, Target.Metres, Target.ControlledBy });
+					Targets.Add(FTarget{ Target.Building.Get(), Target.Name, Target.Metres, Target.ControlledBy, Target.Raw,
+						Target.RawSource });
 				}
 				Rebuild();
 			}
@@ -450,7 +732,7 @@ namespace SlgPiecePageLocal
 		{
 			Message.Reset();
 			BusyWith = 0;
-			bDirty |= bEditsDraft;
+			MarkEdited(bEditsDraft);
 			Action();
 			Rebuild();
 		}
@@ -504,8 +786,15 @@ namespace SlgPiecePageLocal
 		void Rebuild()
 		{
 			Outline(nullptr);
-			const bool bHadNumberFocus = NumberBox.IsValid() && NumberBox->HasAnyUserFocusOrFocusedDescendants();
-			NumberBox.Reset();
+			int32 Focused = INDEX_NONE;
+			for (int32 Box = 0; Box < BoxCount; ++Box)
+			{
+				if (Boxes[Box].IsValid() && Boxes[Box]->HasAnyUserFocusOrFocusedDescendants())
+				{
+					Focused = Box;
+				}
+				Boxes[Box].Reset();
+			}
 			Lines = SNew(SVerticalBox);
 
 			const ESlgPieceKind PieceKind = Kind();
@@ -514,6 +803,10 @@ namespace SlgPiecePageLocal
 			if (PartId() > 0)
 			{
 				Title += FString::Printf(TEXT(" #%lld"), PartId());
+			}
+			if (Info != nullptr && !Info->Name.IsEmpty())
+			{
+				Title = Info->Name + TEXT("  -  ") + Title;
 			}
 			Add(Text(Title, TextColor, 16, "Bold"), 0.0f);
 			const FString Help = SlgText::KindHelp(PieceKind).ToString();
@@ -547,9 +840,15 @@ namespace SlgPiecePageLocal
 					Add(Text(SlgText::Str(ESlgText::ReadOnly), WarningColor), 8.0f);
 				}
 				AddMessage();
+				AddTextRow(SlgText::Str(ESlgText::NamePart), TextBox(EBox::PartName, 260.0f, SlgText::Str(ESlgText::NameHint),
+					Info->bMayEdit, false, [this]() { SavePartName(); }), [this]() { SavePartName(); }, Info->bMayEdit, 8.0f);
 				if (PieceKind == ESlgPieceKind::Lever)
 				{
 					AddLever(Info->bMayEdit);
+				}
+				else if (PieceKind == ESlgPieceKind::Delay || PieceKind == ESlgPieceKind::Pulse || PieceKind == ESlgPieceKind::Clock)
+				{
+					AddTimes(PieceKind, Info->bMayEdit);
 				}
 				else if (PieceKind == ESlgPieceKind::Sensor || PieceKind == ESlgPieceKind::Output)
 				{
@@ -568,9 +867,9 @@ namespace SlgPiecePageLocal
 
 			Scroll->ClearChildren();
 			Scroll->AddSlot() [ Lines.ToSharedRef() ];
-			if (bHadNumberFocus && NumberBox.IsValid())
+			if (Focused != INDEX_NONE && Boxes[Focused].IsValid())
 			{
-				FSlateApplication::Get().SetKeyboardFocus(NumberBox, EFocusCause::SetDirectly);
+				FSlateApplication::Get().SetKeyboardFocus(Boxes[Focused], EFocusCause::SetDirectly);
 			}
 		}
 
@@ -609,14 +908,46 @@ namespace SlgPiecePageLocal
 			Add(Wrap, 10.0f);
 		}
 
-		void AskTargets()
+		void AddTimes(ESlgPieceKind PieceKind, bool bMayEdit)
+		{
+			const bool bClock = PieceKind == ESlgPieceKind::Clock;
+			const ESlgText First = bClock ? ESlgText::TimeOn : (PieceKind == ESlgPieceKind::Delay ? ESlgText::TimeDelay : ESlgText::TimePulse);
+			const auto Save = [this]() { SaveTimes(); };
+			if (bClock)
+			{
+				Add(SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SBox).WidthOverride(210.0f) [ Text(SlgText::Str(First) + TEXT(":")) ]
+					]
+					+ SHorizontalBox::Slot().AutoWidth() [ TextBox(EBox::TimeA, 110.0f, TEXT("1"), bMayEdit, false, Save) ], 8.0f);
+				AddTextRow(SlgText::Str(ESlgText::TimeOff), TextBox(EBox::TimeB, 110.0f, TEXT("1"), bMayEdit, false, Save), Save, bMayEdit);
+			}
+			else
+			{
+				AddTextRow(SlgText::Str(First), TextBox(EBox::TimeA, 110.0f, TEXT("2"), bMayEdit, false, Save), Save, bMayEdit, 8.0f);
+			}
+			Add(SNew(STextBlock)
+				.Font(Font("Regular", 11))
+				.AutoWrapText(true)
+				.ColorAndOpacity(FSlateColor(WarningColor))
+				.Text_Lambda([this]()
+				{
+					int32 TimeA = 0;
+					int32 TimeB = 0;
+					return FText::FromString(WhatTimesMiss(TimeA, TimeB));
+				}));
+		}
+
+		void AskTargets(EPicking What)
 		{
 			USatisfactoryLogicNet* Link = Net.Get();
 			if (Link == nullptr)
 			{
 				return;
 			}
-			Picking = EPicking::Machine;
+			Picking = What;
+			Typed(EBox::Filter).Reset();
 			Targets.Reset();
 			bAskingTargets = true;
 			TargetsRequest = Link->NextRequestId();
@@ -628,30 +959,49 @@ namespace SlgPiecePageLocal
 			const bool bSensor = Draft.Role == ESlgBindingRole::Sensor;
 
 			// 1. The machine.
-			const FString Machine = bWorld ? SlgText::Str(ESlgText::TheWorld)
+			const FString Machine = bWorld ? SlgText::Str(bSensor ? ESlgText::TheWorld : ESlgText::TheChat)
 				: (TargetLabel.IsEmpty() ? SlgText::Str(ESlgText::NoMachine) : TargetLabel);
 			Add(Text(SlgText::Str(ESlgText::Machine) + TEXT(": ") + Machine, HeadingColor, 12, "Bold"), 12.0f);
 			TSharedRef<SWrapBox> Choice = MakeWrap();
 			Choice->AddSlot()
 			[
-				Button(SlgText::Str(ESlgText::ChooseMachine), [this]() { Change([this]() { AskTargets(); }, false); },
+				Button(SlgText::Str(ESlgText::ChooseMachine), [this]() { Change([this]() { AskTargets(EPicking::Machine); }, false); },
 					Picking == EPicking::Machine, bMayEdit)
 			];
-			if (bSensor)
+			Choice->AddSlot()
+			[
+				Button(SlgText::Str(bSensor ? ESlgText::TheWorld : ESlgText::TheChat), [this]()
+				{
+					Change([this]() { Picking = EPicking::Nothing; ChooseWorld(); }, true);
+				}, bWorld, bMayEdit)
+			];
+			const FSlgPartInfo* Info = Part();
+			// The buttons about the machine itself speak of the one the server has, not of one that is only chosen here.
+			const bool bSame = Info != nullptr && Info->bHasLink && !Draft.bChangeTarget && !bWorld;
+			const bool bSaved = bSame && !Info->TargetKey.IsEmpty();
+			if (bSaved)
 			{
-				Choice->AddSlot()
-				[
-					Button(SlgText::Str(ESlgText::TheWorld), [this]()
-					{
-						Change([this]() { Picking = EPicking::Nothing; ChooseWorld(); }, true);
-					}, bWorld, bMayEdit)
-				];
+				Choice->AddSlot() [ LocateButton(FString(), TargetLabel) ];
 			}
 			Add(Choice);
 			if (Picking == EPicking::Machine)
 			{
 				AddTargets();
 				return; // one question at a time
+			}
+			if (bSaved)
+			{
+				AddTextRow(SlgText::Str(ESlgText::NameMachine), TextBox(EBox::MachineName, 260.0f, SlgText::Str(ESlgText::NameHint),
+					bMayEdit, false, [this]() { SaveMachineName(); }), [this]() { SaveMachineName(); }, bMayEdit);
+			}
+			if (bSensor && bSame && (bSaved || Info->MoreMachines.Num() > 0) && SlgKinds::CanCombine(Draft.Source))
+			{
+				AddMachines(*Info, bMayEdit);
+				if (Picking == EPicking::MoreMachines)
+				{
+					AddTargets();
+					return;
+				}
 			}
 
 			// 2. What to read or do.
@@ -710,6 +1060,24 @@ namespace SlgPiecePageLocal
 					];
 				}
 				Add(Wrap);
+				Add(Heading(SlgText::Str(ESlgText::SignShows)), 10.0f);
+				TSharedRef<SWrapBox> Modes = MakeWrap();
+				for (const ESlgSignMode Mode : { ESlgSignMode::Signal, ESlgSignMode::OnOff, ESlgSignMode::Number })
+				{
+					const ESlgText Words = Mode == ESlgSignMode::Signal ? ESlgText::SignSignal
+						: (Mode == ESlgSignMode::OnOff ? ESlgText::SignOnOff : ESlgText::SignNumber);
+					Modes->AddSlot()
+					[
+						Button(SlgText::Str(Words), [this, Mode]() { Change([this, Mode]() { Draft.SignMode = Mode; }, true); },
+							Draft.SignMode == Mode, bMayEdit)
+					];
+				}
+				Add(Modes);
+			}
+			else if (Draft.Output == ESlgActuatorKind::Message)
+			{
+				Add(Heading(SlgText::Str(ESlgText::MessageText)), 10.0f);
+				Add(TextBox(EBox::Message, 620.0f, SlgText::Str(ESlgText::MessageText), bMayEdit, true));
 			}
 
 			// 4. Apply, or why not yet. Both follow the number while it is being typed.
@@ -727,6 +1095,115 @@ namespace SlgPiecePageLocal
 					.IsEnabled_Lambda([this, bMayEdit]() { return bMayEdit && WhatIsMissing().IsEmpty(); })
 					.OnClicked_Lambda([this]() { Send(false); return FReply::Handled(); })
 				]);
+			if (!bSensor && Info != nullptr && Info->bHasLink && !bDirty)
+			{
+				AddTry(bMayEdit);
+			}
+		}
+
+		TSharedRef<SWidget> LocateButton(const FString& Key, const FString& Words)
+		{
+			return Button(SlgText::Str(ESlgText::Locate), [this, Key, Words]()
+			{
+				if (USatisfactoryLogicNet* Link = Net.Get())
+				{
+					Link->Locate(PartId(), true, Key, Words);
+				}
+			});
+		}
+
+		void AddTry(bool bMayEdit)
+		{
+			Add(Heading(SlgText::Str(ESlgText::TryIt)), 10.0f);
+			TSharedRef<SWrapBox> Wrap = MakeWrap();
+			for (const bool bOn : { true, false })
+			{
+				Wrap->AddSlot()
+				[
+					// Not while something waits for Apply: the server tries what it has, not what is typed here.
+					SNew(SBox)
+					.IsEnabled_Lambda([this]() { return !bDirty; })
+					[
+						Button(SlgText::Str(bOn ? ESlgText::TryOn : ESlgText::TryOff), [this, bOn]()
+						{
+							if (USatisfactoryLogicNet* Link = Net.Get())
+							{
+								Link->Server_TestOutput(Piece.Get(), PartId(), bOn, Link->NextRequestId());
+							}
+						}, false, bMayEdit)
+					]
+				];
+			}
+			Add(Wrap);
+		}
+
+		/** The machines of a sensor that reads several, and how to have one more. */
+		void AddMachines(const FSlgPartInfo& Info, bool bMayEdit)
+		{
+			if (Info.MoreMachines.Num() > 0)
+			{
+				Add(Heading(SlgText::Str(ESlgText::MachinesRead)), 8.0f);
+				AddMachineRow(Info.TargetKey, Info.TargetKey.IsEmpty() ? SlgText::Str(ESlgText::MachineGone)
+					: SlgText::MachineTitle(Info.TargetName, Info.TargetClass.Get()), bMayEdit);
+				for (const FSlgMachineInfo& Machine : Info.MoreMachines)
+				{
+					AddMachineRow(Machine.Key, Machine.Key.IsEmpty() ? SlgText::Str(ESlgText::MachineGone)
+						: SlgText::MachineTitle(Machine.Name, Machine.Class.Get()), bMayEdit);
+				}
+				Add(Heading(SlgText::Str(ESlgText::HowToCombine)), 6.0f);
+				TSharedRef<SWrapBox> Ways = MakeWrap();
+				const bool bNumbers = ChosenUnit() != ESlgUnit::None;
+				for (const ESlgCombine Way : { ESlgCombine::Lowest, ESlgCombine::Highest, ESlgCombine::Total })
+				{
+					if (Way == ESlgCombine::Total && ChosenUnit() != ESlgUnit::Items)
+					{
+						continue; // 40 % and 60 % do not add up to anything
+					}
+					Ways->AddSlot()
+					[
+						Button(SlgText::CombineName(Way, bNumbers), [this, Way]() { Change([this, Way]() { Draft.Combine = Way; }, true); },
+							Draft.Combine == Way, bMayEdit)
+					];
+				}
+				Add(Ways);
+			}
+			Add(SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth()
+				[
+					// Not while something waits for Apply: the list would be for what is read now, not for what is chosen.
+					SNew(SButton)
+					.Text(SlgText::Get(ESlgText::AddMachine))
+					.IsEnabled_Lambda([this, bMayEdit]() { return bMayEdit && !bDirty; })
+					.OnClicked_Lambda([this]()
+					{
+						Change([this]() { AskTargets(EPicking::MoreMachines); }, false);
+						return FReply::Handled();
+					})
+				], 6.0f);
+		}
+
+		void AddMachineRow(const FString& Key, const FString& Words, bool bMayEdit)
+		{
+			TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SBox).WidthOverride(330.0f) [ Text(Words, Key.IsEmpty() ? WarningColor : TextColor) ]
+				];
+			if (!Key.IsEmpty())
+			{
+				Row->AddSlot().AutoWidth().Padding(0.0f, 0.0f, 6.0f, 0.0f) [ LocateButton(Key, Words) ];
+			}
+			Row->AddSlot().AutoWidth()
+			[
+				Button(SlgText::Str(ESlgText::RemoveMachine), [this, Key]()
+				{
+					if (USatisfactoryLogicNet* Link = Net.Get())
+					{
+						Link->Server_RemoveMachine(Piece.Get(), PartId(), Key, Link->NextRequestId());
+					}
+				}, false, bMayEdit)
+			];
+			Add(Row, 0.0f);
 		}
 
 		void AddTargets()
@@ -736,6 +1213,19 @@ namespace SlgPiecePageLocal
 			{
 				Add(Text(SlgText::Str(bAskingTargets ? ESlgText::Loading : ESlgText::NoMachinesNear), DimColor));
 			}
+			else
+			{
+				Add(TextBox(EBox::Filter, 260.0f, SlgText::Str(ESlgText::FilterHint), true, false));
+			}
+			const bool bMore = Picking == EPicking::MoreMachines;
+			// By the machine itself: a key is the name an actor has on the server, and here it may have another one.
+			const ASatisfactoryLogicGate* Reader = Piece.Get();
+			const auto IsRead = [Reader](const AFGBuildable* Candidate)
+			{
+				return Reader != nullptr && Reader->GetNames().Machines.ContainsByPredicate(
+					[Candidate](const TObjectPtr<AFGBuildable>& Machine) { return Machine.Get() == Candidate; });
+			};
+			int32 Rows = 0;
 			for (const FTarget& Target : Targets)
 			{
 				AFGBuildable* Building = Target.Building.Get();
@@ -743,16 +1233,43 @@ namespace SlgPiecePageLocal
 				{
 					continue; // not on this machine (yet): it could be named, but not sent back
 				}
+				if (bMore && !SlgListKinds(Building, ESlgBindingRole::Sensor).ContainsByPredicate(
+					[this](const FSlgKindRow& Row) { return Row.Source == Draft.Source; }))
+				{
+					continue; // it has nothing of what this sensor reads
+				}
+				if (bMore && IsRead(Building))
+				{
+					continue; // it is read already
+				}
+				++Rows;
 				const FString Type = SlgText::BuildingName(Building->GetClass());
 				FString Words = Target.Name.IsEmpty() ? Type : FString::Printf(TEXT("%s (%s)"), *Target.Name, *Type);
+				if (Target.Raw >= 0)
+				{
+					Words += TEXT("  -  ") + FString::Printf(TEXT("%d %s"), Target.Raw, *SlgText::UnitName(Target.RawSource)).TrimEnd();
+				}
 				Words += FString::Printf(TEXT("  -  %d m"), Target.Metres);
 				if (Target.ControlledBy > 0)
 				{
 					Words += TEXT("  -  ") + SlgText::Fill(ESlgText::ControlledBy, FString::Printf(TEXT("%lld"), Target.ControlledBy));
 				}
 				const TWeakObjectPtr<AFGBuildable> Weak = Building;
-				Add(WorldRow(Words, Building, [this, Weak, Name = Target.Name, ControlledBy = Target.ControlledBy]()
+				TSharedRef<SWidget> Row = WorldRow(Words, Building, [this, Weak, bMore, Name = Target.Name, ControlledBy = Target.ControlledBy]()
 				{
+					if (bMore)
+					{
+						Change([this, &Weak]()
+						{
+							Picking = EPicking::Nothing;
+							USatisfactoryLogicNet* Link = Net.Get();
+							if (AFGBuildable* Chosen = Weak.Get(); Link != nullptr && IsValid(Chosen))
+							{
+								Link->Server_AddMachine(Piece.Get(), PartId(), Chosen, Link->NextRequestId());
+							}
+						}, false);
+						return;
+					}
 					Change([this, &Weak, &Name, ControlledBy]()
 					{
 						Picking = EPicking::Nothing;
@@ -761,7 +1278,18 @@ namespace SlgPiecePageLocal
 							ChooseTarget(Chosen, Name, ControlledBy);
 						}
 					}, true);
-				}), 0.0f);
+				});
+				// Rows hide while the player types; drawing the page again would take the box away.
+				Row->SetVisibility(TAttribute<EVisibility>::CreateLambda([this, Words]()
+				{
+					const FString Wanted = Typed(EBox::Filter).TrimStartAndEnd();
+					return Wanted.IsEmpty() || Words.Contains(Wanted) ? EVisibility::Visible : EVisibility::Collapsed;
+				}));
+				Add(Row, 0.0f);
+			}
+			if (Rows == 0 && Targets.Num() > 0 && !bAskingTargets)
+			{
+				Add(Text(SlgText::Str(ESlgText::NoMachinesNear), DimColor));
 			}
 			Add(CancelButton());
 		}
@@ -784,14 +1312,15 @@ namespace SlgPiecePageLocal
 			Add(Heading(SlgText::Str(ESlgText::WhenOn)), 10.0f);
 			const FString Unit = SlgText::UnitName(Draft.Source);
 			TSharedRef<SWrapBox> Wrap = MakeWrap();
-			for (const ECompare Mode : { ECompare::Any, ECompare::AtLeast, ECompare::Below })
+			for (const ECompare Mode : { ECompare::Any, ECompare::AtLeast, ECompare::Below, ECompare::Exactly })
 			{
 				if (Mode == ECompare::Any && ChosenUnit() == ESlgUnit::Hour && Compare != ECompare::Any)
 				{
 					continue;
 				}
 				const FString Words = Mode == ECompare::Any ? SlgText::Str(ESlgText::ModeAny)
-					: SlgText::Str(Mode == ECompare::AtLeast ? ESlgText::ModeAtLeastThis : ESlgText::ModeBelowThis);
+					: SlgText::Str(Mode == ECompare::AtLeast ? ESlgText::ModeAtLeastThis
+						: (Mode == ECompare::Below ? ESlgText::ModeBelowThis : ESlgText::ModeExactlyThis));
 				Wrap->AddSlot()
 				[
 					Button(Words, [this, Mode]() { Change([this, Mode]() { Compare = Mode; }, true); }, Compare == Mode, bMayEdit)
@@ -808,19 +1337,7 @@ namespace SlgPiecePageLocal
 					]
 					+ SHorizontalBox::Slot().AutoWidth()
 					[
-						SNew(SBox).WidthOverride(110.0f)
-						[
-							SAssignNew(NumberBox, SEditableTextBox)
-							.Text(FText::FromString(NumberText))
-							.HintText(SlgText::Get(ESlgText::NumberHint))
-							.IsEnabled(bMayEdit)
-							.SelectAllTextWhenFocused(true)
-							.OnTextChanged_Lambda([this](const FText& NewText)
-							{
-								NumberText = NewText.ToString();
-								bDirty = true;
-							})
-						]
+						TextBox(EBox::Number, 110.0f, SlgText::Str(ESlgText::NumberHint), bMayEdit, true)
 					]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.0f, 0.0f, 0.0f, 0.0f)
 					[
@@ -829,6 +1346,20 @@ namespace SlgPiecePageLocal
 				];
 			}
 			Add(Wrap);
+			if (Compare == ECompare::AtLeast || Compare == ECompare::Below)
+			{
+				Add(SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SBox).WidthOverride(290.0f)
+						[
+							Text(SlgText::Str(Compare == ECompare::Below ? ESlgText::MarginFrom : ESlgText::MarginBelow) + TEXT(":"))
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth() [ TextBox(EBox::OffNumber, 110.0f, FString(), bMayEdit, true) ]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.0f, 0.0f, 0.0f, 0.0f) [ Text(Unit) ]);
+				Add(Text(SlgText::Str(ESlgText::MarginHelp), DimColor), 0.0f);
+			}
 		}
 
 		void AddSides(bool bMayEdit)
@@ -1045,7 +1576,7 @@ namespace SlgPiecePageLocal
 			{
 				const FPick& Pick = Picks[Index];
 				FString Words = FString::Printf(TEXT("#%d  %s"), Pick.Other->GetPartId(),
-					*SlgText::ShortLabel(Pick.Other->GetPieceKind(), Pick.Other->GetView()));
+					*SlgText::ShortLabel(Pick.Other->GetPieceKind(), Pick.Other->GetView(), Pick.Other->GetNames()));
 				if (!bWantOutput)
 				{
 					Words += TEXT("  -  ") + SlgText::InputName(Pick.Other->GetPieceKind(), Pick.Pin);
@@ -1086,8 +1617,20 @@ namespace SlgPiecePageLocal
 		FString TargetLabel;
 		bool bWorld = false;
 		ECompare Compare = ECompare::Any;
-		FString NumberText;
 		bool bDirty = false;
+		/** Counts the changes of the draft, and how many there were when it was last sent. */
+		int32 DraftEdits = 0;
+		int32 SentEdits = 0;
+
+		FString TypedText[BoxCount];
+		FString SentText[BoxCount];
+		/** The machine the name box is about. */
+		FString MachineNameKey;
+		/** Typed and not saved yet. */
+		bool bTypedChanged[BoxCount] = {};
+		/** The request that saves a box, 0 when there was none; a real number is never 0. */
+		int32 BoxRequests[BoxCount] = {};
+		TSharedPtr<SEditableTextBox> Boxes[BoxCount];
 
 		EPicking Picking = EPicking::Nothing;
 		uint8 PickingPin = 0;
@@ -1101,7 +1644,6 @@ namespace SlgPiecePageLocal
 
 		TSharedPtr<SScrollBox> Scroll;
 		TSharedPtr<SVerticalBox> Lines;
-		TSharedPtr<SEditableTextBox> NumberBox;
 	};
 }
 

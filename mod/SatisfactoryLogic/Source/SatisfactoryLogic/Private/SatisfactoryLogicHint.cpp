@@ -11,6 +11,9 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Buildables/FGBuildable.h"
+#include "Engine/HitResult.h"
+#include "FGOutlineComponent.h"
 #include "FGPlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "Rendering/DrawElements.h"
@@ -26,6 +29,11 @@ namespace SlgHintLocal
 	/** How far from the line of sight a port may be and still count as pointed at, cm. */
 	constexpr double PortAim = 14.0;
 	constexpr double ResultSeconds = 5.0;
+	/** 1.2: long enough to turn round and walk towards it. */
+	constexpr double MarkSeconds = 15.0;
+	/** 1.2: how far a machine can be to be named at the crosshair. */
+	constexpr double MachineReach = 2000.0;
+	constexpr int32 MaxUsers = 4;
 	/** Below the crosshair and the game's own look-at text. */
 	constexpr double CrosshairOffset = 60.0;
 
@@ -40,9 +48,51 @@ namespace SlgHintLocal
 	FString GPortName;
 	FString GResult;
 	double GResultEnds = -1.0;
+	FString GMark;
+	FVector GMarkPlace = FVector::ZeroVector;
+	double GMarkEnds = -1.0;
+	TWeakObjectPtr<AActor> GMarked;
 	TWeakPtr<SWidget> GLayer;
 	TWeakObjectPtr<APlayerController> GPlayer;
 	FTSTicker::FDelegateHandle GTicker;
+
+	void LightUp(AActor* Thing, bool bOn)
+	{
+		UFGOutlineComponent* Outliner = Thing != nullptr ? UFGOutlineComponent::Get(Thing->GetWorld()) : nullptr;
+		if (Outliner == nullptr)
+		{
+			return;
+		}
+		if (bOn)
+		{
+			Outliner->ShowOutline(Thing, EOutlineColor::OC_USABLE);
+		}
+		else
+		{
+			Outliner->HideOutline(Thing);
+		}
+	}
+
+	void EndMark()
+	{
+		LightUp(GMarked.Get(), false);
+		GMarked.Reset();
+		GMark.Reset();
+	}
+
+	/** Which way to turn to see a place that is not on the screen. */
+	FString WayTo(const APlayerController* Player, const FVector& Place)
+	{
+		FVector Eye;
+		FRotator Look;
+		Player->GetPlayerViewPoint(Eye, Look);
+		const FVector Local = FRotator(0.0, Look.Yaw, 0.0).UnrotateVector(Place - Eye);
+		if (FMath::Abs(Local.Y) > FMath::Abs(Local.X))
+		{
+			return SlgText::Str(Local.Y > 0.0 ? ESlgText::LocatedRight : ESlgText::LocatedLeft);
+		}
+		return SlgText::Str(Local.X < 0.0 ? ESlgText::LocatedBehind : ESlgText::LocatedAhead);
+	}
 
 	/** Draws text and nothing else; it never takes the mouse. */
 	class SSlgHintLayer : public SLeafWidget
@@ -97,6 +147,29 @@ namespace SlgHintLocal
 			if (!GResult.IsEmpty() && FPlatformTime::Seconds() < GResultEnds)
 			{
 				Draw(OutDrawElements, LayerId, AllottedGeometry, GResult, Centre + FVector2D(0.0, Line), 14, SlgWidgets::WarningColor);
+				Line += 28.0;
+			}
+			if (!GMark.IsEmpty() && FPlatformTime::Seconds() < GMarkEnds)
+			{
+				FVector Eye;
+				FRotator Look;
+				Player->GetPlayerViewPoint(Eye, Look);
+				const FString Marked = SlgText::Fill(ESlgText::LocatedAway, GMark,
+					FString::FromInt(FMath::RoundToInt32(FVector::Dist(Eye, GMarkPlace) / 100.0)));
+				const FVector2D Size = FVector2D(AllottedGeometry.GetLocalSize());
+				FVector2D Pixel;
+				const bool bProjected = Player->ProjectWorldLocationToScreen(GMarkPlace, Pixel, true);
+				const FVector2D At = Pixel / Scale;
+				if (bProjected && At.X > 0.0 && At.Y > 0.0 && At.X < Size.X && At.Y < Size.Y)
+				{
+					Draw(OutDrawElements, LayerId, AllottedGeometry, TEXT("[ + ]"), At - FVector2D(0.0, 14.0), 20, SlgWidgets::ChosenColor);
+					Draw(OutDrawElements, LayerId, AllottedGeometry, Marked, At + FVector2D(0.0, 20.0), 14, SlgWidgets::ChosenColor);
+				}
+				else
+				{
+					Draw(OutDrawElements, LayerId, AllottedGeometry, Marked + TEXT(", ") + WayTo(Player, GMarkPlace),
+						Centre + FVector2D(0.0, Line), 14, SlgWidgets::ChosenColor);
+				}
 			}
 			return LayerId + 1;
 		}
@@ -116,6 +189,57 @@ namespace SlgHintLocal
 				Words, LabelFont, ESlateDrawEffect::None, Color);
 		}
 	};
+
+	/** 1.2: the machine at the crosshair, by its name, and the pieces that read or drive it. */
+	FString MachineWords(UWorld* World, const FVector& Eye, const FVector& Forward, const APawn* Pawn)
+	{
+		FHitResult Hit;
+		FCollisionQueryParams Query(FName(TEXT("SlgMachine")), false, Pawn);
+		if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Forward * MachineReach, ECC_Visibility, Query))
+		{
+			return FString();
+		}
+		const AFGBuildable* Machine = Cast<AFGBuildable>(Hit.GetActor());
+		if (Machine == nullptr || Machine->IsA<ASatisfactoryLogicGate>())
+		{
+			return FString();
+		}
+		FString Name;
+		TArray<FString> Users;
+		int32 More = 0;
+		for (TActorIterator<ASatisfactoryLogicGate> It(World); It; ++It)
+		{
+			const FSlgPieceNames& Names = It->GetNames();
+			const int32 Index = Names.Machines.IndexOfByPredicate([Machine](const TObjectPtr<AFGBuildable>& Entry) { return Entry.Get() == Machine; });
+			if (Index == INDEX_NONE)
+			{
+				continue;
+			}
+			if (Names.MachineNames.IsValidIndex(Index) && !Names.MachineNames[Index].IsEmpty())
+			{
+				Name = Names.MachineNames[Index];
+			}
+			if (Users.Num() < MaxUsers)
+			{
+				Users.Add(FString::Printf(TEXT("%s #%d"), Names.Name.IsEmpty() ? *SlgText::KindName(It->GetPieceKind()).ToString() : *Names.Name,
+					It->GetPartId()));
+			}
+			else
+			{
+				++More;
+			}
+		}
+		if (Users.Num() == 0)
+		{
+			return FString();
+		}
+		FString Words = FString::Join(Users, TEXT(", "));
+		if (More > 0)
+		{
+			Words += FString::Printf(TEXT(" +%d"), More);
+		}
+		return SlgText::MachineTitle(Name, Machine->GetClass()) + TEXT(": ") + SlgText::Fill(ESlgText::UsedBy, Words);
+	}
 
 	void ScanPieces(UWorld* World, const APlayerController* Player, const APawn* Pawn)
 	{
@@ -155,7 +279,7 @@ namespace SlgHintLocal
 			}
 			FLabel Label;
 			Label.World = Top;
-			Label.Words = SlgText::ShortLabel(Piece->GetPieceKind(), Piece->GetView());
+			Label.Words = SlgText::ShortLabel(Piece->GetPieceKind(), Piece->GetView(), Piece->GetNames());
 			Label.bOn = Piece->GetView().Value > 0;
 			GLabels.Add(Label);
 
@@ -175,10 +299,18 @@ namespace SlgHintLocal
 				}
 			}
 		}
+		if (GPortName.IsEmpty())
+		{
+			GPortName = MachineWords(World, Eye, Forward, Pawn);
+		}
 	}
 
 	bool Tick(float DeltaTime)
 	{
+		if (!GMark.IsEmpty() && FPlatformTime::Seconds() >= GMarkEnds)
+		{
+			EndMark();
+		}
 		UGameViewportClient* Viewport = GEngine != nullptr ? GEngine->GameViewport.Get() : nullptr;
 		UWorld* World = Viewport != nullptr ? Viewport->GetWorld() : nullptr;
 		APlayerController* Player = World != nullptr && World->IsGameWorld() ? World->GetFirstPlayerController() : nullptr;
@@ -227,5 +359,15 @@ namespace SatisfactoryLogicHint
 	{
 		SlgHintLocal::GResult = SlgText::ResultSentence(Result, Detail);
 		SlgHintLocal::GResultEnds = FPlatformTime::Seconds() + SlgHintLocal::ResultSeconds;
+	}
+
+	void Mark(const FVector& Place, AActor* Thing, const FString& Words)
+	{
+		SlgHintLocal::EndMark();
+		SlgHintLocal::GMark = Words;
+		SlgHintLocal::GMarkPlace = Place;
+		SlgHintLocal::GMarkEnds = FPlatformTime::Seconds() + SlgHintLocal::MarkSeconds;
+		SlgHintLocal::GMarked = Thing;
+		SlgHintLocal::LightUp(Thing, true);
 	}
 }

@@ -55,8 +55,11 @@ namespace SlgInternal
 {
 	/** About 10 s at 60 frames per second before giving up on the buildable subsystem. */
 	inline constexpr int32 MaxRegisterAttempts = 600;
-	/** 1: 0.1 (power switches only). 2: 0.2 (any building, names, splitter restores); a 1 loads as it is. */
-	inline constexpr int32 CurrentLogicSaveVersion = 2;
+	/**
+	 * 1: 0.1 (power switches only). 2: 0.2 (any building, names, splitter restores). 3: 1.2 (exactly, margins, several
+	 * machines, messages): an older version would read those links wrong, so it must refuse them. Older ones load as they are.
+	 */
+	inline constexpr int32 CurrentLogicSaveVersion = 3;
 	inline constexpr int32 MaxListedLines = 60;
 	/** How far a player can aim at a building, in cm. */
 	inline constexpr double MaxAimDistance = 5000.0;
@@ -66,11 +69,45 @@ namespace SlgInternal
 	inline constexpr int32 MaxTemplates = 200;
 	inline constexpr int64 MaxTemplateBytes = 1024 * 1024;
 	inline constexpr int32 MaxTemplateLines = 512;
+	/** 1.2: the machines one sensor can read, and the characters of a name and of a chat message. */
+	inline constexpr int32 MaxMachines = 16;
+	inline constexpr int32 MaxNameLength = 32;
+	inline constexpr int32 MaxMessageLength = 120;
 	/** Last resort around the aimed point: the closest building pivot within this distance (cm). */
 	/** Fixed point of the per-slot fill average (one full slot). */
 	inline constexpr int64 FillScale = 1 << 20;
 
 	const TCHAR* StatusName(slg::Status Status);
+
+	/** The spec of a part, or null. */
+	const slg::Spec* FindSpec(const slg::Simulator& Sim, int64 PartId);
+
+	bool IsLive(const AFGBuildable* Building);
+
+	/** The (first) machine of a link. */
+	AFGBuildable* TargetOf(const FSlgBinding& Binding);
+
+	/**
+	 * 1.2: a name as it is kept: no spaces around it and one at most between two words. False when it is not a name: 1 to 32
+	 * letters of any language, digits, spaces, - and _, with at least one letter, and not the word "here".
+	 */
+	bool CleanName(const FString& Text, FString& OutName);
+
+	/** 1.2: one line of plain words for the chat; false when nothing is left. */
+	bool CleanMessage(const FString& Text, FString& OutMessage);
+
+	/** 1.2: ">=80", ">=80%:60%" (OFF below 60), "<20", "<20:80" (OFF from 80 on) or "=80"; empty without a threshold. */
+	FString CompareText(const FSlgBinding& Binding, const TCHAR* Unit);
+
+	/** 1.2: reads CompareText back into a sensor link. The % is optional and only allowed for a percent. */
+	bool ParseCompare(const FString& Text, int32 Max, bool bPercent, FSlgBinding& OutLink);
+
+	/** 1.2: the words of /logic combine and /logic show. */
+	const TCHAR* CombineWord(ESlgCombine How);
+	const TCHAR* SignModeWord(ESlgSignMode Mode);
+
+	/** True for a word that wants to be a comparison, right or wrong. */
+	bool LooksLikeCompare(const FString& Text);
 
 	std::span<const std::uint8_t> AsSpan(const TArray<uint8>& Bytes);
 
@@ -195,12 +232,6 @@ namespace SlgInternal
 	 * the read slots (fluids in litres), used by threshold sensors.
 	 */
 	bool ReadInventory(UFGInventoryComponent* Inventory, int32 OnlySlot, uint8& OutFill, int64& OutItems);
-
-	/** ">=80" or "<60" (items). */
-	bool ParseThreshold(const FString& Text, int32& OutThreshold, bool& bOutBelow);
-
-	/** 0.4: ">=80%" or "<20%" (the % is optional), 0..Max. */
-	bool ParsePercent(const FString& Text, int32 Max, int32& OutPercent, bool& bOutBelow);
 
 	/** m^3 (float, as the reservoir reports it) to whole litres; NaN or negative is 0. */
 	int64 ToLitres(float CubicMeters);

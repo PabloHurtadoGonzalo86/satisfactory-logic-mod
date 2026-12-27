@@ -164,6 +164,65 @@ struct FSlgBinding
 	/** 0.7, tx actuator: the value it sends now. Saved: after a load the driver does not write actuators again. */
 	UPROPERTY(SaveGame)
 	uint8 ChannelValue = 0;
+
+	// 1.2. Every default is what a link of 1.1 did.
+
+	/** Sensors with a threshold: ON only when the number is exactly the threshold. */
+	UPROPERTY(SaveGame)
+	bool bExactly = false;
+
+	/**
+	 * Sensors with a threshold, -1 without: once ON it stays ON until the number falls below this one (at least N), or
+	 * reaches it (below N). bHeldOn is that memory; only the factory call changes it.
+	 */
+	UPROPERTY(SaveGame)
+	int32 OffThreshold = -1;
+	UPROPERTY(SaveGame)
+	bool bHeldOn = false;
+
+	/** Sensors of one machine: more machines read together with Target, and how they make one number. */
+	UPROPERTY(SaveGame)
+	TArray<TObjectPtr<AFGBuildable>> MoreTargets;
+	UPROPERTY(SaveGame)
+	ESlgCombine Combine = ESlgCombine::Lowest;
+
+	/** Sign actuator. Signal is what it did before 1.2. */
+	UPROPERTY(SaveGame)
+	ESlgSignMode SignMode = ESlgSignMode::Signal;
+
+	/** Not saved, sign actuator: what it shows now, and when that was last worked out (world seconds). */
+	FString LastSignText;
+	double LastSignSeconds = -1.0;
+
+	/** Message actuator: the text, and whether it has been sent for the signal that is ON now. */
+	UPROPERTY(SaveGame)
+	FString MessageText;
+	UPROPERTY(SaveGame)
+	bool bMessageSent = false;
+};
+
+/** 1.2: a name a player gave to a part, so that windows and commands can speak of it. */
+USTRUCT()
+struct FSlgPartName
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame)
+	int64 ComponentId = 0;
+
+	UPROPERTY(SaveGame)
+	FString Name;
+};
+
+/** 1.2, not saved: a player holds an output ON or OFF for a moment to see what it does. */
+struct FSlgOutputTest
+{
+	uint8 Value = 0;
+	bool bWritten = false;
+	double EndsAt = 0.0;
+	/** What the link remembered before the test: a fuse or a message must not act twice on the same signal. */
+	bool bWasOn = false;
+	bool bMessageSent = false;
 };
 
 /** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */
@@ -239,6 +298,23 @@ public:
 	ESlgResult FlipLever(ASatisfactoryLogicGate* Lever, AFGPlayerController* Player);
 	/** Only for a part no building owns. */
 	ESlgResult DeleteLoosePart(int64 PartId, AFGPlayerController* Player);
+	// 1.2.
+
+	/** Names a part; an empty name takes it away. */
+	ESlgResult SetPartName(int64 PartId, const FString& Name, AFGPlayerController* Player);
+	/** Names a machine, for the windows and for /logic name; a power switch gets the game's own tag. */
+	ESlgResult SetBuildingName(AFGBuildable* Building, const FString& Name, AFGPlayerController* Player);
+	/** The machine of the link with that key (FSlgMachineInfo); empty: the first. Null when it is gone. */
+	AFGBuildable* MachineOf(int64 PartId, const FString& Key) const;
+	/** One more machine for a sensor. */
+	ESlgResult AddMachine(int64 PartId, AFGBuildable* Building, AFGPlayerController* Player);
+	/** By its key (FSlgMachineInfo); an empty key takes away the ones that are gone. The last machine stays. */
+	ESlgResult RemoveMachine(int64 PartId, const FString& Key, AFGPlayerController* Player);
+	/** Tenths of a second: the delay, the pulse, or the ON and OFF of a clock. */
+	ESlgResult SetTimes(int64 PartId, int32 TimeA, int32 TimeB, AFGPlayerController* Player);
+	/** Holds an output ON or OFF for a few seconds; then the circuit decides again. */
+	ESlgResult TestOutput(int64 PartId, bool bOn, AFGPlayerController* Player);
+
 	/** May this player build or change logic at all. */
 	ESlgResult CheckPermission(AFGPlayerController* Player) const;
 
@@ -299,9 +375,34 @@ private:
 	 * number behind the signal (items, percent, hour...), for the windows; it is left alone when there is none.
 	 */
 	bool ReadSensor(const FSlgBinding& Binding, uint8& OutValue, int64* OutRaw = nullptr) const;
+	/** The same for one machine: Building takes the place of Binding.Target, and only the comparison of 1.1 is known. */
+	bool ReadOne(const FSlgBinding& Binding, AFGBuildable* Building, uint8& OutValue, int64* OutRaw) const;
 
-	/** Writes one actuator value. False when it could not be written (building gone, no authority). */
-	bool WriteActuator(FSlgBinding& Binding, uint8 Value);
+	/**
+	 * Writes one actuator value. False when it could not be written (building gone, no authority). bTest: a player tests it,
+	 * so it is written also when nothing is wired to it.
+	 */
+	bool WriteActuator(FSlgBinding& Binding, uint8 Value, bool bTest = false);
+
+	/** 1.2: writes the outputs that are being tested and gives them back to the circuit in time. */
+	void RunTests();
+	/** Ends a test now and leaves the machine as the circuit wants it. Before anything that takes the link, the cable or
+	 *  the part away: afterwards nobody would know what to put back. */
+	void EndTest(int64 PartId);
+	void EndAllTests();
+	/** 1.2: the signs that show ON/OFF or a number; the core only reports a change of signal, not of the number. */
+	void RefreshSigns();
+	void WriteSign(FSlgBinding& Binding, const FString& Words) const;
+	/** 1.2: what a sign with a mode shows now. */
+	FString SignWords(const FSlgBinding& Binding) const;
+	void SendChatLine(const FSlgBinding& Binding) const;
+	/** 1.2: a message output: one line in the chat each time its signal turns on, at most one every ten seconds. */
+	bool WriteMessage(FSlgBinding& Binding, bool bOn) const;
+	/** 1.2: the command arguments with every part name replaced by its number. */
+	TArray<FString> ResolvePartNames(const TArray<FString>& Args) const;
+	FString PartNameOf(int64 PartId) const;
+	/** " \"name\"", or empty. */
+	FString PartNameSuffix(int64 PartId) const;
 
 	/** Puts back the sort rules of every splitter released by remove/clear. Called from PreFactoryTick. */
 	void ApplyPendingRestores();
@@ -400,6 +501,10 @@ private:
 	UPROPERTY(SaveGame)
 	TArray<FSlgPartOwner> PartOwners;
 
+	/** 1.2: names of parts. */
+	UPROPERTY(SaveGame)
+	TArray<FSlgPartName> PartNames;
+
 	/** 0.2: splitters whose rules must be put back on the next factory tick (their actuator was removed). */
 	UPROPERTY(SaveGame)
 	TArray<FSlgBinding> PendingRestores;
@@ -429,6 +534,7 @@ private:
 	TArray<TWeakObjectPtr<ASatisfactoryLogicCable>> PendingCables;
 	TArray<TWeakObjectPtr<ASatisfactoryLogicCable>> DoomedCables;
 	TMap<int64, FSlgReleasedSide> ReleasedSides;
+	TMap<int64, FSlgOutputTest> Tests;
 	int32 ViewRevision = 1;
 	uint32 LastStatusHash = 0;
 	double NextStatusSeconds = 0.0;

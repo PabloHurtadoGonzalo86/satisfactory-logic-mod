@@ -7,6 +7,8 @@
 #include "SatisfactoryLogicWidgets.h"
 #include "SatisfactoryLogicWindow.h"
 #include "FGPlayerController.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
@@ -32,7 +34,41 @@ namespace SlgPartsPageLocal
 			{
 				InNet->OnResult.AddSP(this, &SSlgPartsPage::OnResult);
 			}
-			ChildSlot [ SAssignNew(Scroll, SScrollBox) ];
+			// The filter stays outside of what is drawn again on every change, so typing in it is never interrupted.
+			ChildSlot
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 12.0f, 0.0f)
+					[
+						SNew(SBox).WidthOverride(260.0f)
+						[
+							SNew(SEditableTextBox)
+							.HintText(SlgText::Get(ESlgText::FilterHint))
+							.OnTextChanged_Lambda([this](const FText& NewText)
+							{
+								Filter = NewText.ToString().TrimStartAndEnd();
+								Rebuild();
+							})
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SCheckBox)
+						.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+						{
+							bOnlyProblems = State == ECheckBoxState::Checked;
+							Rebuild();
+						})
+						[
+							Text(SlgText::Str(ESlgText::OnlyProblems))
+						]
+					]
+				]
+				+ SVerticalBox::Slot().FillHeight(1.0f) [ SAssignNew(Scroll, SScrollBox) ]
+			];
 			Rebuild();
 		}
 
@@ -95,11 +131,24 @@ namespace SlgPartsPageLocal
 					Heading(Total == 0 ? SlgText::Str(ESlgText::NoParts)
 						: SlgText::Fill(ESlgText::PartsHeader, FString::FromInt(Total), FString::FromInt(Circuit.Wires.Num())))
 				];
-				for (int32 Index = 0; Index < Total && Index < MaxRows; ++Index)
+				int32 Shown = 0;
+				bool bCut = false;
+				for (int32 Index = 0; Index < Total; ++Index)
 				{
-					Lines->AddSlot().AutoHeight().Padding(0.0f, 1.0f) [ PartRow(Circuit.Parts[Index], Index) ];
+					const FString About = AboutPart(Circuit.Parts[Index]);
+					if (!IsWanted(Circuit.Parts[Index], About))
+					{
+						continue;
+					}
+					if (Shown == MaxRows)
+					{
+						bCut = true;
+						break;
+					}
+					++Shown;
+					Lines->AddSlot().AutoHeight().Padding(0.0f, 1.0f) [ PartRow(Circuit.Parts[Index], Index, About) ];
 				}
-				if (Total > MaxRows)
+				if (bCut)
 				{
 					Lines->AddSlot().AutoHeight()
 					[
@@ -111,13 +160,13 @@ namespace SlgPartsPageLocal
 			Scroll->AddSlot() [ Lines ];
 		}
 
-		TSharedRef<SWidget> PartRow(const FSlgPartInfo& Part, int32 Index)
+		/** What it does and what is wrong with it. */
+		FString AboutPart(const FSlgPartInfo& Part) const
 		{
 			FString About = SlgText::SettingText(Part);
 			if (Part.TargetClass != nullptr)
 			{
-				const FString Machine = Part.TargetName.IsEmpty() ? SlgText::BuildingName(Part.TargetClass.Get()) : Part.TargetName;
-				About = Machine + TEXT(": ") + About;
+				About = SlgText::MachineTitle(Part.TargetName, Part.TargetClass.Get()) + TEXT(": ") + About;
 			}
 			if (Part.Status != ESlgPieceStatus::Ok)
 			{
@@ -136,13 +185,37 @@ namespace SlgPartsPageLocal
 				About += (About.IsEmpty() ? TEXT("(") : TEXT("  (")) + SlgText::Str(ESlgText::LoosePart) + TEXT(")");
 			}
 
+			return About;
+		}
+
+		static FString TitleOf(const FSlgPartInfo& Part)
+		{
+			const FString Title = FString::Printf(TEXT("#%lld  "), Part.Id);
+			return Part.Name.IsEmpty() ? Title + SlgText::PartName(Part)
+				: Title + Part.Name + TEXT(" (") + SlgText::PartName(Part) + TEXT(")");
+		}
+
+		/** What is typed above the list, and the box next to it. */
+		bool IsWanted(const FSlgPartInfo& Part, const FString& About) const
+		{
+			if (bOnlyProblems && Part.Status == ESlgPieceStatus::Ok)
+			{
+				return false;
+			}
+			return Filter.IsEmpty() || TitleOf(Part).Contains(Filter) || About.Contains(Filter)
+				|| Part.MoreMachines.ContainsByPredicate([this](const FSlgMachineInfo& Machine) { return Machine.Name.Contains(Filter); });
+		}
+
+		TSharedRef<SWidget> PartRow(const FSlgPartInfo& Part, int32 Index, const FString& About)
+		{
 			const int64 Id = Part.Id;
+			const FString Title = TitleOf(Part);
 			TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
-					SNew(SBox).WidthOverride(170.0f)
+					SNew(SBox).WidthOverride(200.0f)
 					[
-						Text(FString::Printf(TEXT("#%lld  %s"), Id, *SlgText::PartName(Part)), TextColor, 11, "Bold")
+						Text(Title, TextColor, 11, "Bold")
 					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -167,6 +240,20 @@ namespace SlgPartsPageLocal
 			[
 				Button(SlgText::Str(ESlgText::Open), [this, Id]() { OpenPart(Id); })
 			];
+			if (Part.bHasBuilding || !Part.TargetKey.IsEmpty())
+			{
+				// A part without a building has no place of its own; its machine has.
+				Row->AddSlot().AutoWidth().Padding(6.0f, 0.0f, 0.0f, 0.0f)
+				[
+					Button(SlgText::Str(ESlgText::Locate), [this, Id, bMachine = !Part.bHasBuilding, Words = SlgText::PartTitle(Part)]()
+					{
+						if (USatisfactoryLogicNet* Link = Net.Get())
+						{
+							Link->Locate(Id, bMachine, FString(), Words);
+						}
+					})
+				];
+			}
 			if (!Part.bHasBuilding && Part.bMayEdit)
 			{
 				const bool bAsking = AskingToDelete == Id;
@@ -216,6 +303,8 @@ namespace SlgPartsPageLocal
 		TWeakObjectPtr<USatisfactoryLogicNet> Net;
 		TWeakObjectPtr<AFGPlayerController> Controller;
 		TSharedPtr<SScrollBox> Scroll;
+		FString Filter;
+		bool bOnlyProblems = false;
 		int32 ShownRevision = -1;
 		int64 AskingToDelete = 0;
 		FString Message;

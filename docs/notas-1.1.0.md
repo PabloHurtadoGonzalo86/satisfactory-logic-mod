@@ -1,5 +1,8 @@
 # Textos de la 1.1.0 para ficsit.app
 
+La 1.1.0 no llegó a subirse a ficsit.app. Después de escribir esto, el 26-dic-2026, el cable a mano, la ventana, el
+Sensor, el Control, la Palanca y la AND se usaron con éxito en una partida real.
+
 En inglés, porque la ficha es pública. La guía para jugadores en español está en `docs/guia/guia-1.1.html`.
 
 ## Changelog

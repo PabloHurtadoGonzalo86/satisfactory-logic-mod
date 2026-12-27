@@ -26,6 +26,7 @@
 #include "Buildables/FGBuildableTrainPlatformCargo.h"
 #include "Buildables/FGBuildableWidgetSign.h"
 #include "FGBuildableDoor.h"
+#include "FGFactoryConnectionComponent.h"
 #include "FGSignTypes.h"
 
 namespace SlgKindsLocal
@@ -193,6 +194,10 @@ TArray<FSlgKindRow> SlgListKinds(const AFGBuildable* Building, ESlgBindingRole I
 		{
 			SlgKindsLocal::ListWorld(Rows);
 		}
+		else
+		{
+			SlgKindsLocal::AddOutput(Rows, ESlgActuatorKind::Message);
+		}
 		return Rows;
 	}
 	if (InRole == ESlgBindingRole::Sensor)
@@ -299,4 +304,61 @@ TArray<FString> SlgKinds::SignFields(const AFGBuildable* Building)
 	}
 	Fields.Sort();
 	return Fields;
+}
+
+ESlgUnit SlgKinds::UnitOf(ESlgSensorSource Source)
+{
+	switch (Source)
+	{
+	case ESlgSensorSource::FillInput:
+	case ESlgSensorSource::FillOutput:
+	case ESlgSensorSource::Depot:
+		return ESlgUnit::Items;
+	case ESlgSensorSource::Fluid:
+	case ESlgSensorSource::Battery:
+	case ESlgSensorSource::Load:
+	case ESlgSensorSource::Flow:
+	case ESlgSensorSource::Sink:
+		return ESlgUnit::Percent;
+	case ESlgSensorSource::Hour:
+		return ESlgUnit::Hour;
+	case ESlgSensorSource::Coupons:
+	case ESlgSensorSource::Players:
+		return ESlgUnit::Count;
+	default:
+		return ESlgUnit::None;
+	}
+}
+
+bool SlgKinds::IsWorldOutput(ESlgActuatorKind Output)
+{
+	return Output == ESlgActuatorKind::ChannelTx || Output == ESlgActuatorKind::Message;
+}
+
+bool SlgKinds::CanCombine(ESlgSensorSource Source)
+{
+	// A switch is read through a pointer of its own, and a recipe or a warning code of two machines adds up to nothing.
+	return !IsWorldSource(Source) && Source != ESlgSensorSource::Lever && Source != ESlgSensorSource::PowerSide0
+		&& Source != ESlgSensorSource::PowerSide1 && Source != ESlgSensorSource::Recipe && Source != ESlgSensorSource::Nuclear;
+}
+
+bool SlgKinds::LacksBelts(const AFGBuildable* Building)
+{
+	if (!IsValid(Building))
+	{
+		return false;
+	}
+	int32 Ports = 0;
+	bool bInput = false;
+	bool bOutput = false;
+	for (const UActorComponent* Component : Building->GetComponents())
+	{
+		if (const UFGFactoryConnectionComponent* Port = Cast<UFGFactoryConnectionComponent>(Component))
+		{
+			++Ports;
+			bInput = bInput || (Port->GetDirection() == EFactoryConnectionDirection::FCD_INPUT && Port->IsConnected());
+			bOutput = bOutput || (Port->GetDirection() == EFactoryConnectionDirection::FCD_OUTPUT && Port->IsConnected());
+		}
+	}
+	return Ports > 0 && (!bInput || !bOutput);
 }
