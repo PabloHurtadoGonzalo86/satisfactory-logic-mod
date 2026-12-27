@@ -1,5 +1,12 @@
 # CircuitryIronOre
 
+**English.** [Circuitry: Iron Ore Recipes](https://ficsit.app/mod/CircuitryIronOre) is a small companion mod for
+**Circuitry** (`FicsitWiremod`). Every Circuitry piece costs **1 Iron Ore** and its HUB milestone (Tier 1, "Circuitry") costs
+**50 Iron Ore**. It contains only ContentLib recipe and milestone patches, and no files from Circuitry. Install it from
+ficsit.app or the Satisfactory Mod Manager.
+
+**Español.** El resto de esta página, con los detalles para mantener el mod, está en español.
+
 **Publicado:** <https://ficsit.app/mod/CircuitryIronOre> (nombre «Circuitry: Iron Ore Recipes», versión 1.0.0,
 7-dic-2026, aprobado y público). La referencia `CircuitryIronOre` es definitiva: ficsit.app no deja cambiarla.
 
