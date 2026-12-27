@@ -47,7 +47,7 @@ namespace SlgPartsPageLocal
 						[
 							SNew(SEditableTextBox)
 							.HintText(SlgText::Get(ESlgText::FilterHint))
-							.OnTextChanged_Lambda([this](const FText& NewText) 
+							.OnTextChanged_Lambda([this](const FText& NewText)
 							{
 								Filter = NewText.ToString().TrimStartAndEnd();
 								Rebuild();
@@ -57,7 +57,7 @@ namespace SlgPartsPageLocal
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
 						SNew(SCheckBox)
-						.OnCheckStateChanged_Lambda([this](ECheckBoxState State) 
+						.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
 						{
 							bOnlyProblems = State == ECheckBoxState::Checked;
 							Rebuild();

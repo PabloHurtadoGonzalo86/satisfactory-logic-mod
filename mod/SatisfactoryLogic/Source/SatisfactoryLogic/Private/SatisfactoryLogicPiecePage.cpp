@@ -1200,11 +1200,12 @@ namespace SlgPiecePageLocal
 				Add(TextBox(EBox::Filter, 260.0f, SlgText::Str(ESlgText::FilterHint), true, false));
 			}
 			const bool bMore = Picking == EPicking::MoreMachines;
-			const FSlgPartInfo* Own = Part();
-			const auto IsRead = [Own](const FString& Key)
+			// By the machine itself: a key is the name an actor has on the server, and here it may have another one.
+			const ASatisfactoryLogicGate* Reader = Piece.Get();
+			const auto IsRead = [Reader](const AFGBuildable* Candidate)
 			{
-				return Own != nullptr && (Own->TargetKey == Key
-					|| Own->MoreMachines.ContainsByPredicate([&Key](const FSlgMachineInfo& Machine) { return Machine.Key == Key; }));
+				return Reader != nullptr && Reader->GetNames().Machines.ContainsByPredicate(
+					[Candidate](const TObjectPtr<AFGBuildable>& Machine) { return Machine.Get() == Candidate; });
 			};
 			int32 Rows = 0;
 			for (const FTarget& Target : Targets)
@@ -1219,7 +1220,7 @@ namespace SlgPiecePageLocal
 				{
 					continue; // it has nothing of what this sensor reads
 				}
-				if (bMore && IsRead(Building->GetName()))
+				if (bMore && IsRead(Building))
 				{
 					continue; // it is read already
 				}
