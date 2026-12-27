@@ -3350,7 +3350,6 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			const int64 NewId = bMakes && bGrew ? static_cast<int64>(NextBefore) : 0;
 			bool bDone = bMakes ? NewId > 0 : true;
 			// These answer with names that a player chose, so only the start of the answer says anything.
-			const FString LineVerb = LineArgs.Num() > 0 ? LineArgs[0].ToLower() : FString();
 			const bool bNames = LineVerb == TEXT("label") || LineVerb == TEXT("also") || LineVerb == TEXT("combine") || LineVerb == TEXT("show");
 			for (const FString& ReplyLine : Reply)
 			{
