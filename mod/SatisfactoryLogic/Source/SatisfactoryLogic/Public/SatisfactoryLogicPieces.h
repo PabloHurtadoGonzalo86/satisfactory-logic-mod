@@ -83,3 +83,78 @@ class SATISFACTORYLOGIC_API USatisfactoryLogicRecipeLever : public UFGRecipe
 public:
 	USatisfactoryLogicRecipeLever();
 };
+
+/** 1.2: its output follows its input, some seconds later. */
+UCLASS()
+class SATISFACTORYLOGIC_API ASatisfactoryLogicDelay : public ASatisfactoryLogicGate
+{
+	GENERATED_BODY()
+public:
+	ASatisfactoryLogicDelay();
+};
+
+UCLASS()
+class SATISFACTORYLOGIC_API USatisfactoryLogicDescDelay : public UFGBuildingDescriptor
+{
+	GENERATED_BODY()
+public:
+	USatisfactoryLogicDescDelay();
+};
+
+UCLASS()
+class SATISFACTORYLOGIC_API USatisfactoryLogicRecipeDelay : public UFGRecipe
+{
+	GENERATED_BODY()
+public:
+	USatisfactoryLogicRecipeDelay();
+};
+
+/** 1.2: ON and OFF by itself, over and over; no input. */
+UCLASS()
+class SATISFACTORYLOGIC_API ASatisfactoryLogicClock : public ASatisfactoryLogicGate
+{
+	GENERATED_BODY()
+public:
+	ASatisfactoryLogicClock();
+};
+
+UCLASS()
+class SATISFACTORYLOGIC_API USatisfactoryLogicDescClock : public UFGBuildingDescriptor
+{
+	GENERATED_BODY()
+public:
+	USatisfactoryLogicDescClock();
+};
+
+UCLASS()
+class SATISFACTORYLOGIC_API USatisfactoryLogicRecipeClock : public UFGRecipe
+{
+	GENERATED_BODY()
+public:
+	USatisfactoryLogicRecipeClock();
+};
+
+/** 1.2: ON for some seconds each time its input turns ON. */
+UCLASS()
+class SATISFACTORYLOGIC_API ASatisfactoryLogicPulse : public ASatisfactoryLogicGate
+{
+	GENERATED_BODY()
+public:
+	ASatisfactoryLogicPulse();
+};
+
+UCLASS()
+class SATISFACTORYLOGIC_API USatisfactoryLogicDescPulse : public UFGBuildingDescriptor
+{
+	GENERATED_BODY()
+public:
+	USatisfactoryLogicDescPulse();
+};
+
+UCLASS()
+class SATISFACTORYLOGIC_API USatisfactoryLogicRecipePulse : public UFGRecipe
+{
+	GENERATED_BODY()
+public:
+	USatisfactoryLogicRecipePulse();
+};

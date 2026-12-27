@@ -12,15 +12,19 @@
 #include "SatisfactoryLogicBuildables.h"
 #include "SatisfactoryLogicCable.h"
 #include "SatisfactoryLogicInternal.h"
+#include "SatisfactoryLogicPieceParts.h"
 #include "SatisfactoryLogicPieces.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableSplitterSmart.h"
+#include "Buildables/FGBuildableStorage.h"
 #include "Engine/World.h"
 #include "FGBuildableSubsystem.h"
 #include "FGDismantleInterface.h"
+#include "FGInventoryComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Resources/FGWildCardDescriptor.h"
 #include "Resources/FGBuildingDescriptor.h"
+#include "Resources/FGItemDescriptor.h"
 #include "UObject/SoftObjectPath.h"
 
 using namespace SlgInternal;
@@ -32,6 +36,9 @@ namespace SlgSelfTestLocal
 
 	/** High above the middle of the map: nothing is built there, and nothing there touches a real factory. */
 	const FVector Site(0.0, 0.0, 180000.0);
+
+	/** Of the lever that a save and a restart must bring back. */
+	const TCHAR* const SavedName = TEXT("SLG save test");
 
 	struct FReport
 	{
@@ -125,6 +132,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 	const size_t PartsBefore = Runtime->Sim.netlist().components().size();
 	const size_t WiresBefore = Runtime->Sim.netlist().wires().size();
 	const int32 BindingsBefore = Bindings.Num();
+	const int32 NamesBefore = PartNames.Num() + BuildingNames.Num();
 	const auto WireCount = [this]() { return Runtime->Sim.netlist().wires().size(); };
 
 	FReport Report;
@@ -138,7 +146,11 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 	ASatisfactoryLogicGate* OutputA = NewPiece(ASatisfactoryLogicOutput::StaticClass(), 3);
 	ASatisfactoryLogicGate* OutputB = NewPiece(ASatisfactoryLogicOutput::StaticClass(), 4);
 	ASatisfactoryLogicGate* Sensor = NewPiece(ASatisfactoryLogicSensor::StaticClass(), 5);
-	const TArray<ASatisfactoryLogicGate*> Built = { Lever, And, Not, OutputA, OutputB, Sensor };
+	ASatisfactoryLogicGate* Delay = NewPiece(ASatisfactoryLogicDelay::StaticClass(), 7);
+	ASatisfactoryLogicGate* Clock = NewPiece(ASatisfactoryLogicClock::StaticClass(), 8);
+	ASatisfactoryLogicGate* Pulse = NewPiece(ASatisfactoryLogicPulse::StaticClass(), 9);
+	const TArray<ASatisfactoryLogicGate*> Built = { Lever, And, Not, OutputA, OutputB, Sensor, Delay, Clock, Pulse };
+	TArray<AFGBuildable*> Boxes;
 	DrainPending();
 
 	bool bAllParts = true;
@@ -244,15 +256,203 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 				TEXT("disconnecting its input while ON gives back side 2"));
 		}
 
+		// 1.2: names.
+		const int64 LeverId = Lever->GetPartId();
+		const int64 NotId = Not->GetPartId();
+		Report.Check(SetPartName(LeverId, TEXT("  SLG  test one "), nullptr) == ESlgResult::Ok && PartNameOf(LeverId) == TEXT("SLG test one"),
+			TEXT("a piece gets a name"));
+		Report.Check(SetPartName(NotId, TEXT("slg_TEST_one"), nullptr) == ESlgResult::NameTaken, TEXT("the same name twice is refused"));
+		Report.Check(SetPartName(NotId, TEXT("123"), nullptr) == ESlgResult::BadName
+			&& SetPartName(NotId, TEXT("a<b"), nullptr) == ESlgResult::BadName, TEXT("a number or a sign is not a name"));
+		const TArray<FString> Resolved = ResolvePartNames({ TEXT("connect"), TEXT("SLG_test_one"), TEXT("slg_test_one.1") });
+		Report.Check(Resolved.Num() == 3 && Resolved[1] == FString::Printf(TEXT("#%lld"), LeverId)
+			&& Resolved[2] == FString::Printf(TEXT("#%lld.1"), LeverId), TEXT("a command understands the name"));
+		if (SplitterBuilding != nullptr)
+		{
+			Report.Check(SetBuildingName(SplitterBuilding, TEXT("SLG test splitter"), nullptr) == ESlgResult::Ok
+				&& NameOf(SplitterBuilding) == TEXT("SLG test splitter"), TEXT("a machine gets a name"));
+			Report.Check(SetBuildingName(SplitterBuilding, FString(), nullptr) == ESlgResult::Ok && NameOf(SplitterBuilding).IsEmpty(),
+				TEXT("and loses it"));
+		}
+
+		// 1.2: times.
+		const auto SpecIs = [this](const ASatisfactoryLogicGate* Piece, const slg::Spec& Wanted)
+		{
+			const slg::Spec* Spec = FindSpec(Runtime->Sim, Piece->GetPartId());
+			return Spec != nullptr && Spec->kind == Wanted.kind && Spec->p0 == Wanted.p0 && Spec->p1 == Wanted.p1;
+		};
+		Report.Check(SpecIs(Delay, slg::makeDelay(20)) && SpecIs(Clock, slg::makeClock(20, 10)) && SpecIs(Pulse, slg::makePulse(50)),
+			TEXT("delay, clock and pulse start with their usual times"));
+		SpawnCable(Lever, Delay, 0, nullptr);
+		DrainPending();
+		const size_t WiresWithDelay = WireCount();
+		Report.Check(SetTimes(Delay->GetPartId(), 37, 0, nullptr) == ESlgResult::Ok && SpecIs(Delay, slg::makeDelay(37))
+			&& WireCount() == WiresWithDelay && Delay->SavedTimeA == 37, TEXT("a new time keeps the cables"));
+		Report.Check(SetTimes(Clock->GetPartId(), 5, 25, nullptr) == ESlgResult::Ok && SpecIs(Clock, slg::makeClock(30, 5)),
+			TEXT("a clock takes two times"));
+		Report.Check(SetTimes(Delay->GetPartId(), 256, 0, nullptr) == ESlgResult::BadNumber
+			&& SetTimes(Clock->GetPartId(), 5, 0, nullptr) == ESlgResult::BadNumber
+			&& SetTimes(Pulse->GetPartId(), 0, 0, nullptr) == ESlgResult::BadNumber, TEXT("times out of range are refused"));
+		Report.Check(SetTimes(LeverId, 10, 0, nullptr) == ESlgResult::WrongKind, TEXT("a lever has no times"));
+
+		// 1.2: trying an output. OutputA has a cable from the lever and no link now; OutputB has the splitter and no cable.
+		Report.Check(TestOutput(OutputA->GetPartId(), true, nullptr) == ESlgResult::WrongKind, TEXT("an output without a machine cannot be tried"));
+		if (const AFGBuildableSplitterSmart* Tried = Cast<AFGBuildableSplitterSmart>(SplitterBuilding))
+		{
+			const int64 Id = OutputB->GetPartId();
+			Report.Check(TestOutput(Id, true, nullptr) == ESlgResult::Ok, TEXT("trying a splitter"));
+			RunTests();
+			Report.Check(AllGoTo(Tried, 0), TEXT("it goes to its side while it is tried"));
+			if (FSlgOutputTest* Test = Tests.Find(Id))
+			{
+				Test->EndsAt = -1.0;
+			}
+			RunTests();
+			FSlgBinding* Binding = FindBindingMutable(Id);
+			Report.Check(!Tests.Contains(Id) && Binding != nullptr && WriteActuator(*Binding, 0) && AllGoTo(Tried, 2),
+				TEXT("and has its own rule again afterwards"));
+		}
+
+		// 1.2: a message. Nobody is connected, so nobody reads it.
+		FSlgLinkSettings Chat;
+		Chat.Role = ESlgBindingRole::Actuator;
+		Chat.Output = ESlgActuatorKind::Message;
+		int64 NoDetail = 0;
+		Report.Check(ConfigureLink(OutputA->GetPartId(), Chat, false, nullptr, NoDetail) == ESlgResult::BadName, TEXT("an empty message is refused"));
+		Chat.MessageText = TEXT("Satisfactory Logic <self-test>");
+		Report.Check(ConfigureLink(OutputA->GetPartId(), Chat, false, nullptr, NoDetail) == ESlgResult::Ok, TEXT("a message needs no machine"));
+		if (FSlgBinding* Binding = FindBindingMutable(OutputA->GetPartId()))
+		{
+			const bool bOnce = WriteActuator(*Binding, 15) && Binding->bMessageSent;
+			Report.Check(bOnce && Binding->MessageText == TEXT("Satisfactory Logic self-test") && WriteActuator(*Binding, 0)
+				&& !Binding->bMessageSent, TEXT("it is sent once for each time it turns on"));
+		}
+
+		// 1.2: several machines, exactly and margins, on two containers like the ones that are in the world.
+		UClass* BoxClass = nullptr;
+		for (const AFGBuildable* Building : ListUsableBuildings())
+		{
+			BoxClass = BoxClass == nullptr && Building->IsA<AFGBuildableStorage>() ? Building->GetClass() : BoxClass;
+		}
+		UClass* Ore = LoadClass<UFGItemDescriptor>(nullptr, SlgPieceParts::VanillaIronOrePath);
+		if (BoxClass == nullptr || Ore == nullptr)
+		{
+			Report.Lines.Add(TEXT("skip  no container in this world: several machines and margins were not tested"));
+		}
+		else
+		{
+			Boxes = { Spawn(World, BoxClass, 12), Spawn(World, BoxClass, 14) };
+			const auto Fill = [&Boxes, Ore](int32 Index, int32 Amount)
+			{
+				AFGBuildableStorage* Box = Cast<AFGBuildableStorage>(Boxes[Index]);
+				UFGInventoryComponent* Inventory = Box != nullptr ? Box->GetStorageInventory() : nullptr;
+				if (Inventory != nullptr)
+				{
+					Inventory->Empty();
+					if (Amount > 0)
+					{
+						Inventory->AddStack(FInventoryStack(Amount, Ore), true);
+					}
+				}
+			};
+			const int64 Id = Sensor->GetPartId();
+			// What the factory call does with a reading.
+			const auto IsOn = [this, Id]()
+			{
+				FSlgBinding* Binding = FindBindingMutable(Id);
+				uint8 Value = 0;
+				const bool bRead = Binding != nullptr && ReadSensor(*Binding, Value);
+				if (bRead)
+				{
+					Binding->bHeldOn = Value > 0;
+				}
+				return bRead && Value > 0;
+			};
+			const auto Raw = [this, Id]()
+			{
+				const FSlgBinding* Binding = FindBinding(Id);
+				uint8 Value = 0;
+				int64 Number = -1;
+				return Binding != nullptr && ReadSensor(*Binding, Value, &Number) ? Number : int64(-1);
+			};
+			FSlgLinkSettings Items;
+			Items.Role = ESlgBindingRole::Sensor;
+			Items.Source = ESlgSensorSource::FillInput;
+			Items.Target = Boxes[0];
+			Items.bChangeTarget = true;
+			Items.Threshold = 80;
+			Items.OffThreshold = 90;
+			Report.Check(ConfigureLink(Id, Items, false, nullptr, NoDetail) == ESlgResult::BadNumber, TEXT("a margin on the wrong side is refused"));
+			Items.OffThreshold = 60;
+			Report.Check(ConfigureLink(Id, Items, false, nullptr, NoDetail) == ESlgResult::Ok, TEXT("a sensor with a margin: ON from 80, OFF below 60"));
+			Fill(0, 70);
+			const bool bLow = IsOn();
+			Fill(0, 80);
+			const bool bAtLimit = IsOn();
+			Fill(0, 60);
+			const bool bInside = IsOn();
+			Fill(0, 59);
+			const bool bUnder = IsOn();
+			Report.Check(!bLow && bAtLimit && bInside && !bUnder, TEXT("70 OFF, 80 ON, 60 still ON, 59 OFF"));
+
+			Items.bExact = true;
+			Items.OffThreshold = -1;
+			ConfigureLink(Id, Items, false, nullptr, NoDetail);
+			Fill(0, 80);
+			const bool bExactly = IsOn();
+			Fill(0, 81);
+			Report.Check(bExactly && !IsOn(), TEXT("exactly 80: 80 ON, 81 OFF"));
+
+			Items.bExact = false;
+			Items.bChangeTarget = false;
+			ConfigureLink(Id, Items, false, nullptr, NoDetail);
+			Fill(0, 90);
+			Fill(1, 30);
+			Report.Check(AddMachine(Id, Boxes[1], nullptr) == ESlgResult::Ok, TEXT("a second machine"));
+			Report.Check(AddMachine(Id, Boxes[1], nullptr) == ESlgResult::BadTarget, TEXT("the same machine twice is refused"));
+			const auto With = [this, Id, &Raw](ESlgCombine How)
+			{
+				FSlgBinding* Binding = FindBindingMutable(Id);
+				if (Binding != nullptr)
+				{
+					Binding->Combine = How;
+				}
+				return Raw();
+			};
+			Report.Check(With(ESlgCombine::Lowest) == 30 && With(ESlgCombine::Highest) == 90 && With(ESlgCombine::Total) == 120,
+				TEXT("90 and 30: lowest 30, highest 90, total 120"));
+			// A sign that shows the number of its sensor asks the wire, so a link that is not of a sign can stand in for it.
+			SpawnCable(Sensor, OutputB, 0, nullptr);
+			DrainPending();
+			FSlgBinding SignLink;
+			SignLink.Role = ESlgBindingRole::Actuator;
+			SignLink.ActuatorKind = ESlgActuatorKind::Sign;
+			SignLink.ComponentId = OutputB->GetPartId();
+			SignLink.SignMode = ESlgSignMode::Number;
+			Report.Check(SignWords(SignLink) == TEXT("120"), TEXT("a sign shows the number of its sensor"));
+			if (Boxes[0] != nullptr)
+			{
+				const FString First = Boxes[0]->GetName();
+				Report.Check(RemoveMachine(Id, First, nullptr) == ESlgResult::Ok && Raw() == 30, TEXT("taking the first one away leaves the second"));
+			}
+			Report.Check(Boxes[1] != nullptr && RemoveMachine(Id, Boxes[1]->GetName(), nullptr) == ESlgResult::BadTarget,
+				TEXT("the last machine cannot be taken away"));
+			AddMachine(Id, Boxes[0], nullptr);
+			Fill(0, 0);
+			Fill(1, 0);
+			Dismantle(Boxes[0]);
+			Report.Check(StatusOf(Id, 0) == ESlgPieceStatus::SomeGone && Raw() == 0, TEXT("a machine that is dismantled is told and skipped"));
+		}
+
 		// A sensor on the world, and the lever.
-		FSlgLinkSettings Clock;
-		Clock.Role = ESlgBindingRole::Sensor;
-		Clock.Source = ESlgSensorSource::Hour;
-		Clock.Threshold = 24;
+		FSlgLinkSettings HourSettings;
+		HourSettings.Role = ESlgBindingRole::Sensor;
+		HourSettings.Source = ESlgSensorSource::Hour;
+		HourSettings.Threshold = 24;
 		int64 Unused = 0;
-		Report.Check(ConfigureLink(Sensor->GetPartId(), Clock, false, nullptr, Unused) == ESlgResult::BadNumber, TEXT("hour 24 is refused"));
-		Clock.Threshold = 6;
-		Report.Check(ConfigureLink(Sensor->GetPartId(), Clock, false, nullptr, Unused) == ESlgResult::Ok, TEXT("a sensor reads the hour"));
+		Report.Check(ConfigureLink(Sensor->GetPartId(), HourSettings, false, nullptr, Unused) == ESlgResult::BadNumber, TEXT("hour 24 is refused"));
+		HourSettings.Threshold = 6;
+		Report.Check(ConfigureLink(Sensor->GetPartId(), HourSettings, false, nullptr, Unused) == ESlgResult::Ok, TEXT("a sensor reads the hour"));
 		Report.Check(SetLever(Lever->GetPartId(), true, nullptr) == ESlgResult::Ok && WireCount() >= WiresBefore, TEXT("the lever turns ON"));
 	}
 
@@ -265,9 +465,14 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 	DestroyDoomedCables();
 	ApplyPendingRestores();
 	Dismantle(SplitterBuilding);
+	for (AFGBuildable* Box : Boxes)
+	{
+		Dismantle(Box);
+	}
 	const slg::Netlist& After = Runtime->Sim.netlist();
 	Report.Check(After.components().size() == PartsBefore && After.wires().size() == WiresBefore && Bindings.Num() == BindingsBefore,
 		TEXT("parts, connections and links are as before the test"));
+	Report.Check(PartNames.Num() + BuildingNames.Num() == NamesBefore && Tests.Num() == 0, TEXT("no name and no trial is left behind"));
 
 	int32 LiveCables = 0;
 	for (const TWeakObjectPtr<ASatisfactoryLogicCable>& Entry : Cables)
@@ -319,13 +524,26 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSaveTest(bool bFinish)
 			Spawn(World, ASatisfactoryLogicGateNot::StaticClass(), 1, USatisfactoryLogicRecipeGateNot::StaticClass()));
 		ASatisfactoryLogicGate* Output = Cast<ASatisfactoryLogicGate>(
 			Spawn(World, ASatisfactoryLogicOutput::StaticClass(), 2, USatisfactoryLogicRecipeOutput::StaticClass()));
+		ASatisfactoryLogicGate* Pulse = Cast<ASatisfactoryLogicGate>(
+			Spawn(World, ASatisfactoryLogicPulse::StaticClass(), 3, USatisfactoryLogicRecipePulse::StaticClass()));
+		ASatisfactoryLogicGate* Sensor = Cast<ASatisfactoryLogicGate>(
+			Spawn(World, ASatisfactoryLogicSensor::StaticClass(), 4, USatisfactoryLogicRecipeSensor::StaticClass()));
 		DrainPending();
-		Report.Check(!IsGone(Lever) && !IsGone(Not) && !IsGone(Output), TEXT("three pieces for the save"));
+		Report.Check(!IsGone(Lever) && !IsGone(Not) && !IsGone(Output) && !IsGone(Pulse) && !IsGone(Sensor), TEXT("five pieces for the save"));
 		if (Report.Failed == 0)
 		{
 			Report.Check(SpawnCable(Lever, Not, 0, nullptr) == ESlgResult::Ok, TEXT("a cable from the lever to the NOT"));
 			Report.Check(SpawnCable(Not, Output, 0, nullptr) == ESlgResult::Ok, TEXT("a cable from the NOT to the output"));
 			DrainPending();
+			FSlgLinkSettings Settings;
+			Settings.Role = ESlgBindingRole::Sensor;
+			Settings.Source = ESlgSensorSource::Hour;
+			Settings.Threshold = 12;
+			Settings.OffThreshold = 7;
+			int64 Detail = 0;
+			Report.Check(SetPartName(Lever->GetPartId(), SavedName, nullptr) == ESlgResult::Ok, TEXT("a name for the lever"));
+			Report.Check(SetTimes(Pulse->GetPartId(), 123, 0, nullptr) == ESlgResult::Ok, TEXT("a pulse of 12.3 seconds"));
+			Report.Check(ConfigureLink(Sensor->GetPartId(), Settings, false, nullptr, Detail) == ESlgResult::Ok, TEXT("a sensor with a margin"));
 		}
 		Report.Lines.Add(TEXT("Now save, restart the server and run it with finish."));
 	}
@@ -345,7 +563,25 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSaveTest(bool bFinish)
 		{
 			bAllParts = bAllParts && Piece->GetPartId() > 0 && FindPiece(Piece->GetPartId()) == Piece;
 		}
-		Report.Check(Found.Num() == 3, TEXT("three pieces came back from the save"));
+		Report.Check(Found.Num() == 5, TEXT("five pieces came back from the save"));
+		for (const ASatisfactoryLogicGate* Piece : Found)
+		{
+			const int64 Id = Piece->GetPartId();
+			if (Piece->GetPieceKind() == ESlgPieceKind::Lever)
+			{
+				Report.Check(PartNameOf(Id) == SavedName, TEXT("the lever has its name"));
+			}
+			else if (Piece->GetPieceKind() == ESlgPieceKind::Pulse)
+			{
+				const slg::Spec* Spec = FindSpec(Runtime->Sim, Id);
+				Report.Check(Spec != nullptr && Spec->kind == slg::Kind::Pulse && Spec->p0 == 123, TEXT("the pulse has its time"));
+			}
+			else if (Piece->GetPieceKind() == ESlgPieceKind::Sensor)
+			{
+				const FSlgBinding* Binding = FindBinding(Id);
+				Report.Check(Binding != nullptr && Binding->Threshold == 12 && Binding->OffThreshold == 7, TEXT("the sensor has its margin"));
+			}
+		}
 		Report.Check(bAllParts, TEXT("each one still has its own part"));
 		Report.Check(FoundCables.Num() == 2, TEXT("two cables came back from the save"));
 		bool bLeverToNot = false;

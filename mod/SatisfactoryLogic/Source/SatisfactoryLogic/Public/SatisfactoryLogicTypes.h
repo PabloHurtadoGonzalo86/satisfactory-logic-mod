@@ -446,6 +446,10 @@ struct FSlgPartInfo
 	UPROPERTY()
 	TSubclassOf<AFGBuildable> TargetClass = nullptr;
 
+	/** 1.2: the server's own name of the (first) machine; empty when it is gone. */
+	UPROPERTY()
+	FString TargetKey;
+
 	/** 1.2: the machines of a sensor after the first one. */
 	UPROPERTY()
 	TArray<FSlgMachineInfo> MoreMachines;

@@ -50,9 +50,17 @@ namespace SlgText
 	FString RunStateSentence(ESlgResult RunState);
 
 	/** The line under the crosshair when a player looks at a piece. */
-	FText DescribePiece(ESlgPieceKind Kind, const FSlgPieceView& View);
+	FText DescribePiece(ESlgPieceKind Kind, const FSlgPieceView& View, const FSlgPieceNames& Names);
 	/** Two or three words over a piece: what it is, its setting, ON or OFF. */
-	FString ShortLabel(ESlgPieceKind Kind, const FSlgPieceView& View);
+	FString ShortLabel(ESlgPieceKind Kind, const FSlgPieceView& View, const FSlgPieceNames& Names);
+
+	/** 1.2: tenths of a second as "2.5", or "2,5" in Spanish. */
+	FString Seconds(int32 Tenths);
+	/** 1.2: the name of a part when it has one, and always its number: "Horno 1 #12" or "Sensor #12". */
+	FString PartTitle(const FSlgPartInfo& Part);
+	/** 1.2: the name of a machine, or the game's name of its kind. */
+	FString MachineTitle(const FString& Name, const UClass* BuildingClass);
+	FString CombineName(ESlgCombine Combine, bool bNumbers);
 
 	/** The game's own name of a building, in the language of the game. */
 	FString BuildingName(const UClass* BuildingClass);

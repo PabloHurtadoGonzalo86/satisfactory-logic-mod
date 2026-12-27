@@ -1,5 +1,6 @@
 ﻿#include "SatisfactoryLogicText.h"
 
+#include "SatisfactoryLogicKinds.h"
 #include "SatisfactoryLogicPieceParts.h"
 #include "Buildables/FGBuildable.h"
 #include "Internationalization/Culture.h"
@@ -112,6 +113,9 @@ FText SlgText::KindName(ESlgPieceKind Kind)
 	case ESlgPieceKind::Sensor: return Get(ESlgText::PieceSensor);
 	case ESlgPieceKind::Output: return Get(ESlgText::PieceOutput);
 	case ESlgPieceKind::Lever: return Get(ESlgText::PieceLever);
+	case ESlgPieceKind::Delay: return Get(ESlgText::PieceDelay);
+	case ESlgPieceKind::Clock: return Get(ESlgText::PieceClock);
+	case ESlgPieceKind::Pulse: return Get(ESlgText::PiecePulse);
 	case ESlgPieceKind::None: break;
 	}
 	return FText::GetEmpty();
@@ -132,6 +136,9 @@ FText SlgText::KindHelp(ESlgPieceKind Kind)
 	case ESlgPieceKind::Sensor: return Get(ESlgText::HelpSensor);
 	case ESlgPieceKind::Output: return Get(ESlgText::HelpOutput);
 	case ESlgPieceKind::Lever: return Get(ESlgText::HelpLever);
+	case ESlgPieceKind::Delay: return Get(ESlgText::HelpDelay);
+	case ESlgPieceKind::Clock: return Get(ESlgText::HelpClock);
+	case ESlgPieceKind::Pulse: return Get(ESlgText::HelpPulse);
 	case ESlgPieceKind::None: break;
 	}
 	return FText::GetEmpty();
@@ -146,6 +153,9 @@ ESlgPieceKind SlgText::KindOfPart(const FSlgPartInfo& Part)
 	case slg::Kind::Actuator: return ESlgPieceKind::Output;
 	case slg::Kind::Latch: return ESlgPieceKind::Latch;
 	case slg::Kind::Toggle: return ESlgPieceKind::Toggle;
+	case slg::Kind::Delay: return ESlgPieceKind::Delay;
+	case slg::Kind::Clock: return ESlgPieceKind::Clock;
+	case slg::Kind::Pulse: return ESlgPieceKind::Pulse;
 	case slg::Kind::Gate:
 		if (Part.P0 == 0)
 		{
@@ -175,11 +185,8 @@ FString SlgText::PartName(const FSlgPartInfo& Part)
 	switch (static_cast<slg::Kind>(Part.CoreKind))
 	{
 	case slg::Kind::Gate: return TEXT("XNOR");
-	case slg::Kind::Delay: return FString::Printf(TEXT("%s %d"), *Str(ESlgText::PartDelay), Part.P0);
 	case slg::Kind::Compare: return Str(ESlgText::PartCompare);
-	case slg::Kind::Clock: return Str(ESlgText::PartClock);
 	case slg::Kind::Edge: return Str(ESlgText::PartEdge);
-	case slg::Kind::Pulse: return Str(ESlgText::PartPulse);
 	case slg::Kind::Counter: return Str(ESlgText::PartCounter);
 	case slg::Kind::Random: return Str(ESlgText::PartRandom);
 	case slg::Kind::DLatch: return Str(ESlgText::PartDLatch);
@@ -252,6 +259,7 @@ FString SlgText::OutputName(ESlgActuatorKind Output)
 	case ESlgActuatorKind::Door: return Str(ESlgText::OutputDoor);
 	case ESlgActuatorKind::Recipe: return Str(ESlgText::OutputRecipe);
 	case ESlgActuatorKind::ChannelTx: return Str(ESlgText::OutputChannel);
+	case ESlgActuatorKind::Message: return Str(ESlgText::OutputMessage);
 	}
 	return FString();
 }
@@ -274,26 +282,85 @@ FString SlgText::UnitName(ESlgSensorSource Source)
 }
 
 /** "80 or more items": words, because signs like >= mean nothing to a beginner. */
-static FString LimitWords(ESlgSensorSource Source, int32 Threshold, bool bBelow)
+static FString LimitWords(ESlgSensorSource Source, int32 Threshold, bool bBelow, bool bExact, int32 OffThreshold)
 {
-	const FString Number = FString::Printf(TEXT("%d %s"), Threshold, *SlgText::UnitName(Source)).TrimEnd();
-	return SlgText::Fill(bBelow ? ESlgText::ModeBelow : ESlgText::ModeAtLeast, Number);
+	const auto Number = [Source](int32 Amount)
+	{
+		return FString::Printf(TEXT("%d %s"), Amount, *SlgText::UnitName(Source)).TrimEnd();
+	};
+	if (bExact)
+	{
+		return SlgText::Fill(ESlgText::ModeExactly, Number(Threshold));
+	}
+	FString Words = SlgText::Fill(bBelow ? ESlgText::ModeBelow : ESlgText::ModeAtLeast, Number(Threshold));
+	if (OffThreshold >= 0)
+	{
+		Words += TEXT(", ") + SlgText::Fill(bBelow ? ESlgText::ModeOffFrom : ESlgText::ModeOffBelow, Number(OffThreshold));
+	}
+	return Words;
+}
+
+FString SlgText::Seconds(int32 Tenths)
+{
+	return Tenths % 10 == 0 ? FString::FromInt(Tenths / 10)
+		: FString::Printf(TEXT("%d%s%d"), Tenths / 10, IsSpanish() ? TEXT(",") : TEXT("."), Tenths % 10);
+}
+
+/** " 2 s", " 1 s / 3 s" for a clock, or empty for any other piece. */
+static FString TimeWords(ESlgPieceKind Kind, int32 TimeA, int32 TimeB)
+{
+	if (TimeA <= 0 || (Kind != ESlgPieceKind::Delay && Kind != ESlgPieceKind::Pulse && Kind != ESlgPieceKind::Clock))
+	{
+		return FString();
+	}
+	const FString First = SlgText::Seconds(TimeA) + TEXT(" s");
+	return Kind != ESlgPieceKind::Clock ? First
+		: FString::Printf(TEXT("ON %s, OFF %s s"), *First, *SlgText::Seconds(TimeB));
+}
+
+FString SlgText::PartTitle(const FSlgPartInfo& Part)
+{
+	return FString::Printf(TEXT("%s #%lld"), Part.Name.IsEmpty() ? *PartName(Part) : *Part.Name, Part.Id);
+}
+
+FString SlgText::MachineTitle(const FString& Name, const UClass* BuildingClass)
+{
+	return Name.IsEmpty() ? BuildingName(BuildingClass) : Name;
+}
+
+FString SlgText::CombineName(ESlgCombine Combine, bool bNumbers)
+{
+	switch (Combine)
+	{
+	case ESlgCombine::Lowest: return Str(bNumbers ? ESlgText::CombineLowest : ESlgText::CombineAll);
+	case ESlgCombine::Highest: return Str(bNumbers ? ESlgText::CombineHighest : ESlgText::CombineAny);
+	case ESlgCombine::Total: return Str(ESlgText::CombineTotal);
+	}
+	return FString();
 }
 
 FString SlgText::SettingText(const FSlgPartInfo& Part)
 {
 	if (!Part.bHasLink)
 	{
-		return FString();
+		const ESlgPieceKind Kind = KindOfPart(Part);
+		return Kind == ESlgPieceKind::Clock ? TimeWords(Kind, Part.P1, Part.P0 - Part.P1) : TimeWords(Kind, Part.P0, 0);
 	}
 	if (Part.Link.Role == ESlgBindingRole::Actuator)
 	{
-		return OutputName(Part.Link.Output);
+		return Part.Link.Output == ESlgActuatorKind::Message
+			? Str(ESlgText::MessageText) + TEXT(": ") + Part.Link.MessageText : OutputName(Part.Link.Output);
 	}
 	FString Setting = SourceName(Part.Link.Source);
 	if (Part.Link.Threshold >= 0)
 	{
-		Setting += TEXT(", ") + LimitWords(Part.Link.Source, Part.Link.Threshold, Part.Link.bBelow);
+		Setting += TEXT(", ") + LimitWords(Part.Link.Source, Part.Link.Threshold, Part.Link.bBelow, Part.Link.bExact,
+			Part.Link.OffThreshold);
+	}
+	if (Part.MoreMachines.Num() > 0)
+	{
+		Setting += TEXT(", ") + Fill(ESlgText::MachineCount, FString::FromInt(Part.MoreMachines.Num() + 1)) + TEXT(": ")
+			+ CombineName(Part.Link.Combine, SlgKinds::UnitOf(Part.Link.Source) != ESlgUnit::None);
 	}
 	return Setting.TrimEnd();
 }
@@ -322,6 +389,8 @@ FString SlgText::StatusSentence(ESlgPieceStatus Status, ESlgPieceKind Kind, uint
 	case ESlgPieceStatus::NoNormalRule: return Str(ESlgText::StatusNoNormalRule);
 	case ESlgPieceStatus::PartFailed: return Str(ESlgText::StatusPartFailed);
 	case ESlgPieceStatus::Frozen: return Str(ESlgText::StatusFrozen);
+	case ESlgPieceStatus::NoBelt: return Str(ESlgText::StatusNoBelt);
+	case ESlgPieceStatus::SomeGone: return Str(ESlgText::StatusSomeGone);
 	}
 	return FString();
 }
@@ -356,16 +425,36 @@ FString SlgText::ResultSentence(ESlgResult Result, int64 Detail)
 	case ESlgResult::NoNormalRule: return Str(ESlgText::ResultNoNormalRule);
 	case ESlgResult::RateLimited: return Str(ESlgText::ResultRateLimited);
 	case ESlgResult::StaleView: return Str(ESlgText::ResultStaleView);
+	case ESlgResult::NameTaken: return Str(ESlgText::ResultNameTaken);
+	case ESlgResult::BadName: return Str(ESlgText::ResultBadName);
+	case ESlgResult::TooMany: return Str(ESlgText::ResultTooMany);
+	case ESlgResult::NotWired: return Str(ESlgText::ResultNotWired);
 	case ESlgResult::Refused: break;
 	}
 	// Also what a newer server answers and this client has no words for.
 	return Fill(ESlgText::ResultRefused, FString::FromInt(static_cast<int32>(Result)));
 }
 
-FString SlgText::ShortLabel(ESlgPieceKind Kind, const FSlgPieceView& View)
+FString SlgText::ShortLabel(ESlgPieceKind Kind, const FSlgPieceView& View, const FSlgPieceNames& Names)
 {
 	const bool bLinked = View.Status != ESlgPieceStatus::NoTarget && View.Status != ESlgPieceStatus::Starting;
 	FString Label = KindName(Kind).ToString();
+	if (!Names.Name.IsEmpty())
+	{
+		Label = Names.Name + TEXT(" - ") + Label;
+	}
+	if (const FString Times = TimeWords(Kind, View.TimeA, View.TimeB); !Times.IsEmpty())
+	{
+		Label += TEXT(" ") + Times;
+	}
+	if (!Names.TargetName.IsEmpty())
+	{
+		Label += TEXT(" [") + Names.TargetName + TEXT("]");
+	}
+	else if (View.Machines > 1)
+	{
+		Label += TEXT(" [") + Fill(ESlgText::MachineCount, FString::FromInt(View.Machines)) + TEXT("]");
+	}
 	if (Kind == ESlgPieceKind::Sensor && bLinked)
 	{
 		// The live number usually tells apart two sensors with the same setting on two machines.
@@ -378,16 +467,21 @@ FString SlgText::ShortLabel(ESlgPieceKind Kind, const FSlgPieceView& View)
 		FString Setting = View.Threshold >= 0 && bItems ? FString() : SourceName(View.Source);
 		if (View.Threshold >= 0)
 		{
-			Setting += (Setting.IsEmpty() ? TEXT("") : TEXT(", ")) + LimitWords(View.Source, View.Threshold, View.bBelow);
+			Setting += (Setting.IsEmpty() ? TEXT("") : TEXT(", ")) + LimitWords(View.Source, View.Threshold, View.bBelow,
+				View.bExact, View.OffThreshold);
 		}
 		Label += TEXT(" (") + Setting + TEXT(")");
+	}
+	if (View.bTesting)
+	{
+		Label += TEXT(" (") + Str(ESlgText::Trying) + TEXT(")");
 	}
 	return FString::Printf(TEXT("%s: %s"), *Label, *SlgTextLocal::StateName(View.Value));
 }
 
-FText SlgText::DescribePiece(ESlgPieceKind Kind, const FSlgPieceView& View)
+FText SlgText::DescribePiece(ESlgPieceKind Kind, const FSlgPieceView& View, const FSlgPieceNames& Names)
 {
-	FString Line = ShortLabel(Kind, View);
+	FString Line = ShortLabel(Kind, View, Names);
 	if (View.Raw >= 0 && Kind != ESlgPieceKind::Sensor)
 	{
 		Line += FString::Printf(TEXT(" (%d %s"), View.Raw, *UnitName(View.Source)).TrimEnd() + TEXT(")");

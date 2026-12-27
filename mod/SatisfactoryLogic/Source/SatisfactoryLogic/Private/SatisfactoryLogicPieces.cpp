@@ -62,11 +62,14 @@ namespace SlgPieceParts
 			return TwoInputs;
 		case ESlgPieceKind::Not:
 		case ESlgPieceKind::Toggle:
+		case ESlgPieceKind::Delay:
+		case ESlgPieceKind::Pulse:
 			return OneInput;
 		case ESlgPieceKind::Latch:
 			return LatchPorts;
 		case ESlgPieceKind::Sensor:
 		case ESlgPieceKind::Lever:
+		case ESlgPieceKind::Clock:
 			return OnlyOutput;
 		case ESlgPieceKind::Output:
 			return OnlyInput;
@@ -180,6 +183,75 @@ USatisfactoryLogicRecipeLever::USatisfactoryLogicRecipeLever()
 {
 	AddGateIngredients(mIngredients);
 	mProduct.Add(FItemAmount(USatisfactoryLogicDescLever::StaticClass(), 1));
+	mManufactoringDuration = 1.0f;
+	mProducedIn.Add(TSoftClassPtr<UObject>(FSoftObjectPath(VanillaBuildGunPath)));
+}
+
+ASatisfactoryLogicDelay::ASatisfactoryLogicDelay()
+{
+	ConfigureGate(TEXT("Retardo / Delay"),
+		TEXT("Passes its input on some seconds later. Choose the time in its window. | Pasa su entrada unos segundos después. Elige el tiempo en su ventana."),
+		ESlgPieceKind::Delay, VanillaPanelMeshPath);
+}
+
+USatisfactoryLogicDescDelay::USatisfactoryLogicDescDelay()
+{
+	mBuildableClass = ASatisfactoryLogicDelay::StaticClass();
+	mCategory = USatisfactoryLogicBuildCategory::StaticClass();
+	mSubCategories.Add(USatisfactoryLogicBuildSubCategory::StaticClass());
+	mMenuPriority = 13.0f;
+}
+
+USatisfactoryLogicRecipeDelay::USatisfactoryLogicRecipeDelay()
+{
+	AddGateIngredients(mIngredients);
+	mProduct.Add(FItemAmount(USatisfactoryLogicDescDelay::StaticClass(), 1));
+	mManufactoringDuration = 1.0f;
+	mProducedIn.Add(TSoftClassPtr<UObject>(FSoftObjectPath(VanillaBuildGunPath)));
+}
+
+ASatisfactoryLogicClock::ASatisfactoryLogicClock()
+{
+	ConfigureGate(TEXT("Reloj / Clock"),
+		TEXT("Turns ON and OFF by itself, over and over. Choose both times in its window. | Se enciende y se apaga solo, una y otra vez. Elige los dos tiempos en su ventana."),
+		ESlgPieceKind::Clock, VanillaPanelMeshPath);
+}
+
+USatisfactoryLogicDescClock::USatisfactoryLogicDescClock()
+{
+	mBuildableClass = ASatisfactoryLogicClock::StaticClass();
+	mCategory = USatisfactoryLogicBuildCategory::StaticClass();
+	mSubCategories.Add(USatisfactoryLogicBuildSubCategory::StaticClass());
+	mMenuPriority = 14.0f;
+}
+
+USatisfactoryLogicRecipeClock::USatisfactoryLogicRecipeClock()
+{
+	AddGateIngredients(mIngredients);
+	mProduct.Add(FItemAmount(USatisfactoryLogicDescClock::StaticClass(), 1));
+	mManufactoringDuration = 1.0f;
+	mProducedIn.Add(TSoftClassPtr<UObject>(FSoftObjectPath(VanillaBuildGunPath)));
+}
+
+ASatisfactoryLogicPulse::ASatisfactoryLogicPulse()
+{
+	ConfigureGate(TEXT("Pulso / Pulse"),
+		TEXT("Turns ON for some seconds each time its input turns ON. | Se pone en ON unos segundos cada vez que su entrada pasa a ON."),
+		ESlgPieceKind::Pulse, VanillaPanelMeshPath);
+}
+
+USatisfactoryLogicDescPulse::USatisfactoryLogicDescPulse()
+{
+	mBuildableClass = ASatisfactoryLogicPulse::StaticClass();
+	mCategory = USatisfactoryLogicBuildCategory::StaticClass();
+	mSubCategories.Add(USatisfactoryLogicBuildSubCategory::StaticClass());
+	mMenuPriority = 15.0f;
+}
+
+USatisfactoryLogicRecipePulse::USatisfactoryLogicRecipePulse()
+{
+	AddGateIngredients(mIngredients);
+	mProduct.Add(FItemAmount(USatisfactoryLogicDescPulse::StaticClass(), 1));
 	mManufactoringDuration = 1.0f;
 	mProducedIn.Add(TSoftClassPtr<UObject>(FSoftObjectPath(VanillaBuildGunPath)));
 }

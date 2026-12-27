@@ -3,6 +3,8 @@
 #include "SatisfactoryLogicBuildables.h"
 #include "SatisfactoryLogicHint.h"
 #include "SatisfactoryLogicSubsystem.h"
+#include "SatisfactoryLogicWindow.h"
+#include "Buildables/FGBuildable.h"
 #include "Engine/World.h"
 #include "FGPlayerController.h"
 #include "GameFramework/Pawn.h"
@@ -21,7 +23,8 @@ namespace SlgNetLocal
 	constexpr double SnapshotPauseSeconds = 1.0;
 	/** Values are unreliable: repeated now and then even when nothing changes, in case the last message was lost. */
 	constexpr double ValuesRepeatSeconds = 1.0;
-	constexpr int32 PartsPerChunk = 64;
+	/** Fewer than in 1.1: a part can carry names, a message and the machines of a sensor. */
+	constexpr int32 PartsPerChunk = 24;
 	constexpr int32 WiresPerChunk = 128;
 	constexpr int32 ChunksPerPush = 2;
 	constexpr int32 ValuesPerMessage = 1000;
@@ -76,6 +79,13 @@ bool USatisfactoryLogicNet::Server_SetLever_Validate(ASatisfactoryLogicGate*, in
 bool USatisfactoryLogicNet::Server_DeleteLoosePart_Validate(int64, int32) { return true; }
 bool USatisfactoryLogicNet::Server_ListTargets_Validate(ASatisfactoryLogicGate*, ESlgBindingRole, int32) { return true; }
 bool USatisfactoryLogicNet::Server_WatchCircuit_Validate(bool) { return true; }
+bool USatisfactoryLogicNet::Server_RenamePart_Validate(ASatisfactoryLogicGate*, int64, const FString&, int32) { return true; }
+bool USatisfactoryLogicNet::Server_RenameMachine_Validate(ASatisfactoryLogicGate*, int64, const FString&, const FString&, int32) { return true; }
+bool USatisfactoryLogicNet::Server_AddMachine_Validate(ASatisfactoryLogicGate*, int64, AFGBuildable*, int32) { return true; }
+bool USatisfactoryLogicNet::Server_RemoveMachine_Validate(ASatisfactoryLogicGate*, int64, const FString&, int32) { return true; }
+bool USatisfactoryLogicNet::Server_SetTimes_Validate(ASatisfactoryLogicGate*, int64, int32, int32, int32) { return true; }
+bool USatisfactoryLogicNet::Server_TestOutput_Validate(ASatisfactoryLogicGate*, int64, bool, int32) { return true; }
+bool USatisfactoryLogicNet::Server_Locate_Validate(int64, bool, const FString&, int32) { return true; }
 
 ASatisfactoryLogicSubsystem* USatisfactoryLogicNet::Admit(FRate& Rate, int32 MaxPerSecond, int32 RequestId)
 {
@@ -189,6 +199,76 @@ void USatisfactoryLogicNet::Server_ListTargets_Implementation(ASatisfactoryLogic
 		Logic->ListTargetsNear(Centre->GetActorLocation(), InRole, Targets);
 	}
 	Client_Targets(RequestId, Targets);
+}
+
+void USatisfactoryLogicNet::Server_RenamePart_Implementation(ASatisfactoryLogicGate* Piece, int64 PartId, const FString& Name,
+	int32 RequestId)
+{
+	if (ASatisfactoryLogicSubsystem* Logic = Admit(EditRate, MaxEditsPerSecond, RequestId))
+	{
+		Client_Result(RequestId, Logic->SetPartName(PartIdOf(Piece, PartId), Name, GetOwnerPlayerController()), 0);
+	}
+}
+
+void USatisfactoryLogicNet::Server_RenameMachine_Implementation(ASatisfactoryLogicGate* Piece, int64 PartId, const FString& Key,
+	const FString& Name, int32 RequestId)
+{
+	if (ASatisfactoryLogicSubsystem* Logic = Admit(EditRate, MaxEditsPerSecond, RequestId))
+	{
+		AFGBuildable* Machine = Logic->MachineOf(PartIdOf(Piece, PartId), Key);
+		Client_Result(RequestId, Logic->SetBuildingName(Machine, Name, GetOwnerPlayerController()), 0);
+	}
+}
+
+void USatisfactoryLogicNet::Server_AddMachine_Implementation(ASatisfactoryLogicGate* Piece, int64 PartId, AFGBuildable* Machine,
+	int32 RequestId)
+{
+	if (ASatisfactoryLogicSubsystem* Logic = Admit(EditRate, MaxEditsPerSecond, RequestId))
+	{
+		Client_Result(RequestId, Logic->AddMachine(PartIdOf(Piece, PartId), Machine, GetOwnerPlayerController()), 0);
+	}
+}
+
+void USatisfactoryLogicNet::Server_RemoveMachine_Implementation(ASatisfactoryLogicGate* Piece, int64 PartId, const FString& Key,
+	int32 RequestId)
+{
+	if (ASatisfactoryLogicSubsystem* Logic = Admit(EditRate, MaxEditsPerSecond, RequestId))
+	{
+		Client_Result(RequestId, Logic->RemoveMachine(PartIdOf(Piece, PartId), Key, GetOwnerPlayerController()), 0);
+	}
+}
+
+void USatisfactoryLogicNet::Server_SetTimes_Implementation(ASatisfactoryLogicGate* Piece, int64 PartId, int32 TimeA, int32 TimeB,
+	int32 RequestId)
+{
+	if (ASatisfactoryLogicSubsystem* Logic = Admit(EditRate, MaxEditsPerSecond, RequestId))
+	{
+		Client_Result(RequestId, Logic->SetTimes(PartIdOf(Piece, PartId), TimeA, TimeB, GetOwnerPlayerController()), 0);
+	}
+}
+
+void USatisfactoryLogicNet::Server_TestOutput_Implementation(ASatisfactoryLogicGate* Piece, int64 PartId, bool bOn, int32 RequestId)
+{
+	if (ASatisfactoryLogicSubsystem* Logic = Admit(EditRate, MaxEditsPerSecond, RequestId))
+	{
+		Client_Result(RequestId, Logic->TestOutput(PartIdOf(Piece, PartId), bOn, GetOwnerPlayerController()), 0);
+	}
+}
+
+void USatisfactoryLogicNet::Server_Locate_Implementation(int64 PartId, bool bMachine, const FString& Key, int32 RequestId)
+{
+	ASatisfactoryLogicSubsystem* Logic = Admit(TargetRate, MaxTargetListsPerSecond, RequestId);
+	if (Logic == nullptr)
+	{
+		return;
+	}
+	AActor* Thing = bMachine ? static_cast<AActor*>(Logic->MachineOf(PartId, Key)) : static_cast<AActor*>(Logic->FindPiece(PartId));
+	if (!IsValid(Thing))
+	{
+		Client_Result(RequestId, ESlgResult::BadTarget, 0);
+		return;
+	}
+	Client_Located(RequestId, Thing->GetActorLocation(), Thing);
 }
 
 void USatisfactoryLogicNet::TellResult(AFGPlayerController* Player, ESlgResult Result)
@@ -333,6 +413,22 @@ void USatisfactoryLogicNet::Client_Result_Implementation(int32 RequestId, ESlgRe
 void USatisfactoryLogicNet::Client_Targets_Implementation(int32 RequestId, const TArray<FSlgTargetInfo>& Targets)
 {
 	OnTargets.Broadcast(RequestId, Targets);
+}
+
+void USatisfactoryLogicNet::Locate(int64 PartId, bool bMachine, const FString& Key, const FString& Words)
+{
+	LocateRequest = NextRequestId();
+	LocateWords = Words;
+	Server_Locate(PartId, bMachine, Key, LocateRequest);
+}
+
+void USatisfactoryLogicNet::Client_Located_Implementation(int32 RequestId, const FVector& Place, AActor* Thing)
+{
+	if (RequestId == LocateRequest)
+	{
+		SatisfactoryLogicUi::Close(); // the mark is out there, behind the window
+		SatisfactoryLogicHint::Mark(Place, Thing, LocateWords);
+	}
 }
 
 void USatisfactoryLogicNet::Client_Snapshot_Implementation(int32 Revision, int32 ChunkIndex, int32 ChunkCount,

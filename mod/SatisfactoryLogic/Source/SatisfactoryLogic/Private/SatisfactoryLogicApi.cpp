@@ -1635,6 +1635,7 @@ void ASatisfactoryLogicSubsystem::BuildSnapshot(AFGPlayerController* Player, TAr
 			if (AFGBuildable* Building = TargetOf(*Binding); IsLive(Building))
 			{
 				Info.TargetName = NameOf(Building);
+				Info.TargetKey = Building->GetName();
 				Info.TargetClass = Building->GetClass();
 			}
 			for (const TObjectPtr<AFGBuildable>& More : Binding->MoreTargets)

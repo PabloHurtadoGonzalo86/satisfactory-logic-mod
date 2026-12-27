@@ -11,6 +11,7 @@
 #include "SatisfactoryLogicTypes.h"
 #include "SatisfactoryLogicNet.generated.h"
 
+class AFGBuildable;
 class AFGPlayerController;
 class ASatisfactoryLogicGate;
 class ASatisfactoryLogicSubsystem;
@@ -68,6 +69,38 @@ public:
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_ListTargets(ASatisfactoryLogicGate* Piece, ESlgBindingRole InRole, int32 RequestId);
 
+	// 1.2. A machine is named by its key (FSlgMachineInfo::Key), because one that is far away does not exist on the client;
+	// an empty key is the first machine of the link.
+
+	/** An empty name takes the name away. */
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_RenamePart(ASatisfactoryLogicGate* Piece, int64 PartId, const FString& Name, int32 RequestId);
+
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_RenameMachine(ASatisfactoryLogicGate* Piece, int64 PartId, const FString& Key, const FString& Name, int32 RequestId);
+
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_AddMachine(ASatisfactoryLogicGate* Piece, int64 PartId, AFGBuildable* Machine, int32 RequestId);
+
+	/** Here an empty key means every machine that is gone. */
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_RemoveMachine(ASatisfactoryLogicGate* Piece, int64 PartId, const FString& Key, int32 RequestId);
+
+	/** Tenths of a second. */
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_SetTimes(ASatisfactoryLogicGate* Piece, int64 PartId, int32 TimeA, int32 TimeB, int32 RequestId);
+
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_TestOutput(ASatisfactoryLogicGate* Piece, int64 PartId, bool bOn, int32 RequestId);
+
+	/** Where a piece is, or one of its machines. */
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_Locate(int64 PartId, bool bMachine, const FString& Key, int32 RequestId);
+
+	/** Thing is null when it is too far away to be on the client. */
+	UFUNCTION(Client, Reliable)
+	void Client_Located(int32 RequestId, const FVector& Place, AActor* Thing);
+
 	/** Renewed every few seconds while a window is open, so a client that vanishes stops costing anything. */
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_WatchCircuit(bool bOn);
@@ -94,6 +127,8 @@ public:
 	/** Client. */
 	const FSlgCircuitView& GetCircuit() const { return Circuit; }
 	int32 NextRequestId() { return ++LastRequestId; }
+	/** Asks where it is; the answer closes the window and marks the place with these words. */
+	void Locate(int64 PartId, bool bMachine, const FString& Key, const FString& Words);
 	FSlgOnResult OnResult;
 	FSlgOnTargets OnTargets;
 
@@ -139,4 +174,6 @@ private:
 	UPROPERTY(Transient)
 	FSlgCircuitView Incoming;
 	int32 LastRequestId = 0;
+	int32 LocateRequest = -1;
+	FString LocateWords;
 };

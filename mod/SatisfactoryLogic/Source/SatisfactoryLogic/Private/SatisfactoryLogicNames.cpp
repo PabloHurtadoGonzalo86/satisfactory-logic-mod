@@ -134,12 +134,8 @@ ESlgResult ASatisfactoryLogicSubsystem::SetBuildingName(AFGBuildable* Building, 
 	return ESlgResult::Ok;
 }
 
-AFGBuildable* ASatisfactoryLogicSubsystem::MachineOf(int64 PartId, AFGBuildable* Machine, const FString& Key) const
+AFGBuildable* ASatisfactoryLogicSubsystem::MachineOf(int64 PartId, const FString& Key) const
 {
-	if (IsLive(Machine))
-	{
-		return Machine;
-	}
 	const FSlgBinding* Binding = FindBinding(PartId);
 	if (Binding == nullptr)
 	{

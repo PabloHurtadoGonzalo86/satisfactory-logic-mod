@@ -7,6 +7,8 @@
 #include "SatisfactoryLogicWidgets.h"
 #include "SatisfactoryLogicWindow.h"
 #include "FGPlayerController.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
@@ -32,7 +34,33 @@ namespace SlgPartsPageLocal
 			{
 				InNet->OnResult.AddSP(this, &SSlgPartsPage::OnResult);
 			}
-			ChildSlot [ SAssignNew(Scroll, SScrollBox) ];
+			// The filter stays outside of what is drawn again on every change, so typing in it is never interrupted.
+			ChildSlot
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 12.0f, 0.0f)
+					[
+						SNew(SBox).WidthOverride(260.0f)
+						[
+							SNew(SEditableTextBox)
+							.HintText(SlgText::Get(ESlgText::FilterHint))
+							.OnTextChanged_Lambda([this](const FText& NewText) { Filter = NewText.ToString().TrimStartAndEnd(); })
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SCheckBox)
+						.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bOnlyProblems = State == ECheckBoxState::Checked; })
+						[
+							Text(SlgText::Str(ESlgText::OnlyProblems))
+						]
+					]
+				]
+				+ SVerticalBox::Slot().FillHeight(1.0f) [ SAssignNew(Scroll, SScrollBox) ]
+			];
 			Rebuild();
 		}
 
@@ -116,8 +144,7 @@ namespace SlgPartsPageLocal
 			FString About = SlgText::SettingText(Part);
 			if (Part.TargetClass != nullptr)
 			{
-				const FString Machine = Part.TargetName.IsEmpty() ? SlgText::BuildingName(Part.TargetClass.Get()) : Part.TargetName;
-				About = Machine + TEXT(": ") + About;
+				About = SlgText::MachineTitle(Part.TargetName, Part.TargetClass.Get()) + TEXT(": ") + About;
 			}
 			if (Part.Status != ESlgPieceStatus::Ok)
 			{
@@ -137,12 +164,22 @@ namespace SlgPartsPageLocal
 			}
 
 			const int64 Id = Part.Id;
+			FString Title = FString::Printf(TEXT("#%lld  "), Id) + SlgText::PartName(Part);
+			if (!Part.Name.IsEmpty())
+			{
+				Title = FString::Printf(TEXT("#%lld  "), Id) + Part.Name + TEXT(" (") + SlgText::PartName(Part) + TEXT(")");
+			}
+			FString Searched = Title + TEXT(" ") + About;
+			for (const FSlgMachineInfo& Machine : Part.MoreMachines)
+			{
+				Searched += TEXT(" ") + Machine.Name;
+			}
 			TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
-					SNew(SBox).WidthOverride(170.0f)
+					SNew(SBox).WidthOverride(200.0f)
 					[
-						Text(FString::Printf(TEXT("#%lld  %s"), Id, *SlgText::PartName(Part)), TextColor, 11, "Bold")
+						Text(Title, TextColor, 11, "Bold")
 					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -167,6 +204,20 @@ namespace SlgPartsPageLocal
 			[
 				Button(SlgText::Str(ESlgText::Open), [this, Id]() { OpenPart(Id); })
 			];
+			if (Part.bHasBuilding || !Part.TargetKey.IsEmpty())
+			{
+				// A part without a building has no place of its own; its machine has.
+				Row->AddSlot().AutoWidth().Padding(6.0f, 0.0f, 0.0f, 0.0f)
+				[
+					Button(SlgText::Str(ESlgText::Locate), [this, Id, bMachine = !Part.bHasBuilding, Words = SlgText::PartTitle(Part)]()
+					{
+						if (USatisfactoryLogicNet* Link = Net.Get())
+						{
+							Link->Locate(Id, bMachine, FString(), Words);
+						}
+					})
+				];
+			}
 			if (!Part.bHasBuilding && Part.bMayEdit)
 			{
 				const bool bAsking = AskingToDelete == Id;
@@ -176,6 +227,11 @@ namespace SlgPartsPageLocal
 						[this, Id]() { Delete(Id); }, bAsking)
 				];
 			}
+			Row->SetVisibility(TAttribute<EVisibility>::CreateLambda([this, Searched, bProblem = Part.Status != ESlgPieceStatus::Ok]()
+			{
+				const bool bShow = (bProblem || !bOnlyProblems) && (Filter.IsEmpty() || Searched.Contains(Filter));
+				return bShow ? EVisibility::Visible : EVisibility::Collapsed;
+			}));
 			return Row;
 		}
 
@@ -216,6 +272,8 @@ namespace SlgPartsPageLocal
 		TWeakObjectPtr<USatisfactoryLogicNet> Net;
 		TWeakObjectPtr<AFGPlayerController> Controller;
 		TSharedPtr<SScrollBox> Scroll;
+		FString Filter;
+		bool bOnlyProblems = false;
 		int32 ShownRevision = -1;
 		int64 AskingToDelete = 0;
 		FString Message;
