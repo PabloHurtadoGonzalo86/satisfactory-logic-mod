@@ -1,4 +1,4 @@
-# SatisfactoryLogic (plugin de Unreal, versión 1.1.0)
+# SatisfactoryLogic (plugin de Unreal, versión 1.2.0)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. Desde la 0.9
@@ -6,7 +6,15 @@ aporta además un Terminal y ocho puertas como edificios, con mallas del propio 
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
 
-**1.1.0 (26-dic-2026): circuitos a mano; sin compilar todavía; no instalada; sin probar en el juego.** Se colocan
+**1.2.0 (27-dic-2026): nombres, tiempos y sensores que no parpadean.** Las piezas y las máquinas tienen nombre (ventana,
+listas, etiquetas en el mundo y comandos: `/logic label`, `/logic name`). Tres piezas nuevas, Retardo, Reloj y Pulso, con
+un hito de Tier 0 («Timers», 10 de mineral de hierro). Un sensor puede tener dos límites (`>=80:60`), un número exacto
+(`=80`) y hasta 16 máquinas (`/logic also`, `/logic combine`). Un cartel puede enseñar el número de su sensor
+(`/logic show`) y una salida, escribir en el chat (`/logic actuator message`). La ventana prueba una salida 5 segundos y
+localiza piezas y máquinas. El guardado pasa a la versión 3: la 1.1.0 lo congela en vez de leerlo mal. Diseño en
+[v1.2](../../docs/design/v1.2-names-and-timers.md).
+
+**1.1.0 (26-dic-2026): circuitos a mano; probada en el juego el 26-dic-2026.** Se colocan
 piezas (Sensor, puertas, Palanca, Salida), se unen con **Cable lógico** en dos clics (bola = salida, cubo = entrada) y
 la tecla «usar» abre una ventana en español o inglés para elegir la máquina, el número y el lado del divisor. El
 Terminal enseña todas las piezas con su ON/OFF; la consola de la 1.0.0 sigue en la pestaña «Avanzado». Dos hitos

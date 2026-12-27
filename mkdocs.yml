@@ -65,9 +65,11 @@ nav:
   - Inicio: index.md
   - Estado del proyecto: estado.md
   - Hoja de ruta: roadmap.md
-  - Guía para jugadores (1.1): guia/guia-1.1.html
+  - Guía para jugadores (1.2): guia/guia-1.1.html
   - Publicar en ficsit.app: publicar-ficsit-app.md
+  - Notas de la 1.2.0: notas-1.2.0.md
   - Notas de la 1.1.0: notas-1.1.0.md
+  - Diseño de la 1.2: design/v1.2-names-and-timers.md
   - Diseño de la 1.1:
       - Circuitos fáciles: design/v1.1-easy-circuits.md
       - Enmiendas: design/v1.1-amendments.md

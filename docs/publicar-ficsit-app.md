@@ -18,7 +18,9 @@ bien. Base: [investigación de publicación](research/publishing-and-policy.md) 
   zips por plataforma. No hay `WindowsServer`: un servidor dedicado de Windows no podrá usarlo hasta que la CI lo
   compile.
 
-Los textos de la 1.1.0 están en [notas de la 1.1.0](notas-1.1.0.md).
+Los textos de la 1.2.0 están en [notas de la 1.2.0](notas-1.2.0.md). La 1.1.0 no llegó a subirse a ficsit.app
+(subidas en pausa desde el 21-dic-2026), así que al subir la 1.2.0 se añaden también sus
+[notas](notas-1.1.0.md).
 
 ## En ficsit.app
 
@@ -43,14 +45,16 @@ Los textos de la 1.1.0 están en [notas de la 1.1.0](notas-1.1.0.md).
 > **How it works**
 >
 > 1. A **Sensor** reads something: how full a machine or a container is, whether it is working, a battery, a docked train, the time of day...
-> 2. Gates (AND, OR, NOT, XOR, NAND, NOR, Latch, Toggle) combine the signals.
-> 3. A **Control** acts: a light, a machine on standby, a splitter, a power switch, a valve, a sign, a door...
+> 2. Gates (AND, OR, NOT, XOR, NAND, NOR, Latch, Toggle) and timers (Delay, Clock, Pulse) combine the signals.
+> 3. A **Control** acts: a light, a machine on standby, a splitter, a power switch, a valve, a sign, a door, a chat message...
+>
+> Give **names** to pieces and machines, read up to 16 machines with one sensor and set separate ON and OFF limits.
 >
 > Example: send the extra coal elsewhere only when all your coal generators hold 80 or more, and bring it back as soon as one drops below 60.
 >
-> **Good to know about 1.1.0:** the pieces and cables passed an automatic test on a dedicated server, including a save and a restart. Nobody has placed cables with the build gun or used the new window in a real game yet. Keep a copy of your save and please report problems on GitHub.
+> **Good to know about 1.2.0:** placing pieces and cables by hand and the piece window were used in a real game with 1.1.0. What is new in 1.2.0 (names, timers, several machines, limits) passed an automatic test on a dedicated server, including a save and a restart, but nobody has used its windows in a real game yet. Keep a copy of your save and please report problems on GitHub.
 >
-> **Unlocks:** ten Tier 0 HUB milestones, 10 Iron Ore each. The logic pieces cost 1-5 Iron Ore. They also make many vanilla buildings available early at a tiny Iron Ore cost: power switches, smart and programmable splitters, lights, fluid buffers, power storage, valves, pumps, signs, railways and trains, trucks, drones, the dimensional depot uploader, the AWESOME Sink and Shop, personnel elevators, door walls and the automated gate. Center and Side Door Walls also need 2 Iron Plate.
+> **Unlocks:** eleven Tier 0 HUB milestones, 10 Iron Ore each. The logic pieces cost 1-5 Iron Ore. They also make many vanilla buildings available early at a tiny Iron Ore cost: power switches, smart and programmable splitters, lights, fluid buffers, power storage, valves, pumps, signs, railways and trains, trucks, drones, the dimensional depot uploader, the AWESOME Sink and Shop, personnel elevators, door walls and the automated gate. Center and Side Door Walls also need 2 Iron Plate.
 >
 > **For advanced users:** the `/logic` chat command is still there, with signals 0-15, delays, comparators, clocks, counters, memory, named wireless channels and templates. A server admin can limit who may change circuits. The logic runs on the server, every 0.1 s.
 >
@@ -58,7 +62,7 @@ Los textos de la 1.1.0 están en [notas de la 1.1.0](notas-1.1.0.md).
 
 **AI disclosure**
 
-> The source code, documentation and tests of this mod were written with Claude (Anthropic), a generative AI, under the direction of the author. The logic core is checked in CI by unit, property, golden, mutation and fuzz tests. Version 1.1.0 was checked on a dedicated server with an automatic test; its cable tool and windows have not been tested in a real game yet.
+> The source code, documentation and tests of this mod were written with Claude (Anthropic), a generative AI, under the direction of the author. The logic core is checked in CI by unit, property, golden, mutation and fuzz tests. Version 1.2.0 was checked on a dedicated server with an automatic test; its new windows have not been tested in a real game yet.
 
 **Network use**
 
