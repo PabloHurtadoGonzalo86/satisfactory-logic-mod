@@ -122,6 +122,22 @@ namespace SlgPiecePageLocal
 		const FString& Typed(EBox Box) const { return TypedText[static_cast<int32>(Box)]; }
 		bool& IsChanged(EBox Box) { return bTypedChanged[static_cast<int32>(Box)]; }
 
+		/** The choices differ from what the server has until they are applied. */
+		void MarkEdited(bool bEditsDraft)
+		{
+			bDirty |= bEditsDraft;
+			DraftEdits += bEditsDraft ? 1 : 0;
+		}
+
+		/** A new request that saves a box; the text is kept to know if the player writes on before the answer. */
+		int32 RequestFor(EBox Box, USatisfactoryLogicNet& Link)
+		{
+			const int32 Index = static_cast<int32>(Box);
+			SentText[Index] = TypedText[Index];
+			BoxRequests[Index] = Link.NextRequestId();
+			return BoxRequests[Index];
+		}
+
 		bool IsTyping() const
 		{
 			for (const TSharedPtr<SEditableTextBox>& Box : Boxes)
@@ -149,7 +165,7 @@ namespace SlgPiecePageLocal
 				{
 					Typed(Box) = NewText.ToString();
 					IsChanged(Box) = true;
-					bDirty |= bEditsDraft;
+					MarkEdited(bEditsDraft);
 				})
 				.OnTextCommitted_Lambda([OnEnter](const FText&, ETextCommit::Type How)
 				{
@@ -210,9 +226,8 @@ namespace SlgPiecePageLocal
 		{
 			if (USatisfactoryLogicNet* Link = Net.Get())
 			{
-				BoxRequests[static_cast<int32>(EBox::PartName)] = Link->NextRequestId();
-				Link->Server_RenamePart(Piece.Get(), PartId(), Typed(EBox::PartName),
-					BoxRequests[static_cast<int32>(EBox::PartName)]);
+				const int32 Request = RequestFor(EBox::PartName, *Link);
+				Link->Server_RenamePart(Piece.Get(), PartId(), Typed(EBox::PartName), Request);
 			}
 		}
 
@@ -220,9 +235,8 @@ namespace SlgPiecePageLocal
 		{
 			if (USatisfactoryLogicNet* Link = Net.Get())
 			{
-				BoxRequests[static_cast<int32>(EBox::MachineName)] = Link->NextRequestId();
-				Link->Server_RenameMachine(Piece.Get(), PartId(), MachineNameKey, Typed(EBox::MachineName),
-					BoxRequests[static_cast<int32>(EBox::MachineName)]);
+				const int32 Request = RequestFor(EBox::MachineName, *Link);
+				Link->Server_RenameMachine(Piece.Get(), PartId(), MachineNameKey, Typed(EBox::MachineName), Request);
 			}
 		}
 
@@ -273,8 +287,9 @@ namespace SlgPiecePageLocal
 			USatisfactoryLogicNet* Link = Net.Get();
 			if (Link != nullptr && WhatTimesMiss(TimeA, TimeB).IsEmpty())
 			{
-				BoxRequests[static_cast<int32>(EBox::TimeA)] = Link->NextRequestId();
-				Link->Server_SetTimes(Piece.Get(), PartId(), TimeA, TimeB, BoxRequests[static_cast<int32>(EBox::TimeA)]);
+				const int32 Request = RequestFor(EBox::TimeA, *Link);
+				SentText[static_cast<int32>(EBox::TimeB)] = Typed(EBox::TimeB); // both boxes go in one request
+				Link->Server_SetTimes(Piece.Get(), PartId(), TimeA, TimeB, Request);
 			}
 		}
 
@@ -650,6 +665,7 @@ namespace SlgPiecePageLocal
 			Settings.bExact = Number >= 0 && Compare == ECompare::Exactly;
 			Settings.MessageText = Draft.Output == ESlgActuatorKind::Message ? Typed(EBox::Message) : FString();
 			ConfigureRequest = Link->NextRequestId();
+			SentEdits = DraftEdits;
 			Link->Server_Configure(Piece.Get(), PartId(), Settings, bTakeOver, ConfigureRequest);
 		}
 
@@ -665,7 +681,8 @@ namespace SlgPiecePageLocal
 			{
 				if (Result == ESlgResult::Ok)
 				{
-					bDirty = false; // the next snapshot is the truth again
+					// The next snapshot is the truth again, unless the player went on choosing before this answer came.
+					bDirty = DraftEdits != SentEdits;
 				}
 				else if (Result == ESlgResult::TargetBusy)
 				{
@@ -676,10 +693,11 @@ namespace SlgPiecePageLocal
 			{
 				if (RequestId == BoxRequests[Box] && Result == ESlgResult::Ok)
 				{
-					bTypedChanged[Box] = false; // saved: the next snapshot fills the box again
+					// Saved: the next snapshot fills the box again, unless the player wrote on before this answer came.
+					bTypedChanged[Box] = !TypedText[Box].Equals(SentText[Box]); // Equals, as != takes a and A for the same
 					if (static_cast<EBox>(Box) == EBox::TimeA)
 					{
-						IsChanged(EBox::TimeB) = false;
+						IsChanged(EBox::TimeB) = !Typed(EBox::TimeB).Equals(SentText[static_cast<int32>(EBox::TimeB)]);
 					}
 				}
 			}
@@ -714,7 +732,7 @@ namespace SlgPiecePageLocal
 		{
 			Message.Reset();
 			BusyWith = 0;
-			bDirty |= bEditsDraft;
+			MarkEdited(bEditsDraft);
 			Action();
 			Rebuild();
 		}
@@ -1600,8 +1618,12 @@ namespace SlgPiecePageLocal
 		bool bWorld = false;
 		ECompare Compare = ECompare::Any;
 		bool bDirty = false;
+		/** Counts the changes of the draft, and how many there were when it was last sent. */
+		int32 DraftEdits = 0;
+		int32 SentEdits = 0;
 
 		FString TypedText[BoxCount];
+		FString SentText[BoxCount];
 		/** The machine the name box is about. */
 		FString MachineNameKey;
 		/** Typed and not saved yet. */

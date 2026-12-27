@@ -475,6 +475,12 @@ void ASatisfactoryLogicSubsystem::EnsurePart(ASatisfactoryLogicGate* Piece)
 	{
 		Piece->bPartFailed = true;
 		Piece->SetPartId(0);
+		if (bOldPartGone)
+		{
+			// Nothing has that number any more: its name would stay taken for ever.
+			PartOwners.RemoveAll([OldId](const FSlgPartOwner& Entry) { return Entry.ComponentId == OldId; });
+			PartNames.RemoveAll([OldId](const FSlgPartName& Entry) { return Entry.ComponentId == OldId; });
+		}
 		UE_LOG(LogSatisfactoryLogic, Warning, TEXT("[SATLOGIC] event=PieceFailed piece=%s status=%s"), *Piece->GetName(),
 			StatusName(Status));
 		return;
