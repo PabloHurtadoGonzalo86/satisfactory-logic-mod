@@ -1,15 +1,17 @@
 # Satisfactory Logic
 
-**Lógica digital estilo Redstone para Satisfactory** (nombre de trabajo). Un mod con señales de 4 bits (un valor
-0–15 por cable, la información de un dígito hexadecimal), cables, puertas, memoria, relojes, sensores y actuadores,
-sobre un simulador determinista de tiempo discreto. Esta web explica la teoría matemática, el diseño y la implementación, y se actualiza con cada
-avance del proyecto.
+**English.** A mod for Satisfactory that lets your factory make its own decisions: sensors, gates, timers and controls,
+joined with cables and set up in a window, in English or Spanish.
+[Player guide](guia/guide-en.html) ·
+[Download](https://github.com/PabloHurtadoGonzalo86/satisfactory-logic-mod/releases/latest) ·
+[About the project](https://github.com/PabloHurtadoGonzalo86/satisfactory-logic-mod#readme).
+The technical pages of this site are in Spanish only for now.
 
-!!! warning "Estado: borrador de trabajo"
-    El mod todavía no existe: hoy hay teoría verificada, una especificación completa del núcleo y la
-    investigación que la respalda. El núcleo del simulador (C++ sin Unreal) está implementado y en revisión, y el adaptador
-    de Unreal vendrá después. Nada de esto está publicado en ficsit.app. Lo único publicado es un mod aparte de
-    solo recetas, [Circuitry: Iron Ore Recipes](https://ficsit.app/mod/CircuitryIronOre).
+**Español.** Un mod para Satisfactory que hace que tu fábrica decida sola: sensores, puertas, tiempos y controles, unidos
+con cables y ajustados en una ventana, en español o en inglés.
+[Guía para jugadores](guia/guia-1.1.html) ·
+[Descargar](https://github.com/PabloHurtadoGonzalo86/satisfactory-logic-mod/releases/latest) ·
+[Sobre el proyecto](https://github.com/PabloHurtadoGonzalo86/satisfactory-logic-mod/blob/main/README.es.md).
 
 ## Por dónde empezar
 
@@ -17,7 +19,7 @@ avance del proyecto.
 | --- | --- |
 | Saber qué está hecho y qué falta | [Estado del proyecto](estado.md) |
 | Aprender la teoría desde cero (binario, puertas, memoria, relojes, máquinas de estado) | [Teoría](theory/README.md) |
-| Ver cómo funcionará exactamente el simulador | [Especificación](spec/01-semantica.md) |
+| Ver cómo funciona exactamente el simulador | [Especificación](spec/01-semantica.md) |
 | Saber por qué se decidió cada cosa | [Decisiones](decisions/0001-decisiones-iniciales.md) |
 | Comprobar de dónde sale cada afirmación | [Investigación](research/README.md) |
 | Ver qué errores encontró la revisión independiente de la teoría | [Revisión](review/theory-review-20261013.md) |
