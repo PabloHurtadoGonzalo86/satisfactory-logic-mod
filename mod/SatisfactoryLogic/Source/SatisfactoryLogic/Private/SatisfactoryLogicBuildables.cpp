@@ -286,6 +286,12 @@ void ASatisfactoryLogicGate::SetView(const FSlgPieceView& InView)
 	OnRep_View();
 }
 
+bool FSlgPieceNames::operator==(const FSlgPieceNames& Other) const
+{
+	return Name.Equals(Other.Name, ESearchCase::CaseSensitive) && TargetName.Equals(Other.TargetName, ESearchCase::CaseSensitive)
+		&& TargetClass.Get() == Other.TargetClass.Get() && Machines == Other.Machines && MachineNames == Other.MachineNames;
+}
+
 void ASatisfactoryLogicGate::SetNames(const FSlgPieceNames& InNames)
 {
 	Names = InNames;

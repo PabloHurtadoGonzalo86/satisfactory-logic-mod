@@ -693,6 +693,7 @@ void ASatisfactoryLogicSubsystem::OnCableDismantled(ASatisfactoryLogicCable* Cab
 	{
 		return;
 	}
+	EndTest(To->GetPartId());
 	slg::EditBatch Batch = Runtime->Sim.newBatch();
 	Batch.disconnect(MakePin(From->GetPartId(), slg::kOut), MakePin(To->GetPartId(), Cable->GetToPin()));
 	if (Runtime->Driver->apply(Batch) == slg::Status::Ok)
@@ -725,6 +726,7 @@ void ASatisfactoryLogicSubsystem::OnPieceDismantled(ASatisfactoryLogicGate* Piec
 	{
 		return; // no part, or another piece owns that number
 	}
+	EndTest(PartId);
 	slg::EditBatch Batch = Runtime->Sim.newBatch();
 	Batch.remove(static_cast<slg::ComponentId>(PartId));
 	if (Runtime->Driver->apply(Batch) == slg::Status::Ok)
@@ -883,6 +885,7 @@ ESlgResult ASatisfactoryLogicSubsystem::Disconnect(int64 PartId, uint8 InPin, AF
 	{
 		return ESlgResult::BadPin;
 	}
+	EndTest(PartId);
 	bool bFound = false;
 	if (ASatisfactoryLogicGate* Piece = FindPiece(PartId))
 	{
@@ -927,6 +930,7 @@ ESlgResult ASatisfactoryLogicSubsystem::Disconnect(int64 PartId, uint8 InPin, AF
 
 void ASatisfactoryLogicSubsystem::RemoveLinkOnly(int64 PartId)
 {
+	EndTest(PartId);
 	if (const FSlgBinding* Binding = FindBinding(PartId))
 	{
 		ReleaseBinding(*Binding);
@@ -954,6 +958,7 @@ ESlgResult ASatisfactoryLogicSubsystem::ConfigureLink(int64 PartId, const FSlgLi
 	{
 		return ESlgResult::WrongKind;
 	}
+	EndTest(PartId);
 	const FSlgBinding* Old = FindBinding(PartId);
 
 	// 1. The machine.
@@ -1216,6 +1221,7 @@ ESlgResult ASatisfactoryLogicSubsystem::DeleteLoosePart(int64 PartId, AFGPlayerC
 	{
 		return ESlgResult::WrongKind; // dismantle the building
 	}
+	EndTest(PartId);
 	slg::EditBatch Batch = Runtime->Sim.newBatch();
 	Batch.remove(static_cast<slg::ComponentId>(PartId));
 	if (Runtime->Driver->apply(Batch) != slg::Status::Ok)
@@ -1262,6 +1268,7 @@ ESlgResult ASatisfactoryLogicSubsystem::AddMachine(int64 PartId, AFGBuildable* B
 	}
 	Binding->MoreTargets.Add(Building);
 	Binding->bHeldOn = false;
+	Binding->LastReading = -1; // the next reading is a start, not a change
 	++ViewRevision;
 	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=MachineAdded part=%lld%s player=%s"), PartId, *DescribeBinding(*Binding),
 		*PlayerLabel(Player));
@@ -1287,7 +1294,7 @@ ESlgResult ASatisfactoryLogicSubsystem::RemoveMachine(int64 PartId, const FStrin
 	{
 		const bool bTake = Key.IsEmpty() ? !IsLive(Machine.Get()) : IsValid(Machine.Get()) && Machine->GetName() == Key;
 		Taken += bTake ? 1 : 0;
-		if (!bTake)
+		if (!bTake && IsLive(Machine.Get())) // the ones that are gone go too: one of them must not be all that is left
 		{
 			Left.Add(Machine);
 		}
@@ -1300,6 +1307,7 @@ ESlgResult ASatisfactoryLogicSubsystem::RemoveMachine(int64 PartId, const FStrin
 	Left.RemoveAt(0);
 	Binding->MoreTargets = MoveTemp(Left);
 	Binding->bHeldOn = false;
+	Binding->LastReading = -1;
 	++ViewRevision;
 	UE_LOG(LogSatisfactoryLogic, Display, TEXT("[SATLOGIC] event=MachineRemoved part=%lld%s player=%s"), PartId, *DescribeBinding(*Binding),
 		*PlayerLabel(Player));
@@ -1359,10 +1367,13 @@ ESlgResult ASatisfactoryLogicSubsystem::TestOutput(int64 PartId, bool bOn, AFGPl
 	{
 		return ESlgResult::NotWired;
 	}
+	EndTest(PartId); // a second try starts from what the circuit wants, too
+	FSlgOutputTest Test;
+	Test.bWasOn = Binding->bWasOn;
+	Test.bMessageSent = Binding->bMessageSent;
 	Binding->bWasOn = false; // a fuse and a message act on the change to ON
 	Binding->bMessageSent = false;
 	Binding->LastWriteSeconds = -1.0;
-	FSlgOutputTest Test;
 	Test.Value = bOn ? 15 : 0;
 	Test.EndsAt = GetWorld()->GetTimeSeconds() + TestSeconds;
 	Tests.Add(PartId, Test);
@@ -1547,12 +1558,14 @@ void ASatisfactoryLogicSubsystem::UpdateViews()
 				Names.TargetName = NameOf(Building);
 				Names.TargetClass = Building->GetClass();
 				Names.Machines.Add(Building);
+				Names.MachineNames.Add(Names.TargetName);
 			}
 			for (const TObjectPtr<AFGBuildable>& More : Binding->MoreTargets)
 			{
 				if (IsLive(More.Get()))
 				{
 					Names.Machines.Add(More);
+					Names.MachineNames.Add(NameOf(More.Get()));
 				}
 			}
 			View.Machines = static_cast<uint8>(FMath::Min(Names.Machines.Num(), 255));

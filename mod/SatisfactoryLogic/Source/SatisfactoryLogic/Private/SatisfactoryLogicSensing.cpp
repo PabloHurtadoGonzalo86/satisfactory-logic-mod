@@ -85,7 +85,11 @@ bool ASatisfactoryLogicSubsystem::ReadSensor(const FSlgBinding& Binding, uint8& 
 	{
 		*OutRaw = Raw;
 	}
-	if (Binding.Threshold < 0 || Raw < 0)
+	if (Binding.Threshold < 0 && Binding.Combine == ESlgCombine::Total && Binding.Scale > 0 && Raw >= 0)
+	{
+		OutValue = static_cast<uint8>(FMath::Clamp<int64>(Raw / Binding.Scale, 0, 15)); // of the sum, not the sum of each
+	}
+	else if (Binding.Threshold < 0 || Raw < 0)
 	{
 		OutValue = static_cast<uint8>(FMath::Clamp<int64>(Level, 0, 15));
 	}
@@ -119,6 +123,8 @@ void ASatisfactoryLogicSubsystem::RunTests()
 		{
 			// The core delivers its own value in this same call. A splitter with nothing wired gets its rules back there too.
 			Binding->LastSignText.Reset();
+			Binding->bWasOn = It.Value().bWasOn;
+			Binding->bMessageSent = It.Value().bMessageSent;
 			Runtime->Driver->resync(static_cast<slg::ComponentId>(It.Key()));
 			++ViewRevision;
 			It.RemoveCurrent();
@@ -129,6 +135,52 @@ void ASatisfactoryLogicSubsystem::RunTests()
 			It.Value().bWritten = WriteActuator(*Binding, It.Value().Value, true);
 			Binding->bDeferred = false;
 		}
+	}
+}
+
+void ASatisfactoryLogicSubsystem::EndTest(int64 PartId)
+{
+	const FSlgOutputTest* Found = Tests.Find(PartId);
+	if (Found == nullptr)
+	{
+		return;
+	}
+	const FSlgOutputTest Test = *Found;
+	Tests.Remove(PartId);
+	++ViewRevision;
+	FSlgBinding* Binding = FindBindingMutable(PartId);
+	if (Runtime == nullptr || Binding == nullptr || Binding->Role != ESlgBindingRole::Actuator)
+	{
+		return;
+	}
+	const bool bActsOnRise = Binding->ActuatorKind == ESlgActuatorKind::FuseReset || Binding->ActuatorKind == ESlgActuatorKind::Message;
+	if (Test.bWritten && !bActsOnRise)
+	{
+		Binding->LastWriteSeconds = -1.0;
+		Binding->LastSignText.Reset();
+		if (Binding->ActuatorKind == ESlgActuatorKind::Sign && Binding->SignMode != ESlgSignMode::Signal)
+		{
+			WriteSign(*Binding, SignWords(*Binding));
+		}
+		else
+		{
+			const std::optional<slg::Signal> Value = Runtime->Sim.outputOf(static_cast<slg::ComponentId>(PartId));
+			WriteActuator(*Binding, Value.has_value() ? static_cast<uint8>(*Value) : uint8(0), true);
+			Binding->bDeferred = false;
+		}
+	}
+	Binding->bWasOn = Test.bWasOn;
+	Binding->bMessageSent = Test.bMessageSent;
+	Runtime->Driver->resync(static_cast<slg::ComponentId>(PartId));
+}
+
+void ASatisfactoryLogicSubsystem::EndAllTests()
+{
+	TArray<int64> Parts;
+	Tests.GetKeys(Parts);
+	for (const int64 PartId : Parts)
+	{
+		EndTest(PartId);
 	}
 }
 

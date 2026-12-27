@@ -200,6 +200,7 @@ void ASatisfactoryLogicSubsystem::PreSaveGame_Implementation(int32 saveVersion, 
 	// Both blobs in the same instant, between factory calls (spec 02 section 7.6). A frozen world keeps its blob.
 	if (Runtime != nullptr && !bFrozen)
 	{
+		EndAllTests(); // a try is not part of the world
 		SimulatorBlob = ToArray(Runtime->Sim.encode());
 		DriverBlob = ToArray(Runtime->Driver->encode());
 		LogicSaveVersion = CurrentLogicSaveVersion;
@@ -498,7 +499,9 @@ bool ASatisfactoryLogicSubsystem::ReadOne(const FSlgBinding& Binding, AFGBuildab
 			// history has filled up.
 			FPowerCircuitStats Stats;
 			Circuit->GetStats(Stats);
-			SetRaw(PercentOf(Stats.PowerConsumed, Stats.PowerProductionCapacity));
+			// Use without any capacity counts as overloaded, as PercentReading does.
+			SetRaw(Stats.PowerConsumed > 0.0f && Stats.PowerProductionCapacity <= 0.0f ? 1000
+				: PercentOf(Stats.PowerConsumed, Stats.PowerProductionCapacity));
 			OutValue = PercentReading(Stats.PowerConsumed, Stats.PowerProductionCapacity, Binding.Threshold,
 				Binding.bBelowThreshold);
 			return true;
@@ -1989,6 +1992,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			}
 			Link->Combine = bTotal ? ESlgCombine::Total : (Word == TEXT("highest") ? ESlgCombine::Highest : ESlgCombine::Lowest);
 			Link->bHeldOn = false;
+			Link->LastReading = -1;
 		}
 		else
 		{
@@ -2796,6 +2800,8 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 				return Out;
 			}
 		}
+		EndTest(static_cast<int64>(PinA.component));
+		EndTest(static_cast<int64>(PinB.component));
 		slg::EditBatch Batch = Sim.newBatch();
 		if (Verb == TEXT("connect"))
 		{
@@ -2840,6 +2846,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(FString::Printf(TEXT("#%d is a placed building: dismantle it to remove it."), Id));
 			return Out;
 		}
+		EndTest(Id);
 		slg::EditBatch Batch = Sim.newBatch();
 		Batch.remove(static_cast<slg::ComponentId>(Id));
 		if (Apply(Batch))
@@ -3025,6 +3032,7 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(TEXT("This removes every part, connection and link. Type /logic clear confirm"));
 			return Out;
 		}
+		EndAllTests();
 		slg::EditBatch Batch = Sim.newBatch();
 		for (const auto& Entry : Sim.netlist().components())
 		{
@@ -3129,6 +3137,22 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 		{
 			// The line first: a part that cannot be written gets no %k, so the numbers after it stay right.
 			const FSlgBinding* Binding = FindBinding(static_cast<int64>(Entry.first));
+			FSlgBinding WithoutGone;
+			if (Binding != nullptr && Binding->MoreTargets.Num() > 0)
+			{
+				// The machines that are gone are not worth a refusal while the sensor goes on with the others.
+				TArray<TObjectPtr<AFGBuildable>> Machines = { Binding->Target };
+				Machines.Append(Binding->MoreTargets);
+				Machines.RemoveAll([](const TObjectPtr<AFGBuildable>& Machine) { return !IsLive(Machine.Get()); });
+				if (Machines.Num() > 0)
+				{
+					WithoutGone = *Binding;
+					WithoutGone.Target = Machines[0];
+					Machines.RemoveAt(0);
+					WithoutGone.MoreTargets = MoveTemp(Machines);
+					Binding = &WithoutGone;
+				}
+			}
 			bool bNamed = true;
 			const FString Line = Binding != nullptr ? LinkCommand(*Binding, bNamed) : SpecCommand(Entry.second);
 			if (Line.IsEmpty())
@@ -3325,10 +3349,13 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			const bool bGrew = Sim.netlist().nextId() != NextBefore;
 			const int64 NewId = bMakes && bGrew ? static_cast<int64>(NextBefore) : 0;
 			bool bDone = bMakes ? NewId > 0 : true;
+			// These answer with names that a player chose, so only the start of the answer says anything.
+			const FString LineVerb = LineArgs.Num() > 0 ? LineArgs[0].ToLower() : FString();
+			const bool bNames = LineVerb == TEXT("label") || LineVerb == TEXT("also") || LineVerb == TEXT("combine") || LineVerb == TEXT("show");
 			for (const FString& ReplyLine : Reply)
 			{
 				if (!bMakes && (ReplyLine.StartsWith(TEXT("Refused")) || ReplyLine.StartsWith(TEXT("Usage"))
-					|| ReplyLine.Contains(TEXT("belongs to")) || ReplyLine.Contains(TEXT("only an admin"))
+					|| (!bNames && ReplyLine.Contains(TEXT("belongs to"))) || (!bNames && ReplyLine.Contains(TEXT("only an admin")))
 					|| ReplyLine.Contains(TEXT("is not a const")) || ReplyLine.StartsWith(TEXT("Only server admins"))))
 				{
 					bDone = false;

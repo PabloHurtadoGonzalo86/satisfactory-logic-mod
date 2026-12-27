@@ -5,6 +5,7 @@
 //   SatLogic.SelfTest          builds, checks and removes everything in one go
 //   SatLogic.SelfTest keep     leaves a small circuit behind; then save and restart the server
 //   SatLogic.SelfTest finish   checks that circuit after the restart and removes it
+//   SatLogic.SelfTest list     changes nothing, so it also runs with players: every part, its link, its wires and its value
 
 #include "SatisfactoryLogicSubsystem.h"
 
@@ -17,6 +18,7 @@
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableSplitterSmart.h"
 #include "Buildables/FGBuildableStorage.h"
+#include "Buildables/FGCentralStorageContainer.h"
 #include "Engine/World.h"
 #include "FGBuildableSubsystem.h"
 #include "FGDismantleInterface.h"
@@ -132,6 +134,8 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 	const size_t PartsBefore = Runtime->Sim.netlist().components().size();
 	const size_t WiresBefore = Runtime->Sim.netlist().wires().size();
 	const int32 BindingsBefore = Bindings.Num();
+	// Names of machines that are gone are cleaned up by the next naming, which would look like a loss here.
+	BuildingNames.RemoveAll([](const FSlgBuildingName& Entry) { return !IsValid(Entry.Building.Get()); });
 	const int32 NamesBefore = PartNames.Num() + BuildingNames.Num();
 	const auto WireCount = [this]() { return Runtime->Sim.netlist().wires().size(); };
 
@@ -311,6 +315,11 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 			FSlgBinding* Binding = FindBindingMutable(Id);
 			Report.Check(!Tests.Contains(Id) && Binding != nullptr && WriteActuator(*Binding, 0) && AllGoTo(Tried, 2),
 				TEXT("and has its own rule again afterwards"));
+			TestOutput(Id, true, nullptr);
+			RunTests();
+			const bool bTrying = AllGoTo(Tried, 0);
+			EndAllTests(); // what a save, an unplugged cable or a new choice does in the middle
+			Report.Check(bTrying && Tests.Num() == 0 && AllGoTo(Tried, 2), TEXT("a trial that is cut short puts the splitter back at once"));
 		}
 
 		// 1.2: a message. Nobody is connected, so nobody reads it.
@@ -332,7 +341,8 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 		UClass* BoxClass = nullptr;
 		for (const AFGBuildable* Building : ListUsableBuildings())
 		{
-			BoxClass = BoxClass == nullptr && Building->IsA<AFGBuildableStorage>() ? Building->GetClass() : BoxClass;
+			BoxClass = BoxClass == nullptr && Building->IsA<AFGBuildableStorage>()
+				&& !Building->IsA<AFGCentralStorageContainer>() ? Building->GetClass() : BoxClass;
 		}
 		UClass* Ore = LoadClass<UFGItemDescriptor>(nullptr, SlgPieceParts::VanillaIronOrePath);
 		if (BoxClass == nullptr || Ore == nullptr)
@@ -432,8 +442,8 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 			Report.Check(SignWords(SignLink) == TEXT("120"), TEXT("a sign shows the number of its sensor"));
 			if (Boxes[0] != nullptr)
 			{
-				const FString First = Boxes[0]->GetName();
-				Report.Check(RemoveMachine(Id, First, nullptr) == ESlgResult::Ok && Raw() == 30, TEXT("taking the first one away leaves the second"));
+				const FString FirstKey = Boxes[0]->GetName();
+				Report.Check(RemoveMachine(Id, FirstKey, nullptr) == ESlgResult::Ok && Raw() == 30, TEXT("taking the first one away leaves the second"));
 			}
 			Report.Check(Boxes[1] != nullptr && RemoveMachine(Id, Boxes[1]->GetName(), nullptr) == ESlgResult::BadTarget,
 				TEXT("the last machine cannot be taken away"));
@@ -644,9 +654,16 @@ namespace SlgSelfTestLocal
 		{
 			Lines = Subsystem->RunSaveTest(Args[0] == TEXT("finish"));
 		}
+		else if (Args[0] == TEXT("list"))
+		{
+			for (const TCHAR* Word : { TEXT("status"), TEXT("list"), TEXT("values") })
+			{
+				Lines.Append(Subsystem->ExecuteCommand({ FString(Word) }, nullptr));
+			}
+		}
 		else
 		{
-			Lines = { FString(TEXT("Use: SatLogic.SelfTest [keep|finish]")) };
+			Lines = { FString(TEXT("Use: SatLogic.SelfTest [keep|finish|list]")) };
 		}
 		for (const FString& Line : Lines)
 		{
@@ -656,6 +673,6 @@ namespace SlgSelfTestLocal
 
 	FAutoConsoleCommandWithWorldArgsAndOutputDevice SelfTestCommand(
 		TEXT("SatLogic.SelfTest"),
-		TEXT("Server only, with nobody connected: tests the logic pieces and cables. [keep|finish] tests a save and a restart."),
+		TEXT("Server only, with nobody connected: tests the logic pieces and cables. [keep|finish] tests a save and a restart, [list] shows the circuit."),
 		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateStatic(&RunFromConsole));
 }

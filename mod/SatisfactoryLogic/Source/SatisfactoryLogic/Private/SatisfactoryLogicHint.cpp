@@ -215,9 +215,9 @@ namespace SlgHintLocal
 			{
 				continue;
 			}
-			if (Index == 0 && !Names.TargetName.IsEmpty())
+			if (Names.MachineNames.IsValidIndex(Index) && !Names.MachineNames[Index].IsEmpty())
 			{
-				Name = Names.TargetName;
+				Name = Names.MachineNames[Index];
 			}
 			if (Users.Num() < MaxUsers)
 			{

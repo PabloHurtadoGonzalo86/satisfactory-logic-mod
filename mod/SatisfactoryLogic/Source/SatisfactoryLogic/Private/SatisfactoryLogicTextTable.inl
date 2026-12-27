@@ -254,6 +254,7 @@ SLG_TEXT(SignNumber, "the number of the sensor connected to it", "el número del
 SLG_TEXT(TheChat, "The chat", "El chat")
 SLG_TEXT(MessageText, "Message", "Mensaje")
 SLG_TEXT(MessageMissing, "Write the message.", "Escribe el mensaje.")
+SLG_TEXT(MessageTooLong, "The message is too long: {0} characters at most.", "El mensaje es demasiado largo: {0} caracteres como mucho.")
 SLG_TEXT(OnlyProblems, "Only problems", "Solo con problemas")
 
 // Terminal

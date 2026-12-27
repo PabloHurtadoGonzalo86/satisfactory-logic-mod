@@ -326,11 +326,12 @@ struct FSlgPieceNames
 	UPROPERTY()
 	TArray<TObjectPtr<AFGBuildable>> Machines;
 
-	bool operator==(const FSlgPieceNames& Other) const
-	{
-		return Name.Equals(Other.Name, ESearchCase::CaseSensitive) && TargetName.Equals(Other.TargetName, ESearchCase::CaseSensitive)
-			&& TargetClass == Other.TargetClass && Machines == Other.Machines;
-	}
+	/** The names of Machines, in the same order; empty for one without a name. */
+	UPROPERTY()
+	TArray<FString> MachineNames;
+
+	/** In a .cpp: comparing the class needs the whole AFGBuildable, which this header only declares. */
+	bool operator==(const FSlgPieceNames& Other) const;
 };
 
 /** What a sensor or output is connected to, as the window edits it. */

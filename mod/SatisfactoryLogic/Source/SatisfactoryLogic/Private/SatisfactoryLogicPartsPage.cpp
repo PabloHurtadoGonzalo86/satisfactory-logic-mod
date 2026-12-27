@@ -47,13 +47,21 @@ namespace SlgPartsPageLocal
 						[
 							SNew(SEditableTextBox)
 							.HintText(SlgText::Get(ESlgText::FilterHint))
-							.OnTextChanged_Lambda([this](const FText& NewText) { Filter = NewText.ToString().TrimStartAndEnd(); })
+							.OnTextChanged_Lambda([this](const FText& NewText) 
+							{
+								Filter = NewText.ToString().TrimStartAndEnd();
+								Rebuild();
+							})
 						]
 					]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
 						SNew(SCheckBox)
-						.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bOnlyProblems = State == ECheckBoxState::Checked; })
+						.OnCheckStateChanged_Lambda([this](ECheckBoxState State) 
+						{
+							bOnlyProblems = State == ECheckBoxState::Checked;
+							Rebuild();
+						})
 						[
 							Text(SlgText::Str(ESlgText::OnlyProblems))
 						]
@@ -123,11 +131,24 @@ namespace SlgPartsPageLocal
 					Heading(Total == 0 ? SlgText::Str(ESlgText::NoParts)
 						: SlgText::Fill(ESlgText::PartsHeader, FString::FromInt(Total), FString::FromInt(Circuit.Wires.Num())))
 				];
-				for (int32 Index = 0; Index < Total && Index < MaxRows; ++Index)
+				int32 Shown = 0;
+				bool bCut = false;
+				for (int32 Index = 0; Index < Total; ++Index)
 				{
-					Lines->AddSlot().AutoHeight().Padding(0.0f, 1.0f) [ PartRow(Circuit.Parts[Index], Index) ];
+					const FString About = AboutPart(Circuit.Parts[Index]);
+					if (!IsWanted(Circuit.Parts[Index], About))
+					{
+						continue;
+					}
+					if (Shown == MaxRows)
+					{
+						bCut = true;
+						break;
+					}
+					++Shown;
+					Lines->AddSlot().AutoHeight().Padding(0.0f, 1.0f) [ PartRow(Circuit.Parts[Index], Index, About) ];
 				}
-				if (Total > MaxRows)
+				if (bCut)
 				{
 					Lines->AddSlot().AutoHeight()
 					[
@@ -139,7 +160,8 @@ namespace SlgPartsPageLocal
 			Scroll->AddSlot() [ Lines ];
 		}
 
-		TSharedRef<SWidget> PartRow(const FSlgPartInfo& Part, int32 Index)
+		/** What it does and what is wrong with it. */
+		FString AboutPart(const FSlgPartInfo& Part) const
 		{
 			FString About = SlgText::SettingText(Part);
 			if (Part.TargetClass != nullptr)
@@ -163,17 +185,31 @@ namespace SlgPartsPageLocal
 				About += (About.IsEmpty() ? TEXT("(") : TEXT("  (")) + SlgText::Str(ESlgText::LoosePart) + TEXT(")");
 			}
 
+			return About;
+		}
+
+		static FString TitleOf(const FSlgPartInfo& Part)
+		{
+			const FString Title = FString::Printf(TEXT("#%lld  "), Part.Id);
+			return Part.Name.IsEmpty() ? Title + SlgText::PartName(Part)
+				: Title + Part.Name + TEXT(" (") + SlgText::PartName(Part) + TEXT(")");
+		}
+
+		/** What is typed above the list, and the box next to it. */
+		bool IsWanted(const FSlgPartInfo& Part, const FString& About) const
+		{
+			if (bOnlyProblems && Part.Status == ESlgPieceStatus::Ok)
+			{
+				return false;
+			}
+			return Filter.IsEmpty() || TitleOf(Part).Contains(Filter) || About.Contains(Filter)
+				|| Part.MoreMachines.ContainsByPredicate([this](const FSlgMachineInfo& Machine) { return Machine.Name.Contains(Filter); });
+		}
+
+		TSharedRef<SWidget> PartRow(const FSlgPartInfo& Part, int32 Index, const FString& About)
+		{
 			const int64 Id = Part.Id;
-			FString Title = FString::Printf(TEXT("#%lld  "), Id) + SlgText::PartName(Part);
-			if (!Part.Name.IsEmpty())
-			{
-				Title = FString::Printf(TEXT("#%lld  "), Id) + Part.Name + TEXT(" (") + SlgText::PartName(Part) + TEXT(")");
-			}
-			FString Searched = Title + TEXT(" ") + About;
-			for (const FSlgMachineInfo& Machine : Part.MoreMachines)
-			{
-				Searched += TEXT(" ") + Machine.Name;
-			}
+			const FString Title = TitleOf(Part);
 			TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
@@ -227,11 +263,6 @@ namespace SlgPartsPageLocal
 						[this, Id]() { Delete(Id); }, bAsking)
 				];
 			}
-			Row->SetVisibility(TAttribute<EVisibility>::CreateLambda([this, Searched, bProblem = Part.Status != ESlgPieceStatus::Ok]()
-			{
-				const bool bShow = (bProblem || !bOnlyProblems) && (Filter.IsEmpty() || Searched.Contains(Filter));
-				return bShow ? EVisibility::Visible : EVisibility::Collapsed;
-			}));
 			return Row;
 		}
 

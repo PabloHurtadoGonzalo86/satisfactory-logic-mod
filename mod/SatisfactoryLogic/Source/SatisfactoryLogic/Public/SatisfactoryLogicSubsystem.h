@@ -220,6 +220,9 @@ struct FSlgOutputTest
 	uint8 Value = 0;
 	bool bWritten = false;
 	double EndsAt = 0.0;
+	/** What the link remembered before the test: a fuse or a message must not act twice on the same signal. */
+	bool bWasOn = false;
+	bool bMessageSent = false;
 };
 
 /** 0.2: a name given to a building with /logic name, so commands can find buildings that have no name tag. */
@@ -383,6 +386,10 @@ private:
 
 	/** 1.2: writes the outputs that are being tested and gives them back to the circuit in time. */
 	void RunTests();
+	/** Ends a test now and leaves the machine as the circuit wants it. Before anything that takes the link, the cable or
+	 *  the part away: afterwards nobody would know what to put back. */
+	void EndTest(int64 PartId);
+	void EndAllTests();
 	/** 1.2: the signs that show ON/OFF or a number; the core only reports a change of signal, not of the number. */
 	void RefreshSigns();
 	void WriteSign(FSlgBinding& Binding, const FString& Words) const;

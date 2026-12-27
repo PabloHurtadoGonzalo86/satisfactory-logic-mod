@@ -3,6 +3,7 @@
 
 #include "SatisfactoryLogicBuildables.h"
 #include "SatisfactoryLogicCable.h"
+#include "SatisfactoryLogicInternal.h"
 #include "SatisfactoryLogicKinds.h"
 #include "SatisfactoryLogicNet.h"
 #include "SatisfactoryLogicPieceParts.h"
@@ -88,6 +89,12 @@ namespace SlgPiecePageLocal
 			if (!bDirty)
 			{
 				LoadDraft();
+			}
+			else if (const FSlgPartInfo* Info = Part(); Info != nullptr && Info->bHasLink && !Draft.bChangeTarget && !bWorld)
+			{
+				// The choices wait for Apply, but the machine they are for may have changed meanwhile.
+				LoadMachine(*Info);
+				DraftTarget = Info->Link.Target.Get();
 			}
 			LoadNamesAndTimes();
 			Rebuild();
@@ -181,6 +188,12 @@ namespace SlgPiecePageLocal
 			{
 				Typed(EBox::PartName) = Info->Name;
 			}
+			if (Info->TargetKey != MachineNameKey)
+			{
+				// Another machine now: what was typed was for the one before.
+				MachineNameKey = Info->TargetKey;
+				IsChanged(EBox::MachineName) = false;
+			}
 			if (!IsChanged(EBox::MachineName))
 			{
 				Typed(EBox::MachineName) = Info->TargetName;
@@ -208,7 +221,7 @@ namespace SlgPiecePageLocal
 			if (USatisfactoryLogicNet* Link = Net.Get())
 			{
 				BoxRequests[static_cast<int32>(EBox::MachineName)] = Link->NextRequestId();
-				Link->Server_RenameMachine(Piece.Get(), PartId(), FString(), Typed(EBox::MachineName),
+				Link->Server_RenameMachine(Piece.Get(), PartId(), MachineNameKey, Typed(EBox::MachineName),
 					BoxRequests[static_cast<int32>(EBox::MachineName)]);
 			}
 		}
@@ -384,8 +397,7 @@ namespace SlgPiecePageLocal
 				DraftTarget = Info->Link.Target.Get();
 				Draft.Target = nullptr;
 				Draft.bChangeTarget = false;
-				TargetClass = Info->TargetClass;
-				TargetLabel = Info->TargetName.IsEmpty() ? SlgText::BuildingName(TargetClass.Get()) : Info->TargetName;
+				LoadMachine(*Info);
 				bWorld = Draft.Role == ESlgBindingRole::Sensor ? SlgKinds::IsWorldSource(Draft.Source)
 					: SlgKinds::IsWorldOutput(Draft.Output);
 				Typed(EBox::Message) = Draft.MessageText;
@@ -407,6 +419,22 @@ namespace SlgPiecePageLocal
 			}
 		}
 
+		/** The machine of the server; when the first of several is gone, the next one, which is also what the server takes. */
+		void LoadMachine(const FSlgPartInfo& Info)
+		{
+			TargetClass = Info.TargetClass;
+			FString Name = Info.TargetName;
+			for (const FSlgMachineInfo& Machine : Info.MoreMachines)
+			{
+				if (TargetClass == nullptr && Machine.Class != nullptr)
+				{
+					TargetClass = Machine.Class;
+					Name = Machine.Name;
+				}
+			}
+			TargetLabel = Name.IsEmpty() ? SlgText::BuildingName(TargetClass.Get()) : Name;
+		}
+
 		void ChooseTarget(AFGBuildable* Building, const FString& Name, int64 ControlledBy)
 		{
 			DraftTarget = Building;
@@ -414,7 +442,12 @@ namespace SlgPiecePageLocal
 			TargetClass = Building->GetClass();
 			TargetLabel = Name.IsEmpty() ? SlgText::BuildingName(TargetClass.Get()) : Name;
 			bWorld = false;
+			const ESlgCombine Combine = Draft.Combine;
 			ChooseFirstKind();
+			if (Combine != ESlgCombine::Total || ChosenUnit() == ESlgUnit::Items)
+			{
+				Draft.Combine = Combine; // the other machines of the sensor stay, and so does how they are joined
+			}
 			if (Draft.Output != ESlgActuatorKind::Splitter)
 			{
 				return;
@@ -576,9 +609,17 @@ namespace SlgPiecePageLocal
 			{
 				return SlgText::Str(ESlgText::SignNoFields);
 			}
-			if (Draft.Output == ESlgActuatorKind::Message && Typed(EBox::Message).TrimStartAndEnd().IsEmpty())
+			if (Draft.Output == ESlgActuatorKind::Message)
 			{
-				return SlgText::Str(ESlgText::MessageMissing);
+				const FString Words = Typed(EBox::Message).Replace(TEXT("<"), TEXT("")).Replace(TEXT(">"), TEXT("")).TrimStartAndEnd();
+				if (Words.IsEmpty())
+				{
+					return SlgText::Str(ESlgText::MessageMissing);
+				}
+				if (Words.Len() > SlgInternal::MaxMessageLength)
+				{
+					return SlgText::Fill(ESlgText::MessageTooLong, FString::FromInt(SlgInternal::MaxMessageLength));
+				}
 			}
 			return FString();
 		}
@@ -1061,13 +1102,18 @@ namespace SlgPiecePageLocal
 			{
 				Wrap->AddSlot()
 				[
-					Button(SlgText::Str(bOn ? ESlgText::TryOn : ESlgText::TryOff), [this, bOn]()
-					{
-						if (USatisfactoryLogicNet* Link = Net.Get())
+					// Not while something waits for Apply: the server tries what it has, not what is typed here.
+					SNew(SBox)
+					.IsEnabled_Lambda([this]() { return !bDirty; })
+					[
+						Button(SlgText::Str(bOn ? ESlgText::TryOn : ESlgText::TryOff), [this, bOn]()
 						{
-							Link->Server_TestOutput(Piece.Get(), PartId(), bOn, Link->NextRequestId());
-						}
-					}, false, bMayEdit)
+							if (USatisfactoryLogicNet* Link = Net.Get())
+							{
+								Link->Server_TestOutput(Piece.Get(), PartId(), bOn, Link->NextRequestId());
+							}
+						}, false, bMayEdit)
+					]
 				];
 			}
 			Add(Wrap);
@@ -1154,6 +1200,13 @@ namespace SlgPiecePageLocal
 				Add(TextBox(EBox::Filter, 260.0f, SlgText::Str(ESlgText::FilterHint), true, false));
 			}
 			const bool bMore = Picking == EPicking::MoreMachines;
+			const FSlgPartInfo* Own = Part();
+			const auto IsRead = [Own](const FString& Key)
+			{
+				return Own != nullptr && (Own->TargetKey == Key
+					|| Own->MoreMachines.ContainsByPredicate([&Key](const FSlgMachineInfo& Machine) { return Machine.Key == Key; }));
+			};
+			int32 Rows = 0;
 			for (const FTarget& Target : Targets)
 			{
 				AFGBuildable* Building = Target.Building.Get();
@@ -1166,6 +1219,11 @@ namespace SlgPiecePageLocal
 				{
 					continue; // it has nothing of what this sensor reads
 				}
+				if (bMore && IsRead(Building->GetName()))
+				{
+					continue; // it is read already
+				}
+				++Rows;
 				const FString Type = SlgText::BuildingName(Building->GetClass());
 				FString Words = Target.Name.IsEmpty() ? Type : FString::Printf(TEXT("%s (%s)"), *Target.Name, *Type);
 				if (Target.Raw >= 0)
@@ -1209,6 +1267,10 @@ namespace SlgPiecePageLocal
 					return Wanted.IsEmpty() || Words.Contains(Wanted) ? EVisibility::Visible : EVisibility::Collapsed;
 				}));
 				Add(Row, 0.0f);
+			}
+			if (Rows == 0 && Targets.Num() > 0 && !bAskingTargets)
+			{
+				Add(Text(SlgText::Str(ESlgText::NoMachinesNear), DimColor));
 			}
 			Add(CancelButton());
 		}
@@ -1539,6 +1601,8 @@ namespace SlgPiecePageLocal
 		bool bDirty = false;
 
 		FString TypedText[BoxCount];
+		/** The machine the name box is about. */
+		FString MachineNameKey;
 		/** Typed and not saved yet. */
 		bool bTypedChanged[BoxCount] = {};
 		/** The request that saves a box, 0 when there was none; a real number is never 0. */
