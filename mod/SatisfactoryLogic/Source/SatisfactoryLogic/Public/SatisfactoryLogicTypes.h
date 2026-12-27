@@ -218,7 +218,9 @@ enum class ESlgResult : uint8
 	/** The sensor has as many machines as it can read. */
 	TooMany,
 	/** A test needs a cable on the piece, so that there is something to go back to. */
-	NotWired
+	NotWired,
+	// Added in 1.2.1.
+	NameTooLong
 };
 
 /** One port of a piece. The table is fixed per kind, so client and server agree without replicating it. */

@@ -41,6 +41,7 @@ struct FSlgCircuitView
 };
 
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FSlgOnResult, int32 /*RequestId*/, ESlgResult, int64 /*Detail*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FSlgOnMachineName, int32 /*RequestId*/, const FString&);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FSlgOnTargets, int32 /*RequestId*/, const TArray<FSlgTargetInfo>&);
 
 UCLASS(NotBlueprintable)
@@ -78,6 +79,18 @@ public:
 
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_RenameMachine(ASatisfactoryLogicGate* Piece, int64 PartId, const FString& Key, const FString& Name, int32 RequestId);
+
+	// 1.2.1. The machine itself, for one that no part uses (yet): it is near the player, so it exists on the client too.
+
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_AskMachineName(AFGBuildable* Machine, int32 RequestId);
+
+	/** An empty name takes the name away. */
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_NameMachine(AFGBuildable* Machine, const FString& Name, int32 RequestId);
+
+	UFUNCTION(Client, Reliable)
+	void Client_MachineName(int32 RequestId, const FString& Name);
 
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_AddMachine(ASatisfactoryLogicGate* Piece, int64 PartId, AFGBuildable* Machine, int32 RequestId);
@@ -131,6 +144,7 @@ public:
 	void Locate(int64 PartId, bool bMachine, const FString& Key, const FString& Words);
 	FSlgOnResult OnResult;
 	FSlgOnTargets OnTargets;
+	FSlgOnMachineName OnMachineName;
 
 private:
 	struct FRate

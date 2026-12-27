@@ -428,6 +428,7 @@ FString SlgText::ResultSentence(ESlgResult Result, int64 Detail)
 	case ESlgResult::NameTaken: return Str(ESlgText::ResultNameTaken);
 	case ESlgResult::BadName: return Str(ESlgText::ResultBadName);
 	case ESlgResult::TooMany: return Str(ESlgText::ResultTooMany);
+	case ESlgResult::NameTooLong: return Str(ESlgText::ResultNameTooLong);
 	case ESlgResult::NotWired: return Str(ESlgText::ResultNotWired);
 	case ESlgResult::Refused: break;
 	}

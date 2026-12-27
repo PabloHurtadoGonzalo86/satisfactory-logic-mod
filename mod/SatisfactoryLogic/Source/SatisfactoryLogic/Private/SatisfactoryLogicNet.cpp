@@ -2,6 +2,7 @@
 
 #include "SatisfactoryLogicBuildables.h"
 #include "SatisfactoryLogicHint.h"
+#include "SatisfactoryLogicInternal.h"
 #include "SatisfactoryLogicSubsystem.h"
 #include "SatisfactoryLogicWindow.h"
 #include "Buildables/FGBuildable.h"
@@ -81,6 +82,8 @@ bool USatisfactoryLogicNet::Server_ListTargets_Validate(ASatisfactoryLogicGate*,
 bool USatisfactoryLogicNet::Server_WatchCircuit_Validate(bool) { return true; }
 bool USatisfactoryLogicNet::Server_RenamePart_Validate(ASatisfactoryLogicGate*, int64, const FString&, int32) { return true; }
 bool USatisfactoryLogicNet::Server_RenameMachine_Validate(ASatisfactoryLogicGate*, int64, const FString&, const FString&, int32) { return true; }
+bool USatisfactoryLogicNet::Server_AskMachineName_Validate(AFGBuildable*, int32) { return true; }
+bool USatisfactoryLogicNet::Server_NameMachine_Validate(AFGBuildable*, const FString&, int32) { return true; }
 bool USatisfactoryLogicNet::Server_AddMachine_Validate(ASatisfactoryLogicGate*, int64, AFGBuildable*, int32) { return true; }
 bool USatisfactoryLogicNet::Server_RemoveMachine_Validate(ASatisfactoryLogicGate*, int64, const FString&, int32) { return true; }
 bool USatisfactoryLogicNet::Server_SetTimes_Validate(ASatisfactoryLogicGate*, int64, int32, int32, int32) { return true; }
@@ -217,6 +220,29 @@ void USatisfactoryLogicNet::Server_RenameMachine_Implementation(ASatisfactoryLog
 	{
 		AFGBuildable* Machine = Logic->MachineOf(PartIdOf(Piece, PartId), Key);
 		Client_Result(RequestId, Logic->SetBuildingName(Machine, Name, GetOwnerPlayerController()), 0);
+	}
+}
+
+void USatisfactoryLogicNet::Server_AskMachineName_Implementation(AFGBuildable* Machine, int32 RequestId)
+{
+	if (const ASatisfactoryLogicSubsystem* Logic = Admit(EditRate, MaxEditsPerSecond, RequestId))
+	{
+		if (!IsValid(Machine) || !SlgInternal::IsUsableBuilding(Machine))
+		{
+			Client_Result(RequestId, ESlgResult::BadTarget, 0);
+			return;
+		}
+		Client_MachineName(RequestId, Logic->GetBuildingName(Machine));
+	}
+}
+
+void USatisfactoryLogicNet::Server_NameMachine_Implementation(AFGBuildable* Machine, const FString& Name, int32 RequestId)
+{
+	if (ASatisfactoryLogicSubsystem* Logic = Admit(EditRate, MaxEditsPerSecond, RequestId))
+	{
+		const ESlgResult Result = IsValid(Machine) && !IsPlayerNear(Machine) ? ESlgResult::TooFar
+			: Logic->SetBuildingName(Machine, Name, GetOwnerPlayerController());
+		Client_Result(RequestId, Result, 0);
 	}
 }
 
@@ -408,6 +434,11 @@ void USatisfactoryLogicNet::Client_Result_Implementation(int32 RequestId, ESlgRe
 		SatisfactoryLogicHint::ShowResult(Result, Detail);
 	}
 	OnResult.Broadcast(RequestId, Result, Detail);
+}
+
+void USatisfactoryLogicNet::Client_MachineName_Implementation(int32 RequestId, const FString& Name)
+{
+	OnMachineName.Broadcast(RequestId, Name);
 }
 
 void USatisfactoryLogicNet::Client_Targets_Implementation(int32 RequestId, const TArray<FSlgTargetInfo>& Targets)
