@@ -304,6 +304,8 @@ public:
 	ESlgResult SetPartName(int64 PartId, const FString& Name, AFGPlayerController* Player);
 	/** Names a machine, for the windows and for /logic name; a power switch gets the game's own tag. */
 	ESlgResult SetBuildingName(AFGBuildable* Building, const FString& Name, AFGPlayerController* Player);
+	/** 1.2.1: the name of a machine, or empty. */
+	FString GetBuildingName(AFGBuildable* Building) const { return NameOf(Building); }
 	/** The machine of the link with that key (FSlgMachineInfo); empty: the first. Null when it is gone. */
 	AFGBuildable* MachineOf(int64 PartId, const FString& Key) const;
 	/** One more machine for a sensor. */

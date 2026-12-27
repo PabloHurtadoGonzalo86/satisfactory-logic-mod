@@ -1893,7 +1893,13 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 	if (Verb == TEXT("name"))
 	{
 		FString NewName;
-		if (Args.Num() < 2 || !CleanName(Args[1], NewName))
+		const ESlgResult Good = Args.Num() < 2 ? ESlgResult::BadName : CleanName(Args[1], NewName);
+		if (Good == ESlgResult::NameTooLong)
+		{
+			Out.Add(FString::Printf(TEXT("Not named: that name is too long, %d characters at most."), MaxNameLength));
+			return Out;
+		}
+		if (Good != ESlgResult::Ok)
 		{
 			Out.Add(TEXT("Usage: /logic name <name> [@n | here]  (one word of letters, digits, - and _; at least one letter)"));
 			return Out;
@@ -1939,6 +1945,9 @@ TArray<FString> ASatisfactoryLogicSubsystem::ExecuteCommand(const TArray<FString
 			Out.Add(Args.Num() > 2 ? FString::Printf(TEXT("#%d is now%s."), Id, *PartNameSuffix(Id)) : FString::Printf(TEXT("#%d has no name now."), Id));
 			break;
 		case ESlgResult::NameTaken: Out.Add(TEXT("Not named: another part has that name.")); break;
+		case ESlgResult::NameTooLong:
+			Out.Add(FString::Printf(TEXT("Not named: that name is too long, %d characters at most."), MaxNameLength));
+			break;
 		case ESlgResult::BadName: Out.Add(TEXT("Not named: use 1 to 32 letters, digits, spaces, - and _, with at least one letter.")); break;
 		case ESlgResult::UnknownPart: Out.Add(FString::Printf(TEXT("There is no part #%d."), Id)); break;
 		default: Out.Add(FString::Printf(TEXT("#%d is not yours to name."), Id)); break;

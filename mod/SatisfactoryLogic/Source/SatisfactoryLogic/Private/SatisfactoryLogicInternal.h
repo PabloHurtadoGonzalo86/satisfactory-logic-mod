@@ -91,7 +91,8 @@ namespace SlgInternal
 	 * 1.2: a name as it is kept: no spaces around it and one at most between two words. False when it is not a name: 1 to 32
 	 * letters of any language, digits, spaces, - and _, with at least one letter, and not the word "here".
 	 */
-	bool CleanName(const FString& Text, FString& OutName);
+	/** Ok, BadName or NameTooLong. */
+	ESlgResult CleanName(const FString& Text, FString& OutName);
 
 	/** 1.2: one line of plain words for the chat; false when nothing is left. */
 	bool CleanMessage(const FString& Text, FString& OutMessage);

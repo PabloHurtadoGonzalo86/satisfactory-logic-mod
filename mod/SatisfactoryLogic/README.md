@@ -1,10 +1,15 @@
-# SatisfactoryLogic (plugin de Unreal, versión 1.2.0)
+# SatisfactoryLogic (plugin de Unreal, versión 1.2.1)
 
 El mod de verdad: lógica digital de 4 bits (señales 0–15) que corre en el servidor con el núcleo de `core/`
 (el mismo código que pasa todas las pruebas de la CI) y actúa sobre el juego a través de **edificios vanilla**. Desde la 0.9
 aporta además un Terminal y ocho puertas como edificios, con mallas del propio juego (sin modelos 3D nuevos): las entradas leen interruptores de energía, máquinas, generadores, contenedores
 y depósitos de fluidos, y las salidas mueven interruptores, ponen máquinas en standby, cambian divisores inteligentes y
 encienden luces. Los circuitos se montan con el comando de chat `/logic`.
+
+**1.2.1 (27-dic-2026): poner nombres es más fácil.** Mirando una máquina de cerca, la tecla L abre una casilla para
+ponerle nombre, la use o no la lógica. En la ventana de una pieza, la casilla del nombre sale al elegir la máquina, sin
+esperar a «Aplicar», y «Aplicar» guarda también el nombre escrito. Un nombre de más de 32 letras dice que es demasiado
+largo (ventana y comandos). El sensor avisa si le falta el segundo número. No cambia lo que se guarda en la partida.
 
 **1.2.0 (27-dic-2026): nombres, tiempos y sensores que no parpadean.** Las piezas y las máquinas tienen nombre (ventana,
 listas, etiquetas en el mundo y comandos: `/logic label`, `/logic name`). Tres piezas nuevas, Retardo, Reloj y Pulso, con

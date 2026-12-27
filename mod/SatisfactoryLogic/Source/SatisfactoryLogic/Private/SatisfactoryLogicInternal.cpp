@@ -712,7 +712,7 @@ namespace SlgInternal
 		return UsesSwitch(Binding) ? static_cast<AFGBuildable*>(Binding.Switch.Get()) : Binding.Target.Get();
 	}
 
-	bool CleanName(const FString& Text, FString& OutName)
+	ESlgResult CleanName(const FString& Text, FString& OutName)
 	{
 		OutName.Reset();
 		bool bLetter = false;
@@ -735,14 +735,17 @@ namespace SlgInternal
 			const bool bDigit = Code >= '0' && Code <= '9';
 			if (!bAscii && !bOther && !bDigit && Code != '-' && Code != '_')
 			{
-				return false;
+				return ESlgResult::BadName;
 			}
 			bLetter = bLetter || bAscii || bOther;
 			OutName.AppendChar(Text[Index]);
 		}
 		OutName.TrimEndInline();
-		return bLetter && Text.Len() < 4 * MaxNameLength && OutName.Len() <= MaxNameLength
-			&& !OutName.Equals(TEXT("here"), ESearchCase::IgnoreCase);
+		if (!bLetter || OutName.Equals(TEXT("here"), ESearchCase::IgnoreCase))
+		{
+			return ESlgResult::BadName;
+		}
+		return Text.Len() < 4 * MaxNameLength && OutName.Len() <= MaxNameLength ? ESlgResult::Ok : ESlgResult::NameTooLong;
 	}
 
 	bool CleanMessage(const FString& Text, FString& OutMessage)
@@ -1156,7 +1159,7 @@ namespace SlgInternal
 	TArray<FString> UsageLines()
 	{
 		return {
-			TEXT("Satisfactory Logic 1.2.0 - signals are 0..15, one logic step every 0.1 s."),
+			TEXT("Satisfactory Logic 1.2.1 - signals are 0..15, one logic step every 0.1 s."),
 			TEXT("/logic ui  -> the logic panel on screen (buttons, live values, a command box) | values  -> every part's value now"),
 			TEXT("[building] = a /logic name, @n from /logic near, or nothing for the building you are looking at."),
 			TEXT("/logic near [word] [metres] | buildings [word] | look | name <name> [building] | unname <name>"),

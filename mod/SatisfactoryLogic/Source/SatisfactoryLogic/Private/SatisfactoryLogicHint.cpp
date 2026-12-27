@@ -2,6 +2,7 @@
 
 #include "SatisfactoryLogicBuildables.h"
 #include "SatisfactoryLogicCableHologram.h"
+#include "SatisfactoryLogicInternal.h"
 #include "SatisfactoryLogicText.h"
 #include "SatisfactoryLogicWidgets.h"
 #include "SatisfactoryLogicWindow.h"
@@ -13,9 +14,11 @@
 #include "EngineUtils.h"
 #include "Buildables/FGBuildable.h"
 #include "Engine/HitResult.h"
+#include "FGCharacterPlayer.h"
 #include "FGOutlineComponent.h"
 #include "FGPlayerController.h"
 #include "GameFramework/Pawn.h"
+#include "InputCoreTypes.h"
 #include "Rendering/DrawElements.h"
 #include "Widgets/SLeafWidget.h"
 
@@ -34,6 +37,10 @@ namespace SlgHintLocal
 	/** 1.2: how far a machine can be to be named at the crosshair. */
 	constexpr double MachineReach = 2000.0;
 	constexpr int32 MaxUsers = 4;
+	/** 1.2.1: how close to a machine the key that names it works, cm. */
+	constexpr double NameReach = 800.0;
+	/** Without a part that uses the machine, the key is only announced this close to some piece. */
+	constexpr double NameHintRadius = 5000.0;
 	/** Below the crosshair and the game's own look-at text. */
 	constexpr double CrosshairOffset = 60.0;
 
@@ -55,6 +62,15 @@ namespace SlgHintLocal
 	TWeakPtr<SWidget> GLayer;
 	TWeakObjectPtr<APlayerController> GPlayer;
 	FTSTicker::FDelegateHandle GTicker;
+	FTSTicker::FDelegateHandle GKeyTicker;
+	/** The key went down in the game itself; a release alone can also come from a text box of the game. */
+	bool bNameKeyDown = false;
+
+	/** L for logic: the game has nothing on it by default. */
+	const FKey& NameKey()
+	{
+		return EKeys::L;
+	}
 
 	void LightUp(AActor* Thing, bool bOn)
 	{
@@ -190,25 +206,46 @@ namespace SlgHintLocal
 		}
 	};
 
-	/** 1.2: the machine at the crosshair, by its name, and the pieces that read or drive it. */
-	FString MachineWords(UWorld* World, const FVector& Eye, const FVector& Forward, const APawn* Pawn)
+	/** The building at the crosshair that is not a piece, or null. */
+	AFGBuildable* AimedMachine(UWorld* World, const FVector& Eye, const FVector& Forward, const APawn* Pawn, double& OutDistance)
 	{
 		FHitResult Hit;
 		FCollisionQueryParams Query(FName(TEXT("SlgMachine")), false, Pawn);
 		if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Forward * MachineReach, ECC_Visibility, Query))
 		{
-			return FString();
+			return nullptr;
 		}
-		const AFGBuildable* Machine = Cast<AFGBuildable>(Hit.GetActor());
-		if (Machine == nullptr || Machine->IsA<ASatisfactoryLogicGate>())
+		OutDistance = Hit.Distance;
+		AFGBuildable* Machine = Cast<AFGBuildable>(Hit.GetActor());
+		return Machine == nullptr || Machine->IsA<ASatisfactoryLogicGate>() ? nullptr : Machine;
+	}
+
+	/** 1.2.1: on foot, with the hands free, and close to a machine that can have a name. */
+	bool CanName(const APawn* Pawn, const AFGBuildable* Machine, double Distance)
+	{
+		const AFGCharacterPlayer* Character = Cast<AFGCharacterPlayer>(Pawn);
+		return Character != nullptr && !Character->IsBuildGunEquipped() && Machine != nullptr && Distance <= NameReach
+			&& SlgInternal::IsUsableBuilding(Machine);
+	}
+
+	/** 1.2: the machine at the crosshair, by its name, and the pieces that read or drive it. */
+	FString MachineWords(UWorld* World, const FVector& Eye, const FVector& Forward, const APawn* Pawn)
+	{
+		double Distance = 0.0;
+		const AFGBuildable* Machine = AimedMachine(World, Eye, Forward, Pawn, Distance);
+		if (Machine == nullptr)
 		{
 			return FString();
 		}
+		const FString KeyWords = CanName(Pawn, Machine, Distance)
+			? SlgText::Fill(ESlgText::NameKeyHint, NameKey().GetDisplayName().ToString()) : FString();
+		bool bPieceNear = false;
 		FString Name;
 		TArray<FString> Users;
 		int32 More = 0;
 		for (TActorIterator<ASatisfactoryLogicGate> It(World); It; ++It)
 		{
+			bPieceNear |= FVector::DistSquared(Eye, It->GetActorLocation()) <= NameHintRadius * NameHintRadius;
 			const FSlgPieceNames& Names = It->GetNames();
 			const int32 Index = Names.Machines.IndexOfByPredicate([Machine](const TObjectPtr<AFGBuildable>& Entry) { return Entry.Get() == Machine; });
 			if (Index == INDEX_NONE)
@@ -231,14 +268,44 @@ namespace SlgHintLocal
 		}
 		if (Users.Num() == 0)
 		{
-			return FString();
+			return bPieceNear ? KeyWords : FString();
 		}
 		FString Words = FString::Join(Users, TEXT(", "));
 		if (More > 0)
 		{
 			Words += FString::Printf(TEXT(" +%d"), More);
 		}
-		return SlgText::MachineTitle(Name, Machine->GetClass()) + TEXT(": ") + SlgText::Fill(ESlgText::UsedBy, Words);
+		Words = SlgText::MachineTitle(Name, Machine->GetClass()) + TEXT(": ") + SlgText::Fill(ESlgText::UsedBy, Words);
+		return KeyWords.IsEmpty() ? Words : Words + TEXT("  -  ") + KeyWords;
+	}
+
+	/** 1.2.1: every frame, because a key that is pressed and released between two scans would be lost. */
+	bool TickNameKey(float DeltaTime)
+	{
+		AFGPlayerController* Player = Cast<AFGPlayerController>(GPlayer.Get());
+		APawn* Pawn = Player != nullptr ? Player->GetPawn() : nullptr;
+		if (Pawn == nullptr || Player->bShowMouseCursor || SatisfactoryLogicUi::IsOpen())
+		{
+			bNameKeyDown = false;
+			return true;
+		}
+		bNameKeyDown |= Player->WasInputKeyJustPressed(NameKey());
+		// On release, so that a held key does not write into the box that opens.
+		if (!bNameKeyDown || !Player->WasInputKeyJustReleased(NameKey()))
+		{
+			return true;
+		}
+		bNameKeyDown = false;
+		FVector Eye;
+		FRotator Look;
+		Player->GetPlayerViewPoint(Eye, Look);
+		double Distance = 0.0;
+		AFGBuildable* Machine = AimedMachine(Player->GetWorld(), Eye, Look.Vector(), Pawn, Distance);
+		if (CanName(Pawn, Machine, Distance))
+		{
+			SatisfactoryLogicUi::OpenMachine(Machine, Player);
+		}
+		return true;
 	}
 
 	void ScanPieces(UWorld* World, const APlayerController* Player, const APawn* Pawn)
@@ -343,6 +410,8 @@ namespace SatisfactoryLogicHint
 		{
 			SlgHintLocal::GTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&SlgHintLocal::Tick),
 				SlgHintLocal::ScanSeconds);
+			SlgHintLocal::GKeyTicker = FTSTicker::GetCoreTicker().AddTicker(
+				FTickerDelegate::CreateStatic(&SlgHintLocal::TickNameKey));
 		}
 	}
 
@@ -352,6 +421,11 @@ namespace SatisfactoryLogicHint
 		{
 			FTSTicker::GetCoreTicker().RemoveTicker(SlgHintLocal::GTicker);
 			SlgHintLocal::GTicker.Reset();
+		}
+		if (SlgHintLocal::GKeyTicker.IsValid())
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(SlgHintLocal::GKeyTicker);
+			SlgHintLocal::GKeyTicker.Reset();
 		}
 	}
 

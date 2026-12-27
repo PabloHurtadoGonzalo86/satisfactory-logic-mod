@@ -55,6 +55,7 @@ namespace SlgPiecePageLocal
 			{
 				InNet->OnResult.AddSP(this, &SSlgPiecePage::OnResult);
 				InNet->OnTargets.AddSP(this, &SSlgPiecePage::OnTargets);
+				InNet->OnMachineName.AddSP(this, &SSlgPiecePage::OnMachineName);
 			}
 			ChildSlot [ SAssignNew(Scroll, SScrollBox) ];
 			Refresh();
@@ -204,15 +205,20 @@ namespace SlgPiecePageLocal
 			{
 				Typed(EBox::PartName) = Info->Name;
 			}
-			if (Info->TargetKey != MachineNameKey)
+			// While another machine is only chosen here, the box is about that one (ChooseTarget).
+			if (!Draft.bChangeTarget)
 			{
-				// Another machine now: what was typed was for the one before.
-				MachineNameKey = Info->TargetKey;
-				IsChanged(EBox::MachineName) = false;
-			}
-			if (!IsChanged(EBox::MachineName))
-			{
-				Typed(EBox::MachineName) = Info->TargetName;
+				if (Info->TargetKey != MachineNameKey)
+				{
+					// Another machine now: what was typed was for the one before, unless that one has just been applied.
+					MachineNameKey = Info->TargetKey;
+					IsChanged(EBox::MachineName) &= NameTarget.IsValid() && NameTarget.Get() == Info->Link.Target.Get();
+				}
+				NameTarget.Reset();
+				if (!IsChanged(EBox::MachineName))
+				{
+					Typed(EBox::MachineName) = Info->TargetName;
+				}
 			}
 			if (!IsChanged(EBox::TimeA) && !IsChanged(EBox::TimeB))
 			{
@@ -231,12 +237,23 @@ namespace SlgPiecePageLocal
 			}
 		}
 
-		void SaveMachineName()
+		/** bApplied: the chosen machine is already the one of the part, so the request goes through the part and works from afar. */
+		void SaveMachineName(bool bApplied = false)
 		{
 			if (USatisfactoryLogicNet* Link = Net.Get())
 			{
+				if (Draft.bChangeTarget && !bNameKnown && Typed(EBox::MachineName).TrimStartAndEnd().IsEmpty())
+				{
+					return; // an empty box would take away a name the player has not seen yet
+				}
 				const int32 Request = RequestFor(EBox::MachineName, *Link);
-				Link->Server_RenameMachine(Piece.Get(), PartId(), MachineNameKey, Typed(EBox::MachineName), Request);
+				if (Draft.bChangeTarget && !bApplied)
+				{
+					Link->Server_NameMachine(DraftTarget.Get(), Typed(EBox::MachineName), Request);
+					return;
+				}
+				Link->Server_RenameMachine(Piece.Get(), PartId(), Draft.bChangeTarget ? FString() : MachineNameKey,
+					Typed(EBox::MachineName), Request);
 			}
 		}
 
@@ -456,6 +473,7 @@ namespace SlgPiecePageLocal
 			Draft.bChangeTarget = true;
 			TargetClass = Building->GetClass();
 			TargetLabel = Name.IsEmpty() ? SlgText::BuildingName(TargetClass.Get()) : Name;
+			AskName(Building);
 			bWorld = false;
 			const ESlgCombine Combine = Draft.Combine;
 			ChooseFirstKind();
@@ -481,6 +499,60 @@ namespace SlgPiecePageLocal
 					Draft.SplitterOutput = Other->Link.SplitterOutput;
 				}
 			}
+		}
+
+		/** 1.2.1: the name of a machine that is chosen and not applied yet. Only the server knows it. */
+		void AskName(AFGBuildable* Building)
+		{
+			if (NameTarget.Get() != Building)
+			{
+				NameTarget = Building;
+				bNameKnown = false;
+				NameRequest = 0;
+				IsChanged(EBox::MachineName) = false;
+				Typed(EBox::MachineName).Reset();
+			}
+			if (bNameKnown)
+			{
+				ShowChosenName();
+			}
+			if (bNameKnown || NameRequest != 0)
+			{
+				return; // asked already
+			}
+			if (USatisfactoryLogicNet* Link = Net.Get())
+			{
+				NameRequest = Link->NextRequestId();
+				Link->Server_AskMachineName(Building, NameRequest);
+			}
+		}
+
+		void OnMachineName(int32 RequestId, const FString& Name)
+		{
+			if (RequestId != NameRequest)
+			{
+				return;
+			}
+			NameRequest = 0;
+			if (!Draft.bChangeTarget)
+			{
+				return; // no longer chosen; it is asked again if it is chosen again
+			}
+			bNameKnown = true;
+			ChosenName = Name;
+			// An empty box was emptied before this name could be seen, so that does not mean "take it away".
+			if (!IsChanged(EBox::MachineName) || Typed(EBox::MachineName).TrimStartAndEnd().IsEmpty())
+			{
+				IsChanged(EBox::MachineName) = false;
+				Typed(EBox::MachineName) = Name;
+			}
+			ShowChosenName();
+			Rebuild();
+		}
+
+		void ShowChosenName()
+		{
+			TargetLabel = ChosenName.IsEmpty() ? SlgText::BuildingName(TargetClass.Get()) : ChosenName;
 		}
 
 		void ChooseWorld()
@@ -591,6 +663,14 @@ namespace SlgPiecePageLocal
 			return ParseNumber(EBox::OffNumber, OutOff) && (Compare == ECompare::Below ? OutOff >= Number : OutOff <= Number);
 		}
 
+		/** A first number and no second one, for an amount that goes up and down. */
+		bool LacksMargin() const
+		{
+			const ESlgUnit Unit = ChosenUnit();
+			return (Unit == ESlgUnit::Items || Unit == ESlgUnit::Percent) && !Typed(EBox::Number).TrimStartAndEnd().IsEmpty()
+				&& Typed(EBox::OffNumber).TrimStartAndEnd().IsEmpty();
+		}
+
 		/** Empty when it can be applied; otherwise what is missing. */
 		FString WhatIsMissing() const
 		{
@@ -677,12 +757,18 @@ namespace SlgPiecePageLocal
 			{
 				BusyWith = 0; // 0 is news from the world, not the answer to a question of this page
 			}
+			if (RequestId != 0 && RequestId == NameRequest)
+			{
+				NameRequest = 0; // refused: the next time it is asked again
+			}
+			bool bApplied = false;
 			if (RequestId == ConfigureRequest)
 			{
 				if (Result == ESlgResult::Ok)
 				{
 					// The next snapshot is the truth again, unless the player went on choosing before this answer came.
 					bDirty = DraftEdits != SentEdits;
+					bApplied = !bDirty;
 				}
 				else if (Result == ESlgResult::TargetBusy)
 				{
@@ -705,9 +791,30 @@ namespace SlgPiecePageLocal
 			{
 				bAskingTargets = false;
 			}
-			Message = SlgText::ResultSentence(Result, Detail);
-			bMessageIsGood = Result == ESlgResult::Ok && Detail == 0;
+			const bool bNameAnswer = RequestId != 0 && RequestId == BoxRequests[static_cast<int32>(EBox::MachineName)];
+			if (bNameAnswer && Result == ESlgResult::Ok && Draft.bChangeTarget)
+			{
+				ChosenName = SentText[static_cast<int32>(EBox::MachineName)].TrimStartAndEnd();
+				ShowChosenName(); // no snapshot tells it: no part uses this machine yet
+			}
+			const bool bAfterApply = bNameAnswer && bNameAfterApply;
+			bNameAfterApply &= !bNameAnswer;
+			if (!bAfterApply || Result != ESlgResult::Ok) // a good one adds nothing to what Apply has already said
+			{
+				const FString Sentence = SlgText::ResultSentence(Result, Detail);
+				Message = bAfterApply ? SlgText::Fill(ESlgText::NameNotSaved, Sentence) : Sentence;
+				bMessageIsGood = Result == ESlgResult::Ok && Detail == 0;
+			}
 			Rebuild();
+			// 1.2.1: a name that was typed and not saved goes with Apply. The very last thing here, because without a
+			// dedicated server the answer comes back inside the request.
+			if (bApplied && !bWorld && IsChanged(EBox::MachineName))
+			{
+				const int32 Before = BoxRequests[static_cast<int32>(EBox::MachineName)];
+				bNameAfterApply = true;
+				SaveMachineName(true);
+				bNameAfterApply &= BoxRequests[static_cast<int32>(EBox::MachineName)] != Before;
+			}
 		}
 
 		void OnTargets(int32 RequestId, const TArray<FSlgTargetInfo>& InTargets)
@@ -989,7 +1096,9 @@ namespace SlgPiecePageLocal
 				AddTargets();
 				return; // one question at a time
 			}
-			if (bSaved)
+			// 1.2.1: also for a machine that is only chosen here, so that the box does not appear out of nowhere after Apply.
+			const bool bChosen = Draft.bChangeTarget && DraftTarget.IsValid() && !bWorld;
+			if (bSaved || bChosen)
 			{
 				AddTextRow(SlgText::Str(ESlgText::NameMachine), TextBox(EBox::MachineName, 260.0f, SlgText::Str(ESlgText::NameHint),
 					bMayEdit, false, [this]() { SaveMachineName(); }), [this]() { SaveMachineName(); }, bMayEdit);
@@ -1358,7 +1467,12 @@ namespace SlgPiecePageLocal
 					]
 					+ SHorizontalBox::Slot().AutoWidth() [ TextBox(EBox::OffNumber, 110.0f, FString(), bMayEdit, true) ]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.0f, 0.0f, 0.0f, 0.0f) [ Text(Unit) ]);
-				Add(Text(SlgText::Str(ESlgText::MarginHelp), DimColor), 0.0f);
+				// 1.2.1: it is optional, but leaving it out by accident is easy.
+				Add(SNew(STextBlock)
+					.Font(Font("Regular", 11))
+					.AutoWrapText(true)
+					.ColorAndOpacity_Lambda([this]() { return FSlateColor(LacksMargin() ? WarningColor : DimColor); })
+					.Text_Lambda([this]() { return SlgText::Get(LacksMargin() ? ESlgText::MarginMissing : ESlgText::MarginHelp); }), 0.0f);
 			}
 		}
 
@@ -1626,6 +1740,13 @@ namespace SlgPiecePageLocal
 		FString SentText[BoxCount];
 		/** The machine the name box is about. */
 		FString MachineNameKey;
+		/** 1.2.1: the machine that is chosen and not applied yet, its name on the server, and the question about it. */
+		TWeakObjectPtr<AFGBuildable> NameTarget;
+		FString ChosenName;
+		int32 NameRequest = 0;
+		bool bNameKnown = false;
+		/** The name was sent by Apply and not by its own button. */
+		bool bNameAfterApply = false;
 		/** Typed and not saved yet. */
 		bool bTypedChanged[BoxCount] = {};
 		/** The request that saves a box, 0 when there was none; a real number is never 0. */

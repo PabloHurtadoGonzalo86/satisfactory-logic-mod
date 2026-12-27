@@ -15,7 +15,7 @@ svg text{fill:var(--fg);font-family:system-ui,sans-serif;font-size:13px}svg .t{f
 <h1>Satisfactory Logic, desde cero</h1>
 <p class="mut">Guía para la versión 1.2. No hace falta saber nada de lógica. <a href="guide-en.html" hreflang="en" lang="en">English version</a></p>
 
-<div class="box warn" id="aviso"><p><b>Antes de empezar, la verdad.</b> Las piezas, los cables a mano y la ventana de la 1.1 ya funcionan en una partida real. Lo nuevo de la 1.2 (nombres, tiempos, varias máquinas, probar, localizar) ha pasado una prueba automática en el servidor, pero <b>todavía no lo ha usado nadie jugando</b>. Guarda una copia de la partida.</p></div>
+<div class="box warn" id="aviso"><p><b>Antes de empezar, la verdad.</b> Las piezas, los cables a mano y la ventana de la 1.1 ya funcionan en una partida real. Los nombres, un sensor para varias máquinas y los dos números también. Los tiempos, probar y localizar han pasado una prueba automática en el servidor, pero <b>todavía no los ha usado nadie jugando</b>. Guarda una copia de la partida.</p></div>
 
 <h2>Qué es</h2>
 <ol><li>Es un mod para que tu fábrica haga cosas sola.</li><li>Una pieza <b>mira</b> algo. Por ejemplo, cuánto hay en un contenedor.</li><li>Otra pieza <b>decide</b>. Por ejemplo, «¿ya hay bastante?».</li><li>Otra pieza <b>actúa</b>. Por ejemplo, enciende una luz.</li><li>Tú colocas las piezas y las unes con cables.</li></ol>
@@ -275,11 +275,17 @@ svg text{fill:var(--fg);font-family:system-ui,sans-serif;font-size:13px}svg .t{f
 
 <h2 id="nuevo">Lo nuevo de la 1.2</h2>
 <h3>Ponle nombre a las cosas</h3>
+<p><b>A una máquina</b> (desde la 1.2.1):</p>
+<ol>
+<li>Acércate a pie, sin nada en modo construir, y mírala.</li>
+<li>Pulsa la tecla <b>L</b>. Se abre una casilla.</li>
+<li>Escribe el nombre y pulsa Enter.</li></ol>
+<p><b>A una pieza:</b></p>
 <ol>
 <li>Abre la ventana de una pieza.</li>
 <li>En <span class="ui">Nombre de esta pieza</span>, escribe, por ejemplo, <b>Aviso carbón</b>.</li>
 <li>Pulsa <span class="ui">Guardar</span>.</li></ol>
-<p>El nombre sale encima de la pieza y en todas las listas. Debajo de la máquina hay otra casilla, <span class="ui">Nombre de la máquina</span>. Si miras una máquina que usa la lógica, sale su nombre y qué piezas la usan. Para quitar un nombre, deja la casilla vacía y guarda.</p>
+<p>El nombre sale encima de la pieza y en todas las listas. Debajo de la máquina hay otra casilla, <span class="ui">Nombre de la máquina</span>. Lo que escribas en ella también se guarda al pulsar <span class="ui">Aplicar</span>. Si miras una máquina que usa la lógica, sale su nombre y qué piezas la usan. Para quitar un nombre, deja la casilla vacía y guarda.</p>
 <h3>Que el sensor no parpadee: dos números</h3>
 <p>Un contenedor que sube y baja cerca de 80 haría parpadear el sensor. Pon dos números: se enciende con <b>80</b> y no se apaga hasta bajar de <b>60</b>.</p>
 <ol>
@@ -366,6 +372,8 @@ svg text{fill:var(--fg);font-family:system-ui,sans-serif;font-size:13px}svg .t{f
 <dt><span class="ui">Este divisor ya lo controla la pieza #9.</span></dt><dd><span class="ui">Cancelar</span> lo deja como está. <span class="ui">Usarlo aquí</span> se lo quita a la otra pieza.</dd>
 <dt><span class="ui">Dale primero al divisor su regla normal (por ejemplo, Any / Cualquiera en la salida que usa ahora).</span></dt><dd>Elige <b>Any</b> en el lado que usa normalmente. Es la parte A de la lección 6.</dd>
 <dt><span class="ui">Ese nombre ya está usado.</span></dt><dd>Dos piezas no pueden llamarse igual. Dos máquinas, tampoco. Elige otro.</dd>
+<dt><span class="ui">Ese nombre es demasiado largo: 32 letras como mucho.</span></dt><dd>Escribe uno más corto.</dd>
+<dt><span class="ui">Sin este segundo número puede encenderse y apagarse todo el rato.</span></dt><dd>Es un aviso, no un fallo. Pon el segundo número, por ejemplo 60 si el primero es 80.</dd>
 <dt><span class="ui">Usa letras, números, espacios, - y _ (32 como mucho, al menos una letra).</span></dt><dd>El nombre tiene algo que no vale. Cámbialo.</dd>
 <dt><span class="ui">No puede leer más máquinas.</span></dt><dd>Un Sensor lee 16 como mucho. Pon otro Sensor.</dd>
 <dt><span class="ui">Conéctale primero un cable.</span></dt><dd>Para probar un Control, tiene que llegarle un cable. Si no, nadie sabría cómo dejarlo después.</dd>

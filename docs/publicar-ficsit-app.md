@@ -18,9 +18,9 @@ bien. Base: [investigación de publicación](research/publishing-and-policy.md) 
   zips por plataforma. No hay `WindowsServer`: un servidor dedicado de Windows no podrá usarlo hasta que la CI lo
   compile.
 
-Los textos de la 1.2.0 están en [notas de la 1.2.0](notas-1.2.0.md). La 1.1.0 no llegó a subirse a ficsit.app
-(subidas en pausa desde el 21-dic-2026), así que al subir la 1.2.0 se añaden también sus
-[notas](notas-1.1.0.md).
+Los textos de la 1.2.1 están en [notas de la 1.2.1](notas-1.2.1.md). Ni la 1.1.0 ni la 1.2.0 llegaron a subirse a
+ficsit.app (subidas en pausa desde el 21-dic-2026), así que al subir la 1.2.1 se añaden también las notas de la
+[1.2.0](notas-1.2.0.md) y de la [1.1.0](notas-1.1.0.md).
 
 ## En ficsit.app
 
@@ -52,7 +52,7 @@ Los textos de la 1.2.0 están en [notas de la 1.2.0](notas-1.2.0.md). La 1.1.0 n
 >
 > Example: send the extra coal elsewhere only when all your coal generators hold 80 or more, and bring it back as soon as one drops below 60.
 >
-> **Good to know about 1.2.0:** placing pieces and cables by hand and the piece window were used in a real game with 1.1.0. What is new in 1.2.0 (names, timers, several machines, limits) passed an automatic test on a dedicated server, including a save and a restart, but nobody has used its windows in a real game yet. Keep a copy of your save and please report problems on GitHub.
+> **Good to know:** pieces, cables, the piece window, names, one sensor for several machines and ON/OFF limits have been used in a real game. The timers (Delay, Clock, Pulse), "Try it" and "Find" passed an automatic test on a dedicated server but have not been used in a real game yet. Keep a copy of your save and please report problems on GitHub.
 >
 > **Unlocks:** eleven Tier 0 HUB milestones, 10 Iron Ore each. The logic pieces cost 1-5 Iron Ore. They also make many vanilla buildings available early at a tiny Iron Ore cost: power switches, smart and programmable splitters, lights, fluid buffers, power storage, valves, pumps, signs, railways and trains, trucks, drones, the dimensional depot uploader, the AWESOME Sink and Shop, personnel elevators, door walls and the automated gate. Center and Side Door Walls also need 2 Iron Plate.
 >
@@ -62,7 +62,7 @@ Los textos de la 1.2.0 están en [notas de la 1.2.0](notas-1.2.0.md). La 1.1.0 n
 
 **AI disclosure**
 
-> The source code, documentation and tests of this mod were written with Claude (Anthropic), a generative AI, under the direction of the author. The logic core is checked in CI by unit, property, golden, mutation and fuzz tests. Version 1.2.0 was checked on a dedicated server with an automatic test; its new windows have not been tested in a real game yet.
+> The source code, documentation and tests of this mod were written with Claude (Anthropic), a generative AI, under the direction of the author. The logic core is checked in CI by unit, property, golden, mutation and fuzz tests. Each version is checked on a dedicated server with an automatic test; part of the windows has also been used in a real game.
 
 **Network use**
 

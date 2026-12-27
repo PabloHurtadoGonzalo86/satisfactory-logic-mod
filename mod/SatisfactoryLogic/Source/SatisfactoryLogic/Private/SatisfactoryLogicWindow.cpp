@@ -6,6 +6,7 @@
 #include "SatisfactoryLogicRemoteCallObject.h"
 #include "SatisfactoryLogicText.h"
 #include "SatisfactoryLogicWidgets.h"
+#include "Buildables/FGBuildable.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -30,9 +31,10 @@ namespace SlgWindowLocal
 
 	struct FPage
 	{
-		enum class EKind : uint8 { Piece, Part, Parts, Console };
+		enum class EKind : uint8 { Piece, Part, Parts, Console, Machine };
 		EKind Kind = EKind::Parts;
 		TWeakObjectPtr<ASatisfactoryLogicGate> Piece;
+		TWeakObjectPtr<AFGBuildable> Machine;
 		int64 PartId = 0;
 	};
 
@@ -189,6 +191,9 @@ namespace SlgWindowLocal
 				case FPage::EKind::Part:
 					Content = SatisfactoryLogicUi::MakePiecePage(GetNet(), Player, Page.Piece.Get(), Page.PartId);
 					break;
+				case FPage::EKind::Machine:
+					Content = SatisfactoryLogicUi::MakeNamePage(GetNet(), Page.Machine.Get());
+					break;
 				case FPage::EKind::Parts:
 					Content = SatisfactoryLogicUi::MakePartsPage(GetNet(), Player);
 					break;
@@ -324,6 +329,14 @@ namespace SatisfactoryLogicUi
 		SlgWindowLocal::FPage Page;
 		Page.Kind = SlgWindowLocal::FPage::EKind::Part;
 		Page.PartId = PartId;
+		SlgWindowLocal::OpenLater(Controller, Page);
+	}
+
+	void OpenMachine(AFGBuildable* Machine, AFGPlayerController* Controller)
+	{
+		SlgWindowLocal::FPage Page;
+		Page.Kind = SlgWindowLocal::FPage::EKind::Machine;
+		Page.Machine = Machine;
 		SlgWindowLocal::OpenLater(Controller, Page);
 	}
 

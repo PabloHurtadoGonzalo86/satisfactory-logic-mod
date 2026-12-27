@@ -51,9 +51,9 @@ ESlgResult ASatisfactoryLogicSubsystem::SetPartName(int64 PartId, const FString&
 	const bool bRemove = Name.TrimStartAndEnd().IsEmpty();
 	if (!bRemove)
 	{
-		if (!CleanName(Name, Clean))
+		if (const ESlgResult Good = CleanName(Name, Clean); Good != ESlgResult::Ok)
 		{
-			return ESlgResult::BadName;
+			return Good;
 		}
 		for (const FSlgPartName& Entry : PartNames)
 		{
@@ -93,9 +93,9 @@ ESlgResult ASatisfactoryLogicSubsystem::SetBuildingName(AFGBuildable* Building, 
 	}
 	FString Clean;
 	const bool bRemove = Name.TrimStartAndEnd().IsEmpty();
-	if (!bRemove && !CleanName(Name, Clean))
+	if (const ESlgResult Good = bRemove ? ESlgResult::Ok : CleanName(Name, Clean); Good != ESlgResult::Ok)
 	{
-		return ESlgResult::BadName;
+		return Good;
 	}
 	// A new name for a named machine takes the old one away, which only an admin may do while parts have owners.
 	const FString Old = NameOf(Building);

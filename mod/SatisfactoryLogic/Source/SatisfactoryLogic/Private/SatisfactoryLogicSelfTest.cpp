@@ -268,6 +268,15 @@ TArray<FString> ASatisfactoryLogicSubsystem::RunSelfTest()
 		Report.Check(SetPartName(NotId, TEXT("slg_TEST_one"), nullptr) == ESlgResult::NameTaken, TEXT("the same name twice is refused"));
 		Report.Check(SetPartName(NotId, TEXT("123"), nullptr) == ESlgResult::BadName
 			&& SetPartName(NotId, TEXT("a<b"), nullptr) == ESlgResult::BadName, TEXT("a number or a sign is not a name"));
+		// 1.2.1: "too long" says so, in the windows and in the command.
+		const FString Longest = FString::ChrN(MaxNameLength - 1, TEXT('n')) + TEXT("\u00F3");
+		Report.Check(SetPartName(NotId, Longest, nullptr) == ESlgResult::Ok && PartNameOf(NotId) == Longest,
+			TEXT("a name of 32 letters with an accent is kept whole"));
+		Report.Check(SetPartName(NotId, Longest + TEXT("n"), nullptr) == ESlgResult::NameTooLong && PartNameOf(NotId) == Longest,
+			TEXT("one letter more is refused as too long"));
+		Report.Check(SetPartName(NotId, FString(), nullptr) == ESlgResult::Ok, TEXT("and the name goes away"));
+		const TArray<FString> TooLong = ExecuteCommand({ TEXT("name"), Longest + TEXT("n") }, nullptr);
+		Report.Check(TooLong.Num() == 1 && TooLong[0].Contains(TEXT("too long")), TEXT("the command says that a name is too long"));
 		const TArray<FString> Resolved = ResolvePartNames({ TEXT("connect"), TEXT("SLG_test_one"), TEXT("slg_test_one.1") });
 		Report.Check(Resolved.Num() == 3 && Resolved[1] == FString::Printf(TEXT("#%lld"), LeverId)
 			&& Resolved[2] == FString::Printf(TEXT("#%lld.1"), LeverId), TEXT("a command understands the name"));

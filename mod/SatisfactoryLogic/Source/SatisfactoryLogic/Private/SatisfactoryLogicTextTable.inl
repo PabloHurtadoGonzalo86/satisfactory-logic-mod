@@ -205,6 +205,10 @@ SLG_TEXT(NoPiecesNear, "There is no other piece with a free port within 60 m.", 
 SLG_TEXT(LooseConnect, "This part has no building, so no cable can reach it. Wire it with commands.", "Esta pieza no tiene edificio y ningún cable puede llegar a ella. Conéctala con comandos.")
 
 // 1.2: names, several machines, margins, times, tests
+SLG_TEXT(ResultNameTooLong, "That name is too long: 32 characters at most.", "Ese nombre es demasiado largo: 32 letras como mucho.")
+SLG_TEXT(NameKeyHint, "Press {0} to name it", "Pulsa {0} para ponerle nombre")
+SLG_TEXT(NamePageHelp, "Enter saves it. An empty box takes the name away.", "Enter lo guarda. Con la casilla vacía se quita el nombre.")
+SLG_TEXT(NameNotSaved, "The name was not saved: {0}", "El nombre no se ha guardado: {0}")
 SLG_TEXT(Save, "Save", "Guardar")
 SLG_TEXT(NamePart, "Name of this piece", "Nombre de esta pieza")
 SLG_TEXT(NameMachine, "Name of the machine", "Nombre de la máquina")
@@ -223,6 +227,7 @@ SLG_TEXT(ModeOffFrom, "OFF from {0}", "OFF desde {0}")
 SLG_TEXT(MarginBelow, "It turns OFF below (optional)", "Se apaga por debajo de (opcional)")
 SLG_TEXT(MarginFrom, "It turns OFF from (optional)", "Se apaga desde (opcional)")
 SLG_TEXT(MarginHelp, "With two numbers it does not blink when the amount goes up and down around one.", "Con dos números no parpadea cuando la cantidad sube y baja alrededor de uno.")
+SLG_TEXT(MarginMissing, "Without this second number it can turn ON and OFF all the time.", "Sin este segundo número puede encenderse y apagarse todo el rato.")
 SLG_TEXT(MarginRangeLow, "The second number must be {0} or less.", "El segundo número tiene que ser {0} o menos.")
 SLG_TEXT(MarginRangeHigh, "The second number must be from {0} to {1}.", "El segundo número tiene que ser de {0} a {1}.")
 SLG_TEXT(MachinesRead, "Machines it reads", "Máquinas que lee")
