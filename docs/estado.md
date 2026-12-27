@@ -1,6 +1,6 @@
 # Estado del proyecto
 
-Última actualización: 26-dic-2026. Esta página se actualiza con cada hito; los detalles y las fuentes están en
+Última actualización: 27-dic-2026. Esta página se actualiza con cada hito; los detalles y las fuentes están en
 las demás secciones de la web.
 
 ## Dónde estamos
@@ -12,8 +12,8 @@ las demás secciones de la web.
 | 2. Especificación del núcleo | Semántica, API, plan de pruebas y decisiones; tres arquitectos propusieron, dos jueces puntuaron | **Hecha**: [especificación](spec/01-semantica.md) |
 | 3. Núcleo del simulador (C++ sin Unreal) | Implementación, oráculo independiente en Python, tests, mutantes y revisiones | **Hecho y en revisión**: núcleo, capa del anfitrión, pruebas de propiedades, trazas doradas, mutantes y oráculo coinciden; las 29 ambigüedades que halló el oráculo están arbitradas ([ambigüedades](spec/ambiguities.md)) |
 | 4. Prueba mínima en el PC del propietario | Qué puede y qué no puede hacer un mod en el juego (tipo de cable, gancho de tick, edificio nativo en servidor Linux) | **Compila en CI** (7-dic-2026): el plugin se compila y empaqueta para Windows y para el servidor Linux en GitHub Actions con el motor de CSS, Wine y MSVC ([compilar en CI](spike/03-compilar-en-ci.md)). Lo que falta es la prueba dentro del juego, que se hace con la 0.1 de la fase 5 |
-| 5. Adaptador de Unreal | Subsistema de servidor, sensores y actuadores, edificios, cables y ventanas | **1.1.0 instalada en el servidor (26-dic-2026)**: prueba automática 29 de 29, y los cables sobreviven a guardar y reiniciar. Falta que alguien coloque cables con la pistola de construcción y use la ventana en una partida |
-| 6. Publicación | Mod en ficsit.app con declaración de uso de IA | **1.0.0 publicada el 19-dic-2026** en [ficsit.app](https://ficsit.app/mod/SatisfactoryLogic); la 1.1.0 está en [GitHub](https://github.com/PabloHurtadoGonzalo86/satisfactory-logic-mod/releases/tag/v1.1.0) ([notas](notas-1.1.0.md)) y pendiente en ficsit.app, que tiene las subidas en pausa desde el 21-dic-2026 por un incidente de seguridad ajeno a este mod. También está publicado el mod hermano [Circuitry: Iron Ore Recipes](https://ficsit.app/mod/CircuitryIronOre) |
+| 5. Adaptador de Unreal | Subsistema de servidor, sensores y actuadores, edificios, cables y ventanas | **1.2.0 instalada en el servidor (27-dic-2026)**: prueba automática 60 de 60 y guardar y reiniciar 15 de 15; los circuitos del propietario siguen iguales. La 1.1.0 ya se usó en una partida (cable a mano, ventana, sensores y controles). Falta que alguien use en una partida las ventanas nuevas de la 1.2: nombres, tiempos, varios sensores y «Probar» |
+| 6. Publicación | Mod en ficsit.app con declaración de uso de IA | **1.0.0 publicada el 19-dic-2026** en [ficsit.app](https://ficsit.app/mod/SatisfactoryLogic); la 1.2.0 está en [GitHub](https://github.com/PabloHurtadoGonzalo86/satisfactory-logic-mod/releases/tag/v1.2.0) ([notas](notas-1.2.0.md)) y pendiente en ficsit.app, que tiene las subidas en pausa desde el 21-dic-2026 por un incidente de seguridad ajeno a este mod. También está publicado el mod hermano [Circuitry: Iron Ore Recipes](https://ficsit.app/mod/CircuitryIronOre) |
 
 ## Qué se puede verificar aquí y qué no
 
@@ -39,14 +39,8 @@ estados, orden de `decode`, ids de un lote y política del `FrameDriver`), con D
 
 ## Qué sigue
 
-1. Prueba del propietario en el juego con la 0.4 (ya en el servidor, con su paquete para el PC en el SFTP): lo
-   básico, `look`/`name` en el servidor dedicado, el ejemplo de los 8 generadores, la energía, las válvulas, el reloj
-   y los carteles.
+1. Prueba del propietario en el juego con la 1.2.0: poner nombres, un Delay o un Clock, un sensor con dos límites y el
+   botón «Probar».
 2. Corregir lo que salga de esa prueba.
-3. La 0.5 (logística: trenes, andenes, desvíos, señales, camiones, drones y depósito dimensional) se instala solo
-   cuando el propietario lo diga, con su prueba: un andén que solo descarga si hay sitio.
-4. La 0.6 (escala, plantillas, permisos, sumidero y ascensor) y la 0.7 (puertas, recetas y aviso nuclear) se
-   compilan en CI y se instalan solo cuando el propietario lo diga.
-5. Seguir la [hoja de ruta](roadmap.md): la 0.8 (panel en pantalla) está escrita; quedan 0.9 (edificios lógicos) y 1.0. El lote «con
-   access transformers» se hizo sin ellos en la 0.7; el cartel de píxeles y los totales de grupo quedan fuera.
-6. Publicar en ficsit.app ([lista y textos](publicar-ficsit-app.md)) con la declaración de uso de IA cuando la prueba salga bien.
+3. Subir la 1.2.0 a ficsit.app cuando vuelva a aceptar versiones ([lista y textos](publicar-ficsit-app.md)).
+4. Seguir la [hoja de ruta](roadmap.md).
